@@ -206,8 +206,10 @@ pub const SCRIPTS: [&str; 15] = [
 pub(crate) fn block_scripts(site: &dyn PostsSite) -> Cow<'_, [String; 3]> {
     let theme = site.active_theme();
     match own_variations(site) {
-        None => Cow::Borrowed(theme.block_scripts(|| built_scripts(theme, None))),
-        Some(own) => Cow::Owned(built_scripts(theme, Some(&own))),
+        None if hyscribe_model::hooks::block_names().is_empty() => {
+            Cow::Borrowed(theme.block_scripts(|| built_scripts(theme, None)))
+        }
+        own => Cow::Owned(built_scripts(theme, own.as_ref())),
     }
 }
 

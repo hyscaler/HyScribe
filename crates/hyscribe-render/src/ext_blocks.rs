@@ -132,24 +132,44 @@ pub(crate) fn filtered_metadata(metadata: Value) -> Value {
     if !hooks::has_filter("block_type_metadata_settings") {
         return metadata;
     }
-    let field = |name: &str, setting: &str| {
-        metadata
-            .get_str(name)
-            .map(|value| (key(setting), value.clone()))
-    };
-    let settings: Vec<(Key, Value)> = [
-        field("attributes", "attributes"),
-        field("supports", "supports"),
-        field("selectors", "selectors"),
-        field("usesContext", "uses_context"),
-        field("providesContext", "provides_context"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+    let fields = [
+        ("apiVersion", "api_version"),
+        ("name", "name"),
+        ("title", "title"),
+        ("category", "category"),
+        ("parent", "parent"),
+        ("ancestor", "ancestor"),
+        ("icon", "icon"),
+        ("description", "description"),
+        ("keywords", "keywords"),
+        ("attributes", "attributes"),
+        ("providesContext", "provides_context"),
+        ("usesContext", "uses_context"),
+        ("selectors", "selectors"),
+        ("supports", "supports"),
+        ("styles", "styles"),
+        ("variations", "variations"),
+        ("example", "example"),
+        ("allowedBlocks", "allowed_blocks"),
+        ("blockHooks", "block_hooks"),
+    ];
+    // The settings hold the positions as registered, `first_child` of
+    // block.json's `firstChild`.
+    let name = metadata.get_str("name").and_then(Value::as_bytes);
+    let name = String::from_utf8_lossy(name.unwrap_or_default());
+    let settings = fields.iter().filter_map(|(field, setting)| {
+        let value = metadata.get_str(field)?;
+        let value = if *setting == "block_hooks" {
+            let positions = hooks::hook_positions(&name, &metadata);
+            Value::Array(positions.map(|(at, how)| (key(at), text(how))).collect())
+        } else {
+            value.clone()
+        };
+        Some((key(setting), value))
+    });
     let answer = hooks::apply_filters_taking_any(
         "block_type_metadata_settings",
-        Value::Array(settings),
+        Value::Array(settings.collect()),
         || vec![metadata.clone()],
     );
     let Value::Array(settings) = answer else {
@@ -161,19 +181,20 @@ pub(crate) fn filtered_metadata(metadata: Value) -> Value {
             .find(|(k, _)| *k == key(name))
             .map(|(_, v)| v.clone())
     };
-    let mut fields = Vec::new();
-    for (setting, name) in [
-        ("attributes", "attributes"),
-        ("supports", "supports"),
-        ("selectors", "selectors"),
-        ("uses_context", "usesContext"),
-        ("provides_context", "providesContext"),
-    ] {
-        if let Some(value) = get(setting) {
-            fields.push((key(name), value));
+    let answer = fields.into_iter().filter_map(|(name, setting)| {
+        let mut value = get(setting)?;
+        if let ("blockHooks", Value::Array(positions)) = (name, &mut value) {
+            for (_, position) in positions {
+                match position.as_bytes() {
+                    Some(b"first_child") => *position = text("firstChild"),
+                    Some(b"last_child") => *position = text("lastChild"),
+                    _ => {}
+                }
+            }
         }
-    }
-    Value::Array(fields)
+        Some((key(name), value))
+    });
+    Value::Array(answer.collect())
 }
 
 impl Renderer<'_> {
@@ -204,7 +225,7 @@ impl Renderer<'_> {
                  dynamic,
                  skips_inner,
              }| {
-                let block = BlockType::from_metadata(&filtered_metadata(metadata));
+                let block = crate::supports::registered_type(&filtered_metadata(metadata));
                 let assets = hooks::block_assets(&name).unwrap_or_default();
                 Rc::new(ExtType {
                     name,

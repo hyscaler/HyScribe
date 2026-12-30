@@ -6665,6 +6665,7 @@ pub(crate) mod postpass;
 mod private_comments;
 pub(crate) mod private_views;
 mod query_kinds;
+mod rest_blocks;
 mod rest_content;
 mod search_order;
 mod shop_admin;

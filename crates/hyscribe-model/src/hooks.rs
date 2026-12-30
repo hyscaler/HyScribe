@@ -234,6 +234,32 @@ pub struct ExtBlock {
     pub skips_inner: bool,
 }
 
+/// The anchors and positions of `blockHooks` as
+/// `register_block_type_from_metadata()` registers them.
+pub fn hook_positions<'a>(
+    name: &'a str,
+    metadata: &'a Value,
+) -> impl Iterator<Item = (&'a str, &'static str)> {
+    let hooks = metadata.get_str("blockHooks").and_then(Value::as_array);
+    hooks
+        .unwrap_or_default()
+        .iter()
+        .filter_map(move |(key, value)| {
+            let Key::String(anchor) = key else {
+                return None;
+            };
+            let anchor = std::str::from_utf8(anchor).ok()?;
+            let position = match value.as_bytes()? {
+                b"before" => "before",
+                b"after" => "after",
+                b"firstChild" => "first_child",
+                b"lastChild" => "last_child",
+                _ => return None,
+            };
+            (anchor != name).then_some((anchor, position))
+        })
+}
+
 /// What an extension's render callback has the renderer print for it, once
 /// the callback is done.
 #[derive(Clone, Debug, PartialEq)]

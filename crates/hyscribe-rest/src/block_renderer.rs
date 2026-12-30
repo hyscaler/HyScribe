@@ -7,13 +7,13 @@
 //! against PHP's are answered 501.
 
 use hyscribe_phpser::Value;
-use hyscribe_render::registry::block_type;
+use hyscribe_render::registry::{block_type, registered_blocks};
 use hyscribe_render::rest::Rendering;
 
 use crate::posts::render_request;
 use crate::request::{Arg, Params, Sanitize, arg, typed};
 use crate::response::{Response, RestError, object, text};
-use crate::schema::{Checked, sanitize_value_from_schema, validate_value_from_schema};
+use crate::schema::{Checked, sanitize_value_from_schema};
 use crate::{Context, Endpoint};
 
 /// The route's regex.
@@ -61,7 +61,7 @@ pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
                         ("default", Value::Array(Vec::new())),
                     ]),
                     validate: false,
-                    sanitize: Sanitize::Params(attributes),
+                    sanitize: Sanitize::BlockAttributes,
                 },
                 typed("post_id", r#"{"type":"integer"}"#),
             ],
@@ -73,24 +73,23 @@ pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
 
 /// The schema of the attributes of the block `params` names, as the
 /// argument's callbacks build it; none for a block not registered.
-fn schema(params: &Params) -> Option<Value> {
-    let name = String::from_utf8_lossy(&params.text("name")).into_owned();
-    let block = block_type(&name)?;
+pub(crate) fn schema(params: &Params) -> Option<Value> {
+    let name = params.text("name");
+    let block = registered_blocks(Some(&name)).next()?;
     Some(object([
         ("type", text("object")),
-        ("properties", Value::Array(block.attributes.clone())),
+        ("properties", block.attributes()),
         ("additionalProperties", Value::Bool(false)),
     ]))
 }
 
-/// The argument's `validate_callback`, then its `sanitize_callback`: a
+/// The argument's `sanitize_callback`: a
 /// block not registered takes any value, which the callback refuses.
-fn attributes(params: &Params, value: &Value) -> Checked<Value> {
+pub(crate) fn attributes(params: &Params, value: &Value) -> Checked<Value> {
     let Some(schema) = schema(params) else {
         return Ok(Value::Bool(true));
     };
     // The callbacks name no parameter.
-    validate_value_from_schema(value, &schema, "")?;
     sanitize_value_from_schema(value, &schema, "")
 }
 
@@ -102,7 +101,10 @@ fn post_id(params: &Params) -> i64 {
 /// `get_item_permissions_check()`, for a block rendered here.
 fn permission(context: &Context, params: &Params) -> Result<(), RestError> {
     let name = String::from_utf8_lossy(&params.text("name")).into_owned();
-    if crate::editor::is_dynamic(&name) && !RENDERED.contains(&name.as_str()) {
+    if block_type(&name).is_some()
+        && crate::editor::is_dynamic(&name)
+        && !RENDERED.contains(&name.as_str())
+    {
         return Err(RestError::not_ported());
     }
     let id = post_id(params);
@@ -131,8 +133,7 @@ fn item(context: &Context, params: &Params) -> Result<Response, RestError> {
     // Sanitized as an object, an array.
     let attributes = params.get("attributes").and_then(Value::as_array);
     let attributes = attributes.unwrap_or_default().to_vec();
-    // No post has the ID 0, so it renders as none.
-    let post = u64::try_from(post_id(params)).ok();
+    let post = u64::try_from(post_id(params)).ok().filter(|id| *id > 0);
     let request = render_request(context);
     let mut rendering = Rendering::new(context.site.theme(), context.site.reads(), &request);
     let rendered = rendering.render_block(&name, attributes, post);

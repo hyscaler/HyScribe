@@ -598,12 +598,10 @@ impl Renderer<'_> {
             .and_then(|attrs| lookup(attrs, "layout"))
             .cloned();
         let parent = std::mem::replace(&mut self.parent_layout, own);
-        let mut ext = match block.name.as_deref() {
-            Some(name) if !name.starts_with("core/") => self.extension_block(block, name),
-            _ => None,
-        };
-        let before = self.provided.len();
         let core = block.name.as_deref().and_then(block_type);
+        let extension = block.name.as_deref().filter(|_| core.is_none());
+        let mut ext = extension.and_then(|name| self.extension_block(block, name));
+        let before = self.provided.len();
         if let Some(ty) = core.filter(|ty| !ty.provides_context.is_empty()) {
             let attributes = ty.prepare(block.attrs.as_deref().unwrap_or_default());
             self.provide(ty, &Value::Array(attributes));
@@ -729,7 +727,7 @@ impl Renderer<'_> {
                 self.enqueue_style("wp-block-button");
             }
         }
-        if let Some(name) = block.name.as_deref().filter(|n| !n.starts_with("core/")) {
+        if let Some(name) = extension {
             self.enqueue_ext_assets(name);
         }
         for id in core.map_or(&[][..], |t| &t.view_script_modules) {

@@ -6,23 +6,12 @@
 //! lets bindings set. The block types are those `reference/rest/registered.php`
 //! exports, as the block types route gives them.
 
-use std::sync::OnceLock;
-
-use hyscribe_phpser::{Key, Value, json_decode};
+use hyscribe_phpser::{Key, Value};
+use hyscribe_render::registry::{RegisteredBlock, core_registered, registered_blocks};
 use hyscribe_render::theme::Theme;
 
 use super::variations::Variations;
 use crate::page::{object, text};
-
-const REGISTERED: &[u8] = include_bytes!("../../../../wordpress/wp-includes/rest-registered.json");
-
-/// The registered block types, in registration order.
-fn block_types() -> &'static [(Key, Value)] {
-    static TYPES: OnceLock<Value> = OnceLock::new();
-    let all = TYPES.get_or_init(|| json_decode(REGISTERED).unwrap_or_default());
-    let types = all.get_str("block_types").and_then(Value::as_array);
-    types.unwrap_or_default()
-}
 
 /// `get_block_categories( $post )`: `get_default_block_categories()`, which
 /// a default install does not filter.
@@ -134,12 +123,15 @@ pub fn server_block_settings(theme: &Theme, own: Option<&Variations>) -> Value {
         ("variations", "variations"),
         ("allowed_blocks", "allowedBlocks"),
     ];
-    let blocks = block_types().iter().map(|(_, block)| {
+    let blocks = registered_blocks(None).map(|registered| {
+        let core = matches!(registered, RegisteredBlock::Core(_));
+        let fields = registered.fields();
+        let block = fields.as_ref();
         // A property left `null` is not set, which the route gives as `null`,
         // or as an empty list for the context a block provides.
         let set = FIELDS.iter().filter_map(|(field, key)| {
             let unset = |v: &Value| match *field {
-                "provides_context" => v.as_array().is_some_and(<[_]>::is_empty),
+                "provides_context" if core => v.as_array().is_some_and(<[_]>::is_empty),
                 _ => *v == Value::Null,
             };
             let value = block.get_str(field).filter(|v| !unset(v))?;
@@ -224,7 +216,8 @@ pub fn bindings_supported_attributes() -> Value {
         (b"core/navigation-link", &["url"]),
         (b"core/navigation-submenu", &["url"]),
     ];
-    let blocks = block_types().iter().filter_map(|(_, block)| {
+    let core = core_registered("block_types");
+    let blocks = core.iter().filter_map(|(_, block)| {
         let key = name(block);
         let (_, attributes) = supported
             .iter()

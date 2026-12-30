@@ -1468,3 +1468,24 @@ fn a_transient_action_names_its_transient() {
     }
     assert_eq!(saved_transient("save_post", &args), None);
 }
+
+/// `register_block_type_from_metadata()`: block.json's positions in snake
+/// case, a hook on the block itself, an unknown position and a name that
+/// is not text left out.
+#[test]
+fn block_hooks_follow_register_block_type_from_metadata() {
+    let json = br#"{"blockHooks":{"a/before":"before","a/after":"after","a/first":"firstChild","a/last":"lastChild","a/self":"after","a/bad":"middle","a/num":3}}"#;
+    let metadata = hyscribe_phpser::json_decode(json).unwrap();
+    let all: Vec<_> = hook_positions("a/self", &metadata).collect();
+    assert_eq!(
+        all,
+        [
+            ("a/before", "before"),
+            ("a/after", "after"),
+            ("a/first", "first_child"),
+            ("a/last", "last_child"),
+        ]
+    );
+    let none = hyscribe_phpser::json_decode(b"{}").unwrap();
+    assert_eq!(hook_positions("a/self", &none).count(), 0);
+}

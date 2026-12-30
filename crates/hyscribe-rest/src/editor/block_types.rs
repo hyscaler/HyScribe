@@ -3,16 +3,18 @@
 //! `WP_REST_Block_Types_Controller`: `/wp/v2/block-types`, by namespace
 //! and by name.
 
+use std::borrow::Cow;
+
 use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string};
+use hyscribe_render::registry::{RegisteredBlock, registered_blocks};
+use hyscribe_render::theme::Theme;
 
 use crate::fields::{Properties, fields_for_response, is_field_included, links_wanted};
 use crate::request::{Params, string_arg};
 use crate::response::{Response, RestError, list};
+use crate::schema::sanitize_value_from_schema;
 use crate::types::{can_edit_any, context_arg};
 use crate::{Context, Endpoint};
-
-use super::core;
-use hyscribe_render::theme::Theme;
 
 const EVERY: &[&str] = &["embed", "view", "edit"];
 
@@ -96,12 +98,10 @@ fn field<'a>(block: &'a Value, name: &str) -> &'a [u8] {
 }
 
 /// `get_block()`: the registered block type named by the request.
-fn block(params: &Params) -> Result<&'static Value, RestError> {
+fn block(params: &Params) -> Result<RegisteredBlock, RestError> {
     let name = [params.text("namespace"), params.text("name")].join(&b'/');
-    core("block_types")
-        .iter()
-        .map(|(_, block)| block)
-        .find(|block| field(block, "name") == name)
+    registered_blocks(Some(&name))
+        .next()
         .ok_or_else(|| RestError::status("rest_block_type_invalid", "Invalid block type.", 404))
 }
 
@@ -118,13 +118,13 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
     let namespace = params.text("namespace");
     let mut partials = false;
     let mut data = Vec::new();
-    for (_, block) in core("block_types") {
-        let name = field(block, "name");
+    for registered in registered_blocks(None) {
+        let name = registered.name();
         let prefix = name.split(|&b| b == b'/').next().unwrap_or_default();
         if !is_empty_string(&namespace) && prefix != namespace {
             continue;
         }
-        let (response, read) = prepare(context, params, block, partials);
+        let (response, read) = prepare(context, params, registered, partials);
         partials |= read;
         data.push(response.into_data());
     }
@@ -133,7 +133,33 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
 
 /// `get_item()`.
 fn item(context: &Context, params: &Params) -> Result<Response, RestError> {
-    block(params).map(|block| prepare(context, params, block, false).0)
+    Ok(prepare(context, params, block(params)?, false).0)
+}
+
+/// Core's export already went through the controller's schema. Apply the
+/// same defaults and sanitizers to the extra fields of an extension.
+fn response_fields(registered: RegisteredBlock) -> Cow<'static, Value> {
+    let mut fields = registered.fields();
+    if let Cow::Owned(Value::Array(entries)) = &mut fields {
+        let path = ["/wp/v2/block-types", "schema", "properties"];
+        let properties = crate::descriptions().get_path(&path);
+        for (key, value) in entries {
+            if matches!(
+                key.to_php_string().as_slice(),
+                b"attributes" | b"is_dynamic"
+            ) {
+                continue;
+            }
+            let schema = properties.and_then(|p| p.get(key)).unwrap_or(&Value::Null);
+            if *value == Value::Null {
+                *value = schema.get_str("default").cloned().unwrap_or_default();
+            }
+            if let Ok(clean) = sanitize_value_from_schema(value, schema, "") {
+                *value = clean;
+            }
+        }
+    }
+    fields
 }
 
 /// The block styles registered for `name`: the theme's, then its partials'
@@ -157,10 +183,17 @@ fn registered_styles<'a>(
 
 /// `prepare_item_for_response()`, and whether it read the theme's data
 /// with `partials` not yet registered.
-fn prepare(context: &Context, params: &Params, block: &Value, partials: bool) -> (Response, bool) {
+fn prepare(
+    context: &Context,
+    params: &Params,
+    registered: RegisteredBlock,
+    partials: bool,
+) -> (Response, bool) {
     if context.head {
         return (Response::new(Value::Array(Vec::new()), 200), false);
     }
+    let fields = response_fields(registered);
+    let block = fields.as_ref();
     let wanted = fields_for_response(params, PROPERTIES);
     let name = field(block, "name");
     let included = |field: &[u8]| is_field_included(&String::from_utf8_lossy(field), &wanted);
@@ -200,7 +233,12 @@ fn prepare(context: &Context, params: &Params, block: &Value, partials: bool) ->
             let added = added
                 .filter(|(block, _)| block.as_bytes() == name)
                 .map(|(_, style)| style);
-            (key.clone(), list(own.chain(themed).chain(added).collect()))
+            let styles = own.chain(themed).chain(added);
+            let styles = (0..)
+                .map(Key::Int)
+                .zip(styles)
+                .filter(|(_, s)| !s.is_empty());
+            (key.clone(), Value::Array(styles.collect()))
         })
         .collect();
     let block_theme = context.site.theme().is_block_theme();

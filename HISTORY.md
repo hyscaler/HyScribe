@@ -8,6 +8,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An extension that changes keys or drops tables of its own asks for `[database] alter`, a permission apart from `own`
 - An extension replaces or takes out its own block patterns and HyScribe's built-in ones, not a theme's or another extension's
 - `wp_insert_post_data` runs for posts, pages and extensions' types, not for templates, revisions, menu items or privacy requests
+- Extensions' blocks appear in the REST block registry and all three block editors, with previews for dynamic blocks
 - Fixed: an `editable_roles` filter now limits the roles given in Edit User, the Users list's role change and the REST API's user writes; a filter that fails gives no role
 - Fixed: oEmbed answers an attachment (its own image as the thumbnail, a video with its poster) and a post with a featured image, and a post whose `/embed/` path a page named `embed` below it takes gets the query form of the frame's URL; the embed's answer loses its line breaks outside `<pre>` as `WP_oEmbed` does, and the default embed size follows the theme's content width
 - Fixed: a day archive's title is always "F j, Y"; a plugin's post type with a null `can_export` is not exported; the theme's global styles read with `edit_theme_options` alone; a template already on its theme file, reverted, answers the template

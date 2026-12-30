@@ -9,7 +9,7 @@ use hyscribe_phpser::{Key, Value, json_decode};
 use crate::blocks::Block;
 use crate::site::{Request, Site};
 
-use super::{MAX_BLOCK_ARG, crossing, heavy, weight};
+use super::{MAX_BLOCK_ARG, crossing, filtered_metadata, heavy, weight};
 use crate::template::{Renderer, render_content};
 use crate::theme::twentytwentyfive;
 
@@ -135,6 +135,15 @@ impl Dispatch for Ext {
                     if *name == Key::String(b"attributes".to_vec()) {
                         *setting = json_decode(label.as_bytes()).unwrap_or(Value::Null);
                     }
+                    if *name == Key::String(b"block_hooks".to_vec()) {
+                        let seen = json_decode(
+                            br#"{"a/one":"first_child","a/two":"last_child","a/three":"after"}"#,
+                        );
+                        assert_eq!(Some(&*setting), seen.as_ref());
+                        let added =
+                            br#"{"b/one":"last_child","b/two":"first_child","b/three":"before"}"#;
+                        *setting = json_decode(added).unwrap_or(Value::Null);
+                    }
                 }
                 Value::Array(settings)
             }
@@ -148,7 +157,7 @@ impl Dispatch for Ext {
 
     fn block_type(&self, name: &str) -> Option<ExtBlock> {
         match name {
-            "ext/card" | "ext/plain" | "ext/lone" | "core/code" => card(name, ""),
+            "ext/card" | "ext/plain" | "ext/lone" | "core/code" | "core/extra" => card(name, ""),
             "ext/live" | "ext/dead" => {
                 let supports = if name == "ext/live" { "true" } else { "false" };
                 let metadata =
@@ -435,6 +444,29 @@ fn the_metadata_filters_change_the_type() {
     assert!(render(junk, markup).contains("<u>x</u>"));
 }
 
+/// `block_type_metadata_settings` is handed the positions of `blockHooks` as
+/// they register, and the ones it answers register.
+#[test]
+fn the_settings_filter_reads_and_changes_the_hooked_positions() {
+    let metadata = br#"{"name":"ext/hooked","blockHooks":{"a/one":"firstChild","a/two":"lastChild","a/three":"after","ext/hooked":"after","a/bad":"first_child"}}"#;
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Ext {
+        settings: 1,
+        ..Ext::default()
+    });
+    let filtered = scoped(&dispatch, || {
+        filtered_metadata(json_decode(metadata).unwrap())
+    });
+    let positions = hyscribe_model::hooks::hook_positions("ext/hooked", &filtered);
+    assert_eq!(
+        positions.collect::<Vec<_>>(),
+        [
+            ("b/one", "last_child"),
+            ("b/two", "first_child"),
+            ("b/three", "before"),
+        ]
+    );
+}
+
 /// A synced pattern is hooked as its post's content is, with what its meta
 /// says was ignored left out.
 #[test]
@@ -637,4 +669,14 @@ fn pre_render_block_stands_in_for_a_block() {
     assert!(html.contains("<u>A</u>"), "{html}");
     let off = render(Ext::default(), nested);
     assert!(!off.contains("pre ext/card"), "{off}");
+}
+
+#[test]
+fn the_registered_type_decides_who_renders_a_name() {
+    let html = render(
+        Ext::default(),
+        "<!-- wp:extra /--><!-- wp:code --><pre>saved</pre><!-- /wp:code -->",
+    );
+    assert_eq!(html.matches("<u>x</u>").count(), 1, "{html}");
+    assert!(html.contains("saved"), "{html}");
 }

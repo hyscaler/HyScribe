@@ -811,3 +811,126 @@ fn the_preloads_are_of_the_type_s_items() {
     assert_eq!(first("post"), "/wp/v2/posts/9?context=edit");
     assert_eq!(first("ext_item"), "/?context=edit");
 }
+
+struct Cards;
+
+impl hooks::Dispatch for Cards {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn block_names(&self) -> Vec<String> {
+        ["core/code", "ext/card", "ext/bare", "ext/disabled"]
+            .map(String::from)
+            .into()
+    }
+
+    fn block_type(&self, name: &str) -> Option<hooks::ExtBlock> {
+        let json: &[u8] = match name {
+            "ext/disabled" => return None,
+            "ext/bare" => br#"{"name":"ext/bare","textdomain":"ext"}"#,
+            _ => br#"{
+                "apiVersion":3,"title":"</script>","description":"<Card>","icon":"admin-post",
+                "category":"widgets","parent":["core/group"],"ancestor":["core/columns"],
+                "allowedBlocks":["core/image"],"attributes":{"label":{"type":"string"}},
+                "supports":{"customCSS":false},"providesContext":{},"usesContext":["postId"],
+                "selectors":{"root":".card"},"keywords":["card"],"styles":[{"name":"neat"}],
+                "blockHooks":{"core/group":"firstChild","ext/card":"after","core/bad":"bad"},
+                "variations":[{"name":"red","title":"Red"}],"example":{"attributes":{"label":"demo"}}
+            }"#,
+        };
+        Some(hooks::ExtBlock {
+            name: name.into(),
+            metadata: hyscribe_phpser::json_decode(json).unwrap(),
+            dynamic: true,
+            skips_inner: false,
+        })
+    }
+}
+
+#[test]
+fn each_editor_gets_only_this_request_s_blocks_with_script_tags_escaped() {
+    let site = Role("default:administrator");
+    // A site with no extension block shares the theme's cached scripts.
+    assert!(matches!(
+        form::block_scripts(&site),
+        std::borrow::Cow::Borrowed(_)
+    ));
+    let plain = form::block_scripts(&site).into_owned();
+    let dispatch: std::sync::Arc<dyn hooks::Dispatch> = std::sync::Arc::new(Cards);
+    hooks::scoped(&dispatch, || {
+        assert!(matches!(
+            form::block_scripts(&site),
+            std::borrow::Cow::Owned(_)
+        ));
+        let fields = blocks::server_block_settings(site.active_theme(), None);
+        let bare = br#"{"apiVersion":1,"title":"","description":"","attributes":{"lock":{"type":"object"},"metadata":{"type":"object"},"className":{"type":"string"},"style":{"type":"object"}},"usesContext":[],"blockHooks":[],"selectors":[],"styles":[],"keywords":[],"variations":[]}"#;
+        assert_eq!(
+            fields.get_str("ext/bare"),
+            hyscribe_phpser::json_decode(bare).as_ref()
+        );
+        let card = br#"{
+            "apiVersion":3,"title":"</script>","description":"<Card>","icon":"admin-post",
+            "attributes":{"label":{"type":"string"},"lock":{"type":"object"},"metadata":{"type":"object"},"className":{"type":"string"}},
+            "providesContext":[],"usesContext":["postId"],"blockHooks":{"core/group":"first_child"},
+            "selectors":{"root":".card"},"supports":{"customCSS":false},"category":"widgets",
+            "styles":[{"name":"neat"}],"parent":["core/group"],"ancestor":["core/columns"],
+            "keywords":["card"],"example":{"attributes":{"label":"demo"}},
+            "variations":[{"name":"red","title":"Red"}],"allowedBlocks":["core/image"]
+        }"#;
+        assert_eq!(
+            fields.get_str("ext/card"),
+            hyscribe_phpser::json_decode(card).as_ref()
+        );
+        assert!(fields.get_str("ext/disabled").is_none());
+        assert_eq!(
+            fields.get_path(&["core/code", "title"]),
+            Some(&text("Code"))
+        );
+        let post = Post {
+            id: 1,
+            post_type: "post".into(),
+            status: "draft".into(),
+            ..Post::default()
+        };
+        let uri = uri_of("", &post);
+        let editing = form::Editing {
+            post: &post,
+            lock: "%time%:1",
+            browser: &CHROME,
+            uri: &uri,
+        };
+        let canonical = format!("{}{uri}", crate::tests::SITE);
+        let request = crate::tests::request(&canonical, &uri, &CHROME);
+        let post = page::editor_page(&site, &editing, &Value::Null, &request).unwrap();
+        let editor =
+            crate::site_editor::site_editor_page(&site, None, &Value::Null, &request).unwrap();
+        let widgets = Role("e5pkwidgets:administrator");
+        let Answer::Page(widgets) = crate::widgets::block_widgets(&widgets, &Value::Null, &request)
+        else {
+            panic!("no Widgets editor");
+        };
+        for html in [post, editor, widgets] {
+            let start = "wp.blocks.unstable__bootstrapServerSideBlockDefinitions(";
+            let definitions = html
+                .split_once(start)
+                .unwrap()
+                .1
+                .split_once(");")
+                .unwrap()
+                .0;
+            assert!(
+                definitions.contains(r#""ext/card":{"apiVersion":3,"title":"\u003C/script\u003E""#)
+            );
+            assert!(!definitions.contains("</script>"));
+        }
+    });
+    assert_eq!(form::block_scripts(&site).as_ref(), &plain);
+    assert!(!plain[1].contains("ext/card"));
+}

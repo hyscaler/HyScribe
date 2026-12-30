@@ -6443,6 +6443,14 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
         r#"{"name":"hyscribe-test/alpha"}"#,
     )
     .unwrap();
+    // The metadata shares the registration arguments' nesting bound.
+    for (folder, depth) in [("each", 15), ("loop", 16)] {
+        let at = second.path().join("blocks").join(folder);
+        std::fs::create_dir_all(&at).unwrap();
+        let nested = format!("{}0{}", "[".repeat(depth), "]".repeat(depth));
+        let json = format!(r#"{{"name":"ext/{folder}","example":{nested}}}"#);
+        std::fs::write(at.join("block.json"), json).unwrap();
+    }
     // A file one byte over the cap is not read as a block type.
     let padding = " ".repeat(crate::extension::MAX_BLOCK_JSON as usize);
     std::fs::write(
@@ -6470,7 +6478,7 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     let request = Request::new(&host, &extensions, site);
     assert_eq!(
         request.block_names(),
-        ["hyscribe-test/card", "hyscribe-test/alpha"]
+        ["hyscribe-test/card", "hyscribe-test/alpha", "ext/each"]
     );
     // What the block's `block.json` names is registered once, on the first
     // ask, and the handles it enqueues are told again from then on.
@@ -6495,7 +6503,7 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     assert!(request.block_assets("core/paragraph").is_none());
     // A name another folder took, and one that is not a name, are no type.
     assert_eq!(extension.block_types.len(), 1);
-    assert_eq!(other.block_types.len(), 2);
+    assert_eq!(other.block_types.len(), 3);
     let found = request.block_type("hyscribe-test/card").unwrap();
     assert!(found.dynamic);
     assert_eq!(found.name, "hyscribe-test/card");

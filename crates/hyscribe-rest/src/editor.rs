@@ -11,13 +11,9 @@ pub(crate) mod global_styles;
 pub(crate) mod patterns;
 pub(crate) mod themes;
 
-use std::sync::OnceLock;
-
-use hyscribe_phpser::{Key, Value, json_decode};
+use hyscribe_render::registry::{core_registered as core, registered_blocks};
 
 use crate::Endpoint;
-
-const CORE: &[u8] = include_bytes!("../../../wordpress/wp-includes/rest-registered.json");
 
 /// The endpoints of the route `regex`, if ported here.
 pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
@@ -27,21 +23,9 @@ pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
         .or_else(|| themes::endpoints(regex))
 }
 
-/// The list `name` of what core registers.
-fn core(name: &str) -> &'static [(Key, Value)] {
-    static CORE_DATA: OnceLock<Value> = OnceLock::new();
-    let data = CORE_DATA
-        .get_or_init(|| json_decode(CORE).unwrap_or_default())
-        .get_str(name);
-    data.and_then(Value::as_array).unwrap_or_default()
-}
-
-/// Whether core registers the block `name` with a render callback.
+/// Whether the registered block has a render callback.
 pub(crate) fn is_dynamic(name: &str) -> bool {
-    core("block_types").iter().any(|(_, block)| {
-        block.get_str("name").and_then(Value::as_bytes) == Some(name.as_bytes())
-            && block.get_str("is_dynamic") == Some(&Value::Bool(true))
-    })
+    registered_blocks(Some(name.as_bytes())).any(|block| block.is_dynamic())
 }
 
 #[cfg(test)]

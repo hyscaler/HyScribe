@@ -17,6 +17,10 @@ use crate::registry::{BlockType, block_type};
 use crate::style::{get_styles, preset_value_slug};
 use crate::theme::Theme;
 
+mod register;
+
+pub(crate) use register::registered_type;
+
 /// The block being rendered, as the supports see it.
 struct Block<'a> {
     name: &'a str,
@@ -272,6 +276,21 @@ fn truthy(value: Option<&Value>) -> bool {
     value.is_some_and(|v| !v.is_empty())
 }
 
+/// `block_has_support()`: true or an array, with a default for an unset flag.
+fn has_support(supports: &Value, feature: &[&str], default: bool) -> bool {
+    let support = supports.get_path(feature).filter(|s| **s != Value::Null);
+    support.map_or(default, |s| {
+        matches!(s, Value::Bool(true) | Value::Array(_))
+    })
+}
+
+/// Text and background colors are on unless switched off.
+fn has_color(color: &Value, name: &str) -> bool {
+    *color == Value::Bool(true)
+        || truthy(color.get_str(name))
+        || (matches!(color, Value::Array(_)) && !isset(color.get_str(name)))
+}
+
 impl Block<'_> {
     /// `$block_type->supports[$name] ?? false`; `null` stands for `false`.
     fn support(&self, name: &str) -> &Value {
@@ -281,16 +300,8 @@ impl Block<'_> {
             .unwrap_or(&Value::Null)
     }
 
-    /// `block_has_support( $block_type, $feature, $default )`: the support
-    /// is `true` or an array.
     fn has_support(&self, feature: &[&str], default: bool) -> bool {
-        let support = match feature {
-            [name] => Some(self.support(name)).filter(|s| **s != Value::Null),
-            path => self.block_type.supports.get_path(path),
-        };
-        support.map_or(default, |s| {
-            matches!(s, Value::Bool(true) | Value::Array(_))
-        })
+        has_support(&self.block_type.supports, feature, default)
     }
 
     fn skips(&self, feature_set: &str, feature: Option<&str>) -> bool {
@@ -394,13 +405,7 @@ fn colors(block: &Block<'_>) -> Attributes {
     if matches!(support, Value::Array(_)) && block.skips("color", None) {
         return Vec::new();
     }
-    // Text and background colors are on unless switched off.
-    let has = |name: &str| {
-        *support == Value::Bool(true)
-            || truthy(support.get_str(name))
-            || (matches!(support, Value::Array(_))
-                && support.get_str(name).is_none_or(|v| *v == Value::Null))
-    };
+    let has = |name| has_color(support, name);
     let mut styles = Vec::new();
     if has("text") && !block.skips("color", Some("text")) {
         let custom = block.attribute(&["style", "color", "text"]);

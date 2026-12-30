@@ -1,8 +1,10 @@
 # Progress
 
-Last updated: 2026-12-29
+Last updated: 2026-12-30
 
 ## Current phase
+
+**Registered blocks (2026-12-30).** The post editor, Site Editor, Widgets editor and REST API share the block types that extensions register. The block renderer checks the user's editing rights and the block's attributes before it calls the extension ([docs/EXTENSIONS.md](docs/EXTENSIONS.md)).
 
 **Longer calls (2026-12-29).** A form, an Ajax action or a REST route an extension names, approved by the administrator, may take up to 2 seconds once its nonce was checked, four at once on a site ([ADR 0022](docs/adr/0022-extension-host.md)).
 

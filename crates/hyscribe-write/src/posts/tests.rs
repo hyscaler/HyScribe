@@ -3006,7 +3006,11 @@ async fn an_attachment_s_deletion_is_told() {
         let id = photographer(w, ctx).await?;
         let media = w.author_post_ids_of_types(id, &["attachment"]).await?[0];
         let row = existing(w, media).await?;
-        let post = fired::wp_post(media, &row, 0);
+        let mut post = fired::wp_post(media, &row, 0);
+        // No extension is told a post's password.
+        if let Value::Object { properties, .. } = &mut post {
+            properties.retain(|(name, _)| *name != Key::String(b"post_password".to_vec()));
+        }
         let deleting = wp_delete_attachment(w, ctx, media, true);
         let deleted = hyscribe_model::hooks::within(Some(hooks), deleting).await?;
         assert!(deleted.is_some());

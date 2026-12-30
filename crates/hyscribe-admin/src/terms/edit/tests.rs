@@ -25,7 +25,7 @@ fn kept(answer: Answer) -> String {
         Answer::Denied(message) => died(403, message),
         Answer::Died(message) => died(500, message),
         Answer::Missing(_) | Answer::Conflict(_) => unreachable!(),
-        Answer::Again(_) => unreachable!("a term screen is no user form"),
+        Answer::Again(_) | Answer::PrivacySaved(_) => unreachable!("a term screen is no user form"),
         Answer::Forbidden(_) => unreachable!("only the Customizer refuses so"),
     }
 }

@@ -62,7 +62,9 @@ fn pages_are_php_s() {
         let recorded = String::from_utf8(unhex(f[2])).unwrap();
         let (php, ours) = match ours {
             Answer::Page(page) => (hs_admin_page(&recorded), page),
-            Answer::Again(_) => unreachable!("no terms screen shows a form again"),
+            Answer::Again(_) | Answer::PrivacySaved(_) => {
+                unreachable!("no terms screen shows a form again")
+            }
             Answer::Forbidden(_) => unreachable!("only the Customizer refuses so"),
             Answer::Redirect(to) | Answer::DiedRedirecting(to, _) => {
                 (hs_admin_page(&recorded), format!("302\t{to}"))

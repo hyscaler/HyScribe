@@ -226,3 +226,139 @@ fn the_guide_refuses_a_user_without_privacy_options() {
         Answer::Denied(_)
     ));
 }
+
+/// A dispatcher answering the hooks of the Discussion screen with the
+/// values it was given.
+struct Discussion(Vec<(&'static str, Value)>);
+
+impl hyscribe_model::hooks::Dispatch for Discussion {
+    fn attached(&self, hook: &str) -> bool {
+        self.0.iter().any(|(name, _)| *name == hook)
+    }
+    fn filter(&self, hook: &str, value: Value, _: &[Value]) -> Value {
+        let answer = self.0.iter().find(|(name, _)| *name == hook);
+        answer.map_or(value, |(_, answer)| answer.clone())
+    }
+    fn action(&self, _hook: &str, _args: &[Value]) {}
+}
+
+/// The Discussion screen's page for an administrator with `answers` for
+/// the hooks it names.
+fn discussion_with(answers: Vec<(&'static str, Value)>) -> String {
+    let path = "/hs-admin/options-discussion";
+    let canonical = format!("{SITE}{path}");
+    let asked = request(&canonical, path, &BROWSER);
+    let filters: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        std::sync::Arc::new(Discussion(answers));
+    let Answer::Page(page) =
+        hyscribe_model::hooks::scoped(&filters, || discussion(&Role("administrator"), &asked))
+    else {
+        panic!("no page");
+    };
+    page
+}
+
+fn discussion_page(depth: Option<Value>, avatars: Option<Value>) -> String {
+    let given = [
+        ("thread_comments_depth_max", depth),
+        ("avatar_defaults", avatars),
+    ];
+    discussion_with(
+        given
+            .into_iter()
+            .filter_map(|(hook, answer)| Some((hook, answer?)))
+            .collect(),
+    )
+}
+
+fn text_value(text: &str) -> Value {
+    Value::String(text.as_bytes().to_vec())
+}
+
+fn avatar_list(entries: Vec<(Key, Value)>) -> Option<Value> {
+    Some(Value::Array(entries))
+}
+
+/// The options of the depth select run to what the filter answers, read as
+/// `(int)` reads it, and never past the limit.
+#[test]
+fn the_depth_of_threaded_comments_follows_its_filter() {
+    let options = |page: &str| {
+        let (_, after) = page
+            .split_once("<select name=\"thread_comments_depth\"")
+            .unwrap();
+        let (select, _) = after.split_once("</select>").unwrap();
+        select.matches("<option").count()
+    };
+    assert_eq!(options(&discussion_page(None, None)), 9);
+    for (answer, count) in [
+        (Value::Int(4), 3),
+        (text_value("5"), 4),
+        (Value::Int(1), 0),
+        (Value::Array(vec![(Key::Int(0), Value::Int(3))]), 0),
+        (Value::Int(1_000_000), 999),
+    ] {
+        let page = discussion_page(Some(answer.clone()), None);
+        assert_eq!(options(&page), count, "{answer:?}");
+    }
+}
+
+/// The default avatars are what the filter answers, printed as PHP prints
+/// them: names as they are (a list as "Array"), each key escaped in the
+/// `id` and `value` of its radio button, one that is not text emptied. The
+/// list is bounded: an entry too long or past the 64th is left out, and
+/// an answer that is no list shows none.
+#[test]
+fn the_default_avatars_follow_their_filter() {
+    let radios = |page: &str| page.matches("name='avatar_default'").count();
+    assert_eq!(radios(&discussion_page(None, None)), 10);
+    let key = |text: &str| Key::String(text.as_bytes().to_vec());
+    let entries = vec![
+        (
+            key("mystery"),
+            text_value("Mine <b>bold</b><script>alert(1)</script>"),
+        ),
+        (key("a'\"<b"), text_value("Odd")),
+        (Key::Int(7), Value::Int(12)),
+        (key("list"), Value::Array(Vec::new())),
+        (Key::String(vec![0xff, 0xfe]), text_value("Not text")),
+        (key(&"k".repeat(129)), text_value("Long key")),
+        (key("long-name"), text_value(&"n".repeat(1025))),
+        (key(&"j".repeat(128)), text_value(&"m".repeat(1024))),
+    ];
+    let page = discussion_page(None, avatar_list(entries));
+    assert_eq!(radios(&page), 6);
+    let first = "id='avatar_mystery' value='mystery' checked=\"checked\" />";
+    assert!(page.contains(first), "{page}");
+    assert!(page.contains(" Mine <b>bold</b><script>alert(1)</script></label>"));
+    assert!(page.contains("id='avatar_a&#039;&quot;&lt;b' value='a&#039;&quot;&lt;b' />"));
+    assert!(page.contains("id='avatar_7' value='7' /"));
+    assert!(page.contains(" 12</label>") && page.contains(" Array</label>"));
+    assert!(page.contains("id='avatar_' value='' />") && page.contains(" Not text</label>"));
+    assert!(page.contains(&format!("id='avatar_{}'", "j".repeat(128))));
+    assert_eq!(page.matches("checked=\"checked\" /> <img").count(), 1);
+    assert_eq!(radios(&discussion_page(None, Some(text_value("none")))), 0);
+    assert_eq!(radios(&discussion_page(None, avatar_list(Vec::new()))), 0);
+    let many = (0..70)
+        .map(|n| (key(&format!("d{n}")), text_value("D")))
+        .collect();
+    let page = discussion_page(None, avatar_list(many));
+    assert_eq!(radios(&page), 64);
+    assert!(page.contains("id='avatar_d63'") && !page.contains("id='avatar_d64'"));
+}
+
+/// `default_avatar_select` gets the finished list and its answer is printed
+/// as it is, unless it is past the limit.
+#[test]
+fn the_list_of_default_avatars_follows_default_avatar_select() {
+    let hook = "default_avatar_select";
+    let page = discussion_with(vec![(hook, text_value("<b>mine</b>"))]);
+    assert!(page.contains("<b>mine</b>") && !page.contains("name='avatar_default'"));
+    let long = "x".repeat(262_145);
+    let page = discussion_with(vec![(hook, text_value(&long))]);
+    assert!(!page.contains("xxxxxxxx") && page.contains("name='avatar_default'"));
+    let page = discussion_with(vec![(hook, text_value(&"y".repeat(262_144)))]);
+    assert!(page.contains("yyyyyyyy") && !page.contains("name='avatar_default'"));
+    let page = discussion_with(vec![(hook, Value::Int(5))]);
+    assert!(page.contains("name='avatar_default'"));
+}

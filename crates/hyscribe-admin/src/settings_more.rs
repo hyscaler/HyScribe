@@ -4,9 +4,9 @@
 //! `options-discussion.php` to `options-privacy.php`.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_textarea};
-use hyscribe_model::hooks::policy_content;
+use hyscribe_model::hooks::{apply_filters, apply_filters_taking_any, has_filter, policy_content};
 use hyscribe_model::{OrderBy, PostQuery, StatusFilter};
-use hyscribe_phpser::Value;
+use hyscribe_phpser::{Key, Value};
 use hyscribe_render::date::{Zone, format_unix};
 use hyscribe_render::default_avatar;
 use hyscribe_render::kses::wp_kses_post;
@@ -39,12 +39,80 @@ const SAVE: &str = "<p>You must click the Save Changes button at the bottom of t
 /// avatars.
 const DISCUSSION_JS: &str = "\t<script>\n\t(function($){\n\t\tvar parent = $( '#show_avatars' ),\n\t\t\tchildren = $( '.avatar-settings' );\n\t\tparent.on( 'change', function(){\n\t\t\tchildren.toggleClass( 'hide-if-js', ! this.checked );\n\t\t});\n\t})(jQuery);\n\t</script>\n\t";
 
+/// The most options the depth of threaded comments offers, whatever a
+/// `thread_comments_depth_max` callback answers.
+const DEPTH_LIMIT: i64 = 1000;
+
+/// The most default avatars an `avatar_defaults` callback adds to the list
+/// (the entries it keeps first), and the longest key and name of one.
+const AVATAR_LIMITS: (usize, usize, usize) = (64, 128, 1024);
+
+/// The longest list of default avatars a `default_avatar_select` callback
+/// may answer with; a longer answer leaves the list as it was.
+const AVATAR_LIST_LIMIT: usize = 262_144;
+
+/// `apply_filters( 'default_avatar_select', $avatar_list )`, printed as the
+/// callback gives it, as PHP prints it.
+fn default_avatar_select(list: String) -> String {
+    if !has_filter("default_avatar_select") {
+        return list;
+    }
+    let answer = apply_filters("default_avatar_select", list.clone(), &[]);
+    if answer.len() > AVATAR_LIST_LIMIT {
+        return list;
+    }
+    answer
+}
+
+/// `(int) apply_filters( 'thread_comments_depth_max', 10 )`, to the limit.
+fn depth_max() -> i64 {
+    let max = apply_filters_taking_any("thread_comments_depth_max", Value::Int(10), Vec::new);
+    max.to_int().min(DEPTH_LIMIT)
+}
+
+/// `apply_filters( 'avatar_defaults', $avatar_defaults )`: each key and the
+/// name, as PHP prints each. An answer that is no array lists none, and
+/// an entry past the limits is left out.
+fn avatar_defaults() -> Vec<(Key, Vec<u8>)> {
+    let core = [
+        ("mystery", "Mystery Person"),
+        ("blank", "Blank"),
+        ("gravatar_default", "Gravatar Logo"),
+        ("identicon", "Identicon (Generated)"),
+        ("wavatar", "Wavatar (Generated)"),
+        ("monsterid", "MonsterID (Generated)"),
+        ("retro", "Retro (Generated)"),
+        ("robohash", "RoboHash (Generated)"),
+        ("initials", "Initials (Generated)"),
+        ("color", "Color (Generated)"),
+    ];
+    let key = |key: &str| Key::String(key.as_bytes().to_vec());
+    if !has_filter("avatar_defaults") {
+        return core
+            .map(|(name, text)| (key(name), text.as_bytes().to_vec()))
+            .into();
+    }
+    let entry = |(name, text): (&str, &str)| (key(name), Value::String(text.as_bytes().to_vec()));
+    let given = Value::Array(core.map(entry).into());
+    let Value::Array(answer) = apply_filters_taking_any("avatar_defaults", given, Vec::new) else {
+        return Vec::new();
+    };
+    let (most, longest_key, longest_name) = AVATAR_LIMITS;
+    let kept = answer.into_iter().take(most).filter_map(|(key, name)| {
+        // A list prints as "Array" and a null as nothing, as PHP prints them.
+        let name = name.to_php_string();
+        let fits = key.to_php_string().len() <= longest_key && name.len() <= longest_name;
+        fits.then_some((key, name))
+    });
+    kept.collect()
+}
+
 /// `options-discussion.php`.
 pub fn discussion(site: &dyn SettingsSite, request: &Request) -> Answer {
     let depth = Value::String(option(site, "thread_comments_depth").into_bytes()).to_int();
     let mut select =
         String::from("<select name=\"thread_comments_depth\" id=\"thread_comments_depth\">");
-    for i in 2..=10 {
+    for i in 2..=depth_max() {
         let chosen = selected(depth == i);
         select.push_str(&format!("<option value='{i}'{chosen}>{i}</option>"));
     }
@@ -72,32 +140,29 @@ pub fn discussion(site: &dyn SettingsSite, request: &Request) -> Answer {
     .collect();
     let current = site.option("avatar_default").unwrap_or(b"mystery".to_vec());
     let email = site.user_email();
-    let avatars: String = [
-        ("mystery", "Mystery Person"),
-        ("blank", "Blank"),
-        ("gravatar_default", "Gravatar Logo"),
-        ("identicon", "Identicon (Generated)"),
-        ("wavatar", "Wavatar (Generated)"),
-        ("monsterid", "MonsterID (Generated)"),
-        ("retro", "Retro (Generated)"),
-        ("robohash", "RoboHash (Generated)"),
-        ("initials", "Initials (Generated)"),
-        ("color", "Color (Generated)"),
-    ]
-    .iter()
-    .map(|(key, name)| {
-        let chosen = if current == key.as_bytes() {
-            "checked=\"checked\" "
-        } else {
-            ""
-        };
-        let avatar = default_avatar(&|name| site.option(name), &email, key, 32);
-        format!(
-            "\n\t<label><input type='radio' name='avatar_default' id='avatar_{key}' value='{key}' {chosen}/> {} {name}</label><br />",
-            text(&avatar)
-        )
-    })
-    .collect();
+    let avatars: String = avatar_defaults()
+        .into_iter()
+        .map(|(key, name)| {
+            // `$default === $default_key`: a key PHP made an integer is never it.
+            let chosen = if matches!(&key, Key::String(key) if *key == current) {
+                "checked=\"checked\" "
+            } else {
+                ""
+            };
+            let key = key.to_php_string();
+            // The page is text: a key that is not UTF-8 reaches the avatar
+            // with its bad bytes replaced, and `esc_attr()` empties it.
+            let attr = esc_attr(&key);
+            let key = text(&key);
+            let avatar = default_avatar(&|name| site.option(name), &email, &key, 32);
+            format!(
+                "\n\t<label><input type='radio' name='avatar_default' id='avatar_{attr}' value='{attr}' {chosen}/> {} {}</label><br />",
+                text(&avatar),
+                text(&name)
+            )
+        })
+        .collect();
+    let avatars = default_avatar_select(avatars);
     let mut values = vec![
         ("fields", settings_fields(site, "discussion", request.uri)),
         (
@@ -462,9 +527,13 @@ pub fn privacy_policy_guide(site: &dyn SettingsSite, request: &Request) -> Answe
 
 /// `options-privacy.php`.
 pub fn privacy(site: &dyn SettingsSite, request: &Request) -> Answer {
-    let id = Value::String(option(site, "wp_page_for_privacy_policy").into_bytes()).to_int();
+    let saved = site.privacy_saved();
+    let id = saved.as_ref().map_or_else(
+        || Value::String(option(site, "wp_page_for_privacy_policy").into_bytes()).to_int(),
+        |saved| saved.page,
+    );
     let policy = (id != 0).then(|| u64::try_from(id).ok().and_then(|id| site.post(id)));
-    let (error, page) = match policy {
+    let (mut error, page) = match policy {
         None => (String::new(), None),
         Some(None) => (
             privacy_error(
@@ -480,6 +549,12 @@ pub fn privacy(site: &dyn SettingsSite, request: &Request) -> Answer {
         ),
         Some(page) => (String::new(), page),
     };
+    // `add_settings_error()` of the save comes before the page's own.
+    if let Some(saved) = &saved {
+        let code = "page_for_privacy_policy".to_string();
+        let entry = (code.clone(), code, saved.message.clone(), saved.kind.into());
+        error.insert_str(0, &crate::settings::extension_notices(&[entry]));
+    }
     let links = page.as_ref().map_or("\t\t".into(), |page| {
         let edit = BarSite::admin_url(site, &format!("post.php?post={id}&action=edit"));
         format!(

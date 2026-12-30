@@ -7,7 +7,7 @@ use hyscribe_db::{Connection, Writer};
 use hyscribe_phpser::{Key, Value, parse_str};
 use hyscribe_testkit::fixture_database;
 use hyscribe_testkit::writes::check_writes;
-use hyscribe_write::options::{Autoload, add_option, update_option};
+use hyscribe_write::options::{Autoload, add_metadata, add_option, update_option};
 
 use super::super::tests::Scratch;
 use super::super::tests::unread::Unread;
@@ -847,4 +847,249 @@ async fn extension_admin_surfaces_follow_the_user_and_screen() {
     hyscribe_testkit::writes::load_default_install(&db)
         .await
         .unwrap();
+}
+
+/// A post in the transaction, as `wp_insert_post()` makes it.
+async fn made(
+    write: &mut Write<'_>,
+    (status, kind): (&str, &str),
+    (parent, place): (u64, u64),
+) -> u64 {
+    if kind == "attachment" {
+        // `wp_insert_post()` takes an attachment from an upload only.
+        let fields = write.post(1).await.unwrap().unwrap();
+        let fields = hyscribe_db::PostFields {
+            parent,
+            status: status.into(),
+            post_type: kind.into(),
+            ..fields
+        };
+        let id = 880_000 + place;
+        return write.insert_post_with_id(id, &fields).await.unwrap();
+    }
+    let ctx = context(1, HOME, HOME, Default::default());
+    // "trash:draft" is a post trashed from a draft, as `wp_trash_post()` keeps it.
+    let (status, was) = status.split_once(':').unwrap_or((status, ""));
+    let args = PostArgs {
+        title: b"A page".to_vec(),
+        status: status.into(),
+        post_type: kind.into(),
+        parent,
+        ..PostArgs::default()
+    };
+    let id = wp_insert_post(write, &ctx, args).await.unwrap();
+    if !was.is_empty() {
+        let was = Value::String(was.as_bytes().to_vec());
+        let kept = "_wp_trash_meta_status";
+        add_metadata(write, Meta::Post, id, kept, &was, true)
+            .await
+            .unwrap();
+    }
+    id
+}
+
+/// What "Use This Page" does with `chosen` (the form's field, if any) over
+/// a site whose option held `previous`, for a user who `can` and a theme
+/// that has menus or not: the saved option and the notice shown.
+async fn chosen_page(
+    (previous, chosen): (i64, Option<Value>),
+    (can, menus): (bool, bool),
+    posts: &[(&str, &str, usize)],
+) -> (i64, Vec<String>) {
+    let _one = ONE.lock().await;
+    Unread::can(can, menus);
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let option = Value::Int(previous);
+    update_option(&mut write, "wp_page_for_privacy_policy", &option, None)
+        .await
+        .unwrap();
+    let mut ids = vec![0];
+    for (status, kind, parent) in posts {
+        let id = match *kind {
+            "stray" => 0,
+            _ => made(&mut write, (status, kind), (ids[*parent], ids.len() as u64)).await,
+        };
+        ids.push(id);
+    }
+    if let Some(&(_, _, stray)) = posts.iter().find(|(_, kind, _)| *kind == "stray") {
+        // Attachments no API call makes: a parent that is gone, itself, a loop.
+        let template = write.post(ids[stray]).await.unwrap().unwrap();
+        for (id, parent) in [
+            (888_001, 888_001),
+            (888_002, 777_777),
+            (888_003, 888_004),
+            (888_004, 888_003),
+        ] {
+            let fields = hyscribe_db::PostFields {
+                parent,
+                status: "inherit".into(),
+                ..template.clone()
+            };
+            write.insert_post_with_id(id, &fields).await.unwrap();
+        }
+    }
+    let mut post = form(&[("action", "set-privacy-page")]);
+    post.extend(chosen.map(|chosen| (Key::String(b"page_for_privacy_policy".to_vec()), chosen)));
+    // A chosen post is named by its place in `posts`, from 1.
+    for (_, value) in &mut post {
+        let place = value.as_bytes().and_then(|bytes| bytes.strip_prefix(b"#"));
+        if let Some(place) = place {
+            let id = ids[std::str::from_utf8(place)
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()];
+            *value = Value::String(id.to_string().into_bytes());
+        }
+    }
+    let screen = "/hs-admin/options-privacy";
+    let asked = asked(screen, &[], &post);
+    let answer = screen_handler(screen, &asked)(&mut write, &asked, &Unread::default()).await;
+    let Ok(Answer::PrivacySaved(shown)) = answer else {
+        panic!("not the screen again");
+    };
+    let saved = get_option(&mut write, "wp_page_for_privacy_policy").await;
+    // PHP keeps no notice: the screen is shown in the same answer.
+    let kept = get_option(&mut write, "_transient_settings_errors").await;
+    assert!(matches!(kept, Ok(Value::Bool(false))), "{kept:?}");
+    let note = format!("{} {}", shown.kind, shown.message);
+    assert_eq!(saved.unwrap().to_int(), shown.page);
+    (shown.page, vec![note])
+}
+fn named(id: &str) -> Option<Value> {
+    Some(Value::String(id.as_bytes().to_vec()))
+}
+
+/// A published page chosen where the menus can be followed to: the notice
+/// links the Customizer's menus, and the option holds the page.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_published_page_chosen_asks_to_update_the_menus() {
+    let posts = [("publish", "page", 0)];
+    let (saved, notes) = chosen_page((0, named("#1")), (true, true), &posts).await;
+    assert!(saved > 0);
+    let link = "http://default-install.test/hs-admin/customize?autofocus%5Bpanel%5D=nav_menus";
+    let message = format!(
+        "Privacy Policy page setting updated successfully. Remember to <a href=\"{link}\">update your menus</a>!"
+    );
+    assert_eq!(notes, [format!("success {message}")]);
+}
+
+/// Without the right to edit menus, a theme with menus, or a published
+/// page, the plain notice says it, whatever the page is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_chosen_otherwise_says_it_was_updated() {
+    let plain = ["success Privacy Policy page updated successfully."];
+    let draft = [("draft", "page", 0)];
+    let published = [("publish", "page", 0)];
+    for (chosen, can, posts) in [
+        ("#1", (false, true), &published[..]),
+        ("#1", (true, false), &published[..]),
+        ("#1", (true, true), &draft[..]),
+        ("999999999", (true, true), &published[..]),
+        ("-5", (true, true), &published[..]),
+    ] {
+        let (_, notes) = chosen_page((0, named(chosen)), can, posts).await;
+        assert_eq!(notes, plain, "{chosen} {can:?}");
+    }
+}
+
+/// Clearing the page, or choosing none where none was set, as PHP words it,
+/// and a field that is missing or a list is read as `(int)` reads it.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_page_chosen_removes_it_or_says_none_is_set() {
+    let cases = [
+        ((7, named("0")), (0, "success Privacy Policy page removed.")),
+        ((7, None), (0, "success Privacy Policy page removed.")),
+        ((7, named("")), (0, "success Privacy Policy page removed.")),
+        (
+            (0, named("0")),
+            (0, "info No Privacy Policy page is currently set."),
+        ),
+        (
+            (0, None),
+            (0, "info No Privacy Policy page is currently set."),
+        ),
+        (
+            (0, Some(Value::Array(vec![(Key::Int(0), Value::Int(1))]))),
+            (1, "success Privacy Policy page updated successfully."),
+        ),
+    ];
+    for (given, (saved, note)) in cases {
+        let label = format!("{given:?}");
+        let (now, notes) = chosen_page(given, (true, false), &[]).await;
+        assert_eq!((now, notes), (saved, vec![note.to_string()]), "{label}");
+    }
+}
+
+/// A post of the test: its status, its type and the place of its parent.
+type Made = (&'static str, &'static str, usize);
+
+/// An attachment chosen is as published as `get_post_status()` says: its
+/// own status when private, trash or auto-draft is not, its parent's when
+/// it inherits, and published without a parent, a parent that is gone, or
+/// itself as its parent, and the status a trashed parent had.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_attachment_chosen_follows_its_parent_s_status() {
+    let linked = |notes: &[String]| notes[0].contains("update your menus");
+    for chosen in ["888001", "888002", "888003"] {
+        let strays = [("publish", "attachment", 0), ("publish", "stray", 1)];
+        let (_, notes) = chosen_page((0, named(chosen)), (true, true), &strays).await;
+        assert!(linked(&notes), "{chosen}");
+    }
+    let attachment = |status: &'static str, parent: usize| (status, "attachment", parent);
+    let cases: [(&str, Vec<Made>, bool); 13] = [
+        ("#1", vec![attachment("private", 0)], false),
+        ("#1", vec![attachment("trash", 0)], false),
+        ("#1", vec![attachment("auto-draft", 0)], false),
+        (
+            "#2",
+            vec![("trash:draft", "page", 0), attachment("inherit", 1)],
+            false,
+        ),
+        (
+            "#2",
+            vec![("trash:0", "page", 0), attachment("inherit", 1)],
+            true,
+        ),
+        (
+            "#2",
+            vec![("trash:publish", "page", 0), attachment("inherit", 1)],
+            true,
+        ),
+        (
+            "#2",
+            vec![("trash:private", "page", 0), attachment("inherit", 1)],
+            false,
+        ),
+        ("#1", vec![attachment("draft", 0)], true),
+        ("#1", vec![attachment("inherit", 0)], true),
+        (
+            "#2",
+            vec![("publish", "page", 0), attachment("inherit", 1)],
+            true,
+        ),
+        (
+            "#2",
+            vec![("draft", "page", 0), attachment("inherit", 1)],
+            false,
+        ),
+        (
+            "#3",
+            vec![
+                ("publish", "page", 0),
+                attachment("inherit", 1),
+                attachment("inherit", 2),
+            ],
+            true,
+        ),
+        (
+            "#2",
+            vec![("trash", "page", 0), attachment("inherit", 1)],
+            true,
+        ),
+    ];
+    for (chosen, posts, shown) in cases {
+        let (_, notes) = chosen_page((0, named(chosen)), (true, true), &posts).await;
+        assert_eq!(linked(&notes), shown, "{chosen} {posts:?}");
+    }
 }

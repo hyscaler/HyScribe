@@ -94,6 +94,9 @@ impl ActionSite for Unfiltered {
 }
 
 impl Acting for Unfiltered {
+    fn supports(&self, _: &str) -> bool {
+        unreachable!()
+    }
     fn thumbnail(&self, _: &str, _: i64) -> Option<u64> {
         unreachable!()
     }

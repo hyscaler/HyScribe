@@ -69,10 +69,6 @@ struct Fake {
     plain_editor: bool,
     /// The attachments of `customize-attachments.json`, by ID.
     library: bool,
-    /// Whether the media library cannot give their models.
-    unported: bool,
-    /// The IDs of the attachments whose model the library cannot give.
-    unported_for: Vec<&'static str>,
     /// The Additional CSS post's content, none where its post is not ported.
     css: Option<&'static str>,
     /// Whether the extension owns no option.
@@ -102,8 +98,6 @@ impl Fake {
             bare: false,
             plain_editor: false,
             library: false,
-            unported: false,
-            unported_for: Vec::new(),
             css: Some(""),
             no_options: false,
             shelves: Vec::new(),
@@ -231,9 +225,6 @@ impl Env for Fake {
 
     fn attachment_js(&self, value: &Value) -> Fetched {
         let wanted = text_of(value);
-        if self.unported || self.unported_for.contains(&wanted.as_str()) {
-            return Fetched::Unported;
-        }
         match library().into_iter().find(|(id, _)| *id == wanted) {
             Some((_, found)) if self.library && !matches!(found, Value::Null) => {
                 Fetched::Found(found)
@@ -1390,23 +1381,6 @@ fn stored_media_and_other_unported_values_are_not_served() {
     let mut site = head();
     site.headers = uploads();
     assert!(script(&site).is_some(), "uploaded headers");
-    // A model the media library cannot give is not served.
-    let mut site = variant("c48icon");
-    site.unported = true;
-    assert!(script(&site).is_none(), "an unported attachment");
-    let mut site = variant("c48tt1gone");
-    site.unported = true;
-    assert!(
-        script(&site).is_none(),
-        "an unported attachment of a header"
-    );
-    // So is one that a single control reads: the video, the background and
-    // the header image each leave the pane out.
-    for (id, control) in [("903", "video"), ("904", "background"), ("905", "header")] {
-        let mut site = variant("c48tt1med");
-        site.unported_for.push(id);
-        assert!(script(&site).is_none(), "an unported {control}");
-    }
     // A header image of a file whose attachment is gone has none.
     let mut site = variant("c48tt1med");
     site.mods.insert(
@@ -1517,6 +1491,12 @@ async fn the_admin_answers_the_pane_s_reads() {
         // The menu's Customize, Header and Background follow these.
         assert!(MenuUser::customizes(&admin) && admin.theme_supports("custom-logo"));
         assert!(!admin.theme_supports("custom-header"));
+        // What the saves read through `Acting` is the same answer.
+        assert!(crate::admin::saves::Acting::supports(&admin, "custom-logo"));
+        assert!(!crate::admin::saves::Acting::supports(
+            &admin,
+            "custom-header"
+        ));
         assert!(env.supports(&["custom-logo"]) && env.supports(&["custom-logo", "width"]));
         assert!(!env.supports(&["custom-logo", "unlink-homepage-logo"]));
         assert!(!env.supports(&["nothing"]) && !env.supports(&[]));

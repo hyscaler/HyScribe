@@ -19,6 +19,10 @@ thread_local! {
     static WRITTEN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Whether the tickets have the terms of `types::with_labels`.
     static LABELLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// What the acting user may do, where a test says: `None` reads nothing.
+    static CAN: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    /// Whether the active theme supports menus.
+    static MENUS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Extra taxonomies registered for a test on the current thread.
     static EXTRA_TAXONOMIES: std::cell::RefCell<Vec<TaxonomyScreen>> =
         const { std::cell::RefCell::new(Vec::new()) };
@@ -40,6 +44,13 @@ impl Unread {
     /// The test's tickets have labels, categories and tags too, or not.
     pub(in crate::admin) fn label(on: bool) {
         LABELLED.set(on);
+    }
+
+    /// The acting user can do everything or nothing, and the theme supports
+    /// menus or not, on the current thread.
+    pub(in crate::admin) fn can(allowed: bool, menus: bool) {
+        CAN.set(Some(allowed));
+        MENUS.set(menus);
     }
 
     /// Sets extra taxonomies returned by [`Acting::registered_taxonomies`] on
@@ -144,7 +155,10 @@ impl Acting for Unread {
         unreachable!()
     }
     fn user_can(&self, _: u64, _: &str) -> bool {
-        unreachable!()
+        CAN.get().unwrap()
+    }
+    fn supports(&self, _: &str) -> bool {
+        MENUS.get()
     }
     fn create_nonce(&self, action: &str) -> String {
         format!("nonce-{action}")

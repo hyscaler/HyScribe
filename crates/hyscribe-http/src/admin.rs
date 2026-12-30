@@ -309,6 +309,8 @@ pub(crate) struct Admin<'a> {
     shared: Option<Arc<Site>>,
     /// The user form whose save was refused, shown again with its errors.
     again: Option<Again>,
+    /// What "Use This Page" saved, which the Privacy screen is shown with.
+    privacy: Option<hyscribe_admin::settings::PrivacySaved>,
     /// Whether the profile form of the user a save is for can be shown again,
     /// read before the save runs.
     form_shown: bool,
@@ -374,6 +376,7 @@ impl<'a> Admin<'a> {
             made: RefCell::default(),
             shared: None,
             again: None,
+            privacy: None,
             form_shown: true,
         }
     }
@@ -2007,6 +2010,9 @@ impl SettingsSite for Admin<'_> {
         let printed = running.map(|running| running.request.settings_sections(page));
         String::from_utf8_lossy(&printed.unwrap_or_default()).into_owned()
     }
+    fn privacy_saved(&self) -> Option<hyscribe_admin::settings::PrivacySaved> {
+        self.privacy.clone()
+    }
 }
 
 impl TermsSite for Admin<'_> {
@@ -3013,7 +3019,10 @@ pub(crate) fn screen(
         | "/hs-admin/options-media"
         | "/hs-admin/options-permalink"
         | "/hs-admin/options-privacy" => {
-            settings()?;
+            // "Use This Page" shows the screen in its own answer.
+            if admin.privacy.is_none() {
+                settings()?;
+            }
             let screen = match path {
                 "/hs-admin/options-discussion" => settings_more::discussion,
                 "/hs-admin/options-media" => settings_more::media,
@@ -3349,9 +3358,8 @@ fn served(admin: &Admin, answer: Answer) -> Response {
             let headers = redirecting(screen_headers(), to.as_bytes());
             response(StatusCode::INTERNAL_SERVER_ERROR, headers, body)
         }
-        // Only the handlers of the user forms ask for one, and `save()`
-        // shows the form where it can.
-        Answer::Again(_) => not_ported(),
+        // `save()` shows the screens these two ask for.
+        Answer::Again(_) | Answer::PrivacySaved(_) => not_ported(),
     }
 }
 
@@ -3378,7 +3386,8 @@ fn died(admin: &Admin, status: StatusCode, message: &str) -> Response {
 enum Saved {
     /// The answer.
     Done(Response),
-    /// A user form refused: the screen is shown again, as in `admin.again`.
+    /// A user form refused, or the Privacy screen after "Use This Page": the
+    /// screen is shown, as `admin.again` and `admin.privacy` say.
     Again,
 }
 
@@ -3431,6 +3440,10 @@ fn save(admin: &mut Admin, screen: &str, asked: &Asked) -> Saved {
                 user_id: user.map(|id| hyscribe_phpser::absint(id).to_string()),
                 referer: text("wp_http_referer"),
             });
+            Saved::Again
+        }
+        Ok(Answer::PrivacySaved(saved)) => {
+            admin.privacy = Some(saved);
             Saved::Again
         }
         Ok(answer) => {
@@ -4017,7 +4030,8 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                 let render = |admin: &Admin| {
                     // A POST no action claims is an extension's page's alone; a
                     // refused user form is its screen again.
-                    let answered = match post && admin.again.is_none() {
+                    let shown = admin.again.is_some() || admin.privacy.is_some();
+                    let answered = match post && !shown {
                         true => posted(admin, uri.path(), &requested, (&url, &origin, &browser)),
                         false => screen(admin, uri.path(), &requested, &url, &origin, &browser),
                     };

@@ -657,8 +657,7 @@ pub(super) fn media(
 }
 
 /// The attachment of a theme's media control; `url` where its setting keeps
-/// an address, as an upload's does. One whose model is not ported is left
-/// out.
+/// an address, as an upload's does.
 pub(super) fn attached(
     env: &dyn Env,
     entries: &mut Vec<(&'static str, Value)>,
@@ -666,7 +665,7 @@ pub(super) fn attached(
     url: bool,
 ) {
     let kind = if url { Kind::Background } else { Kind::Media };
-    attachment(env, entries, values, kind).unwrap_or(());
+    attachment(env, entries, values, kind);
 }
 
 const IMAGE_EXTENSIONS: [&str; 12] = [
@@ -682,7 +681,7 @@ fn attachment(
     entries: &mut Vec<(&'static str, Value)>,
     (current, default): (&Value, &Value),
     kind: Kind,
-) -> Option<()> {
+) {
     let default = text(default);
     let shown = text(current);
     let wanted = !default.is_empty() && default != "0";
@@ -702,7 +701,6 @@ fn attachment(
                 _ => match env.attachment_js(current) {
                     Fetched::Found(found) => found,
                     Fetched::Missing => Value::Null,
-                    Fetched::Unported => return None,
                 },
             };
             put("attachment", found);
@@ -714,11 +712,9 @@ fn attachment(
             match env.attachment_js(&Value::Int(id.cast_signed())) {
                 Fetched::Found(found) => put("attachment", found),
                 Fetched::Missing => {}
-                Fetched::Unported => return None,
             }
         }
     }
-    Some(())
 }
 
 /// The attachment a control fakes for a default, which is a URL.
@@ -902,7 +898,7 @@ fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool)
         ("description", s(&control.description)),
         ("instanceNumber", int(control.instance as i64)),
     ];
-    let media = |entries: &mut Vec<(&'static str, Value)>, mime: &str, kind: Kind| -> Option<()> {
+    let media = |entries: &mut Vec<(&'static str, Value)>, mime: &str, kind: Kind| {
         entries.push(("mime_type", s(mime)));
         entries.push(("button_labels", button_labels(kind, mime)));
         entries.push(("canUpload", Value::Bool(env.can("upload_files"))));
@@ -915,9 +911,9 @@ fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool)
             entries.push(("defaultValue", first.default_value(env)));
             entries.push(("mode", s("full")));
         }
-        Kind::Media => media(&mut entries, "video", control.kind)?,
+        Kind::Media => media(&mut entries, "video", control.kind),
         Kind::SiteIcon | Kind::Cropped => {
-            media(&mut entries, "image", control.kind)?;
+            media(&mut entries, "image", control.kind);
             let (width, height, flex_width, flex_height) = if control.kind == Kind::SiteIcon {
                 (int(512), int(512), int(0), int(0))
             } else {
@@ -938,7 +934,7 @@ fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool)
             entries.push(("flex_width", flex_width));
             entries.push(("flex_height", flex_height));
         }
-        Kind::Header | Kind::Background => media(&mut entries, "image", control.kind)?,
+        Kind::Header | Kind::Background => media(&mut entries, "image", control.kind),
         Kind::CodeEditor => {
             // Highlighting off leaves `wp_enqueue_code_editor()` false.
             let editor = hyscribe_admin::customize::css_editor_settings(&env.site_url());

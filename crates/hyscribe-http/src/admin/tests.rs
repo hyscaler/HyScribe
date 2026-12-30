@@ -5698,3 +5698,47 @@ async fn edit_screen_redirects_comment_queries_without_an_action() {
     let response = send(&site, "GET", unknown, &cookies, None).await;
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
 }
+
+/// "Use This Page" answers with the Privacy screen itself: the page saved
+/// is chosen in its list, the notice is printed once with the link PHP
+/// prints where the menus can be followed to, and no transient is kept.
+#[tokio::test(flavor = "multi_thread")]
+async fn using_a_page_shows_the_privacy_screen_with_its_notice() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, "set-privacy-page").await;
+    let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary).await;
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let site = Arc::new(site.with_writer(writer.unwrap()));
+    let form = format!(
+        "action=set-privacy-page&page_for_privacy_policy=2&_wpnonce={nonce}&submit=Use+This+Page"
+    );
+    let form = ("application/x-www-form-urlencoded", form.as_str());
+    let shown = send(
+        &site,
+        "POST",
+        "/hs-admin/options-privacy",
+        &cookies,
+        Some(form),
+    )
+    .await;
+    assert_eq!(shown.status(), StatusCode::OK);
+    let page = page_of(shown).await;
+    assert!(page.contains("value=\"2\" selected=\"selected\""), "{page}");
+    let notice = "<strong>Privacy Policy page updated successfully.</strong>";
+    assert_eq!(page.matches(notice).count(), 1, "{page}");
+    assert!(page.contains("id=\"setting-error-page_for_privacy_policy\""));
+    let again = send(&site, "GET", "/hs-admin/options-privacy", &cookies, None).await;
+    let again = page_of(again).await;
+    assert!(!again.contains("Privacy Policy page updated"));
+    let kept = site.db.option("_transient_settings_errors").await.unwrap();
+    assert_eq!(kept, None);
+}

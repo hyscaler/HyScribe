@@ -2890,6 +2890,8 @@ pub enum Answer {
     /// A user form's save refused: its screen shown again with these error
     /// messages (HTML, as `WP_Error::get_error_messages()` gives them).
     Again(Vec<String>),
+    /// "Use This Page" saved: the Privacy screen shown with what it saved.
+    PrivacySaved(crate::settings::PrivacySaved),
 }
 
 impl Answer {

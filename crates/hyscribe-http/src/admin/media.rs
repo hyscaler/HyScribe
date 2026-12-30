@@ -212,7 +212,7 @@ fn get_attachment(admin: &Admin, asked: &Asked) -> Option<Response> {
     let Some(post) = post else {
         return Some(json(ERROR.to_vec()));
     };
-    prepare_for_js(admin, &post).and_then(success).map(json)
+    success(prepare_for_js(admin, &post)).map(json)
 }
 
 /// `wp_ajax_query_attachments()`: the attachments, and their count and
@@ -232,13 +232,12 @@ fn query_attachments(admin: &Admin, asked: &Asked) -> Option<Response> {
     let posts = posts
         .iter()
         .zip(0..)
-        .map(|(post, n)| prepare_for_js(admin, post).map(|data| (Key::Int(n), data)))
-        .collect::<Option<Vec<_>>>();
+        .map(|(post, n)| (Key::Int(n), prepare_for_js(admin, post)))
+        .collect::<Vec<_>>();
     let total = i64::try_from(total).unwrap_or(i64::MAX);
     // `(int) ceil( $total / $per_page )`, which -1 makes negative.
     let pages = -(-total).div_euclid(per_page);
-    let body = posts.and_then(|posts| success(Value::Array(posts)));
-    body.map(|body| {
+    success(Value::Array(posts)).map(|body| {
         let mut response = json(body);
         let headers = response.headers_mut();
         headers.insert("x-wp-total", HeaderValue::from(total));
@@ -348,10 +347,9 @@ fn featured_image(admin: &Admin, id: u64, size: &str) -> Option<Value> {
     ]))
 }
 
-/// `wp_prepare_attachment_for_js( $post )` for the current user; a size
-/// that cannot be known is left out, so it always answers.
-pub(super) fn prepare_for_js(admin: &Admin, post: &Post) -> Option<Value> {
-    Some(prepared_for_js(admin, post, &SIZES))
+/// `wp_prepare_attachment_for_js( $post )` for the current user.
+pub(super) fn prepare_for_js(admin: &Admin, post: &Post) -> Value {
+    prepared_for_js(admin, post, &SIZES)
 }
 
 /// [`prepare_for_js`] with the sizes `image_size_names_choose` leaves,

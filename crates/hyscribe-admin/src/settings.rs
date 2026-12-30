@@ -38,6 +38,24 @@ pub trait SettingsSite: UsersSite {
     /// `do_settings_sections( $page )` over the sections the active
     /// extensions add (SDK 0.9) to a core screen.
     fn extension_sections(&self, page: &str) -> String;
+
+    /// What "Use This Page" has just saved, which the Privacy screen it
+    /// answers with shows in place of the option it read before.
+    fn privacy_saved(&self) -> Option<PrivacySaved> {
+        None
+    }
+}
+
+/// The page "Use This Page" saved as the privacy policy page and the notice
+/// `add_settings_error()` gave, of type `success` or `info`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrivacySaved {
+    /// The page ID, 0 for none.
+    pub page: i64,
+    /// The notice's text.
+    pub message: String,
+    /// The notice's type.
+    pub kind: &'static str,
 }
 
 /// A bucket the uploads are kept in.

@@ -208,8 +208,6 @@ pub(crate) enum Fetched {
     Found(Value),
     /// Nothing, as PHP answers a value that is no attachment.
     Missing,
-    /// An attachment whose model is not ported.
-    Unported,
 }
 
 /// `unsanitized_post_values()` of a changeset's data: each setting that has
@@ -423,8 +421,7 @@ impl Env for Admin<'_> {
             .filter(|post| post.post_type == "attachment");
         match post {
             None => Fetched::Missing,
-            Some(post) => super::super::media::prepare_for_js(self, &post)
-                .map_or(Fetched::Unported, Fetched::Found),
+            Some(post) => Fetched::Found(super::super::media::prepare_for_js(self, &post)),
         }
     }
 

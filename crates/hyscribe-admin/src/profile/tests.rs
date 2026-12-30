@@ -98,7 +98,9 @@ fn edit_and_add_pages_are_php_s() {
         };
         let (php, ours) = match ours {
             Answer::Page(page) => (hs_admin_page(&recorded), page),
-            Answer::Again(_) => unreachable!("no golden row here is a refused save"),
+            Answer::Again(_) | Answer::PrivacySaved(_) => {
+                unreachable!("no golden row here is a refused save")
+            }
             Answer::Forbidden(_) => unreachable!("only the Customizer refuses so"),
             Answer::Denied(message) => (recorded, die(403, message)),
             Answer::Died(message) | Answer::Missing(message) | Answer::Conflict(message) => {

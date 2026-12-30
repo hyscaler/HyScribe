@@ -19,6 +19,9 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Extensions can filter image and iframe loading, content images and comment excerpts. Modified date and time filters also run for a missing post
 - The Themes screen and both REST theme routes include child packages of built-in themes
 - ADRs [0034](docs/adr/0034-host-patterns-redirects-and-comment-filters.md), [0035](docs/adr/0035-extensions-extending-extensions.md), [0036](docs/adr/0036-posts-of-other-types.md), [0037](docs/adr/0037-customizer.md), [0040](docs/adr/0040-scripts-and-styles-of-other-sites.md) and [0042](docs/adr/0042-user-switching.md) are accepted, with the amendments of ADRs 0013, 0016, 0022 to 0027, 0032 and 0033 made for the same work
+- Settings, Privacy: "Use This Page" saves the chosen page as `wp_page_for_privacy_policy` and answers with the Privacy screen and PHP's notice, as PHP does, with no redirect and no kept notice (updated, with the link to update the menus where the page is published, the user may edit theme options and the theme has menus; removed; or none is set)
+- Settings, Discussion: `thread_comments_depth_max`, `avatar_defaults` and `default_avatar_select` reach extensions, bounded; the avatar names print as PHP prints them
+- Media and the Customizer: an attachment whose file is gone, unreadable or outside the uploads folder leaves `filesizeInBytes` and `filesizeHumanReadable` out of its model, as `wp_prepare_attachment_for_js()` does, instead of answering 501 for the Customizer screen, `get-attachment` and the whole of `query-attachments`
 - An extension that changes keys or drops tables of its own asks for `[database] alter`, a permission apart from `own`
 - An extension replaces or takes out its own block patterns and HyScribe's built-in ones, not a theme's or another extension's
 - `wp_insert_post_data` runs for posts, pages and extensions' types, not for templates, revisions, menu items or privacy requests

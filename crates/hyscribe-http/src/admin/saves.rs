@@ -88,6 +88,8 @@ pub(crate) trait Acting: ActionSite {
     fn running(&self) -> Option<&crate::extensions::Running> {
         None
     }
+    /// `current_theme_supports( $feature )` of the active theme.
+    fn supports(&self, feature: &str) -> bool;
     /// `get_theme_support( $feature )[0]` of the running theme with its
     /// defaults, false where not supported.
     fn theme_support_args(&self, _: &str) -> Value {
@@ -209,6 +211,9 @@ impl Acting for Admin<'_> {
     }
     fn theme_support_args(&self, feature: &str) -> Value {
         crate::admin::customize::env::support_args_of(self.site.running.as_ref(), feature)
+    }
+    fn supports(&self, feature: &str) -> bool {
+        hyscribe_admin::widgets::WidgetsSite::supports(self, feature)
     }
     fn form_renders(&self) -> bool {
         self.form_shown
@@ -469,6 +474,7 @@ pub(super) fn handler(screen: &str, action: &[u8]) -> Option<Handler> {
         ("options", b"dismiss") => Some(options::dismiss),
         ("options-permalink", b"") => Some(options::permalinks),
         ("options-privacy", b"create-privacy-page") => Some(options::create_privacy_page),
+        ("options-privacy", b"set-privacy-page") => Some(options::set_privacy_page),
         ("themes", b"activate") => Some(themes::activate),
         ("plugins", b"activate") => Some(plugins::activate),
         ("plugins", b"deactivate") => Some(plugins::deactivate),

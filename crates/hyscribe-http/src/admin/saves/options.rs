@@ -8,6 +8,10 @@
 use hyscribe_admin::actions::{Asked, option_page};
 use hyscribe_admin::menu::link;
 use hyscribe_admin::posts::Answer;
+use hyscribe_admin::settings::PrivacySaved;
+use std::future::Future;
+use std::pin::Pin;
+
 use hyscribe_db::Write;
 use hyscribe_mail::admin_email_changed;
 use hyscribe_model::hooks::do_action;
@@ -16,8 +20,8 @@ use hyscribe_phpser::{
 };
 use hyscribe_write::Error;
 use hyscribe_write::options::{
-    Autoload, INVALID_ZONE, delete_option, get_option, is_zone, sanitize_option, sanitize_update,
-    set_transient, update_option,
+    Autoload, INVALID_ZONE, Meta, delete_option, get_metadata, get_option, is_zone,
+    sanitize_option, sanitize_update, set_transient, update_option,
 };
 use hyscribe_write::posts::{PostArgs, wp_insert_post};
 
@@ -644,6 +648,93 @@ pub(super) fn create_privacy_page<'a>(
         update_option(write, "wp_page_for_privacy_policy", &option, None).await?;
         let to = admin_url(write, &format!("post.php?post={id}&action=edit")).await?;
         Ok(Answer::Redirect(to))
+    })
+}
+
+/// `get_post_status( $id )`, `None` for a post that is not there: an
+/// attachment's status follows its parent's, to a depth the chain of a
+/// stored parent cannot reach without a loop.
+fn post_status<'a>(
+    write: &'a mut Write<'_>,
+    id: u64,
+    depth: u8,
+) -> Pin<Box<dyn Future<Output = Result<Option<String>, Error>> + 'a>> {
+    Box::pin(async move {
+        let Some(post) = write.post(id).await? else {
+            return Ok(None);
+        };
+        if post.post_type != "attachment" {
+            return Ok(Some(post.status));
+        }
+        if post.status != "inherit" {
+            let own = ["private", "trash", "auto-draft"].contains(&post.status.as_str());
+            return Ok(Some(if own { post.status } else { "publish".into() }));
+        }
+        let unattached = post.parent == id || depth == 0;
+        if unattached || write.post(post.parent).await?.is_none() {
+            return Ok(Some("publish".into()));
+        }
+        let parent = post_status(write, post.parent, depth - 1).await?;
+        if parent.as_deref() != Some("trash") {
+            return Ok(parent);
+        }
+        // The parent's status before it was trashed.
+        let kept = get_metadata(write, Meta::Post, post.parent, "_wp_trash_meta_status").await?;
+        let kept = kept.first().map(Value::to_php_string).unwrap_or_default();
+        let empty = kept.is_empty() || kept == b"0";
+        Ok(Some(if empty { "publish".into() } else { text(&kept) }))
+    })
+}
+
+/// The Privacy screen's "Use This Page": the chosen page, or none, becomes
+/// the site's policy page, and the screen is shown again saying so.
+pub(super) fn set_privacy_page<'a>(
+    write: &'a mut Write<'_>,
+    asked: &'a Asked<'a>,
+    acting: &'a dyn Acting,
+) -> Saving<'a> {
+    Box::pin(async move {
+        let option = "wp_page_for_privacy_policy";
+        let previous = get_option(write, option).await?.to_int();
+        let chosen = lookup(asked.post, "page_for_privacy_policy").map_or(0, Value::to_int);
+        update_option(write, option, &Value::Int(chosen), None).await?;
+        let mut kind = "success";
+        let message = if chosen != 0 {
+            let published = u64::try_from(chosen).ok();
+            let published = match published {
+                Some(id) => post_status(write, id, 8).await?.as_deref() == Some("publish"),
+                None => false,
+            };
+            // Only where the menus link can be followed.
+            let menus = published
+                && read(|| acting.user_can(asked.user, "edit_theme_options"))
+                && read(|| acting.supports("menus"));
+            if menus {
+                let customize = admin_url(write, "customize.php").await?;
+                let url = add_query_arg(
+                    &[(b"autofocus[panel]", Some(b"nav_menus"))],
+                    customize.as_bytes(),
+                );
+                let url = text(&hyscribe_kses::esc_url(&url));
+                format!(
+                    "Privacy Policy page setting updated successfully. Remember to <a href=\"{url}\">update your menus</a>!"
+                )
+            } else {
+                "Privacy Policy page updated successfully.".to_string()
+            }
+        } else if previous != 0 {
+            "Privacy Policy page removed.".to_string()
+        } else {
+            kind = "info";
+            "No Privacy Policy page is currently set.".to_string()
+        };
+        // PHP shows the screen in this answer with the notice, and keeps none.
+        let saved = PrivacySaved {
+            page: chosen,
+            message,
+            kind,
+        };
+        Ok(Answer::PrivacySaved(saved))
     })
 }
 

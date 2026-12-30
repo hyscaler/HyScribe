@@ -72,7 +72,9 @@ fn pages_are_php_s() {
         let recorded = String::from_utf8(unhex(f[2])).unwrap();
         let (php, ours) = match ours {
             Answer::Page(page) => (settled_page(&hs_admin_page(&recorded)), settled_page(&page)),
-            Answer::Again(_) => unreachable!("no comments screen shows a form again"),
+            Answer::Again(_) | Answer::PrivacySaved(_) => {
+                unreachable!("no comments screen shows a form again")
+            }
             Answer::Forbidden(_) => unreachable!("only the Customizer refuses so"),
             Answer::Denied(message)
             | Answer::Died(message)

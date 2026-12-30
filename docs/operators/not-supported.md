@@ -96,7 +96,7 @@ Ported, through the same checks as PHP:
 - Comments: approve, unapprove, spam, trash, delete, reply, Quick Edit, the comment edit screen, bulk actions
 - Categories and tags: add, edit, Quick Edit, delete, bulk delete
 - Users: add, edit, profile, change role, delete with reassignment, password reset, log out everywhere
-- Settings screens' saves, the permalink structure, creating the privacy policy page
+- Settings screens' saves, the permalink structure, creating or choosing the privacy policy page
 - Dashboard: welcome panel, box order and closed boxes, hidden columns, admin color scheme
 - Media: uploads, the attachment edit screen's save, attach and detach, delete
 - Media: the image editor's save, scale, crop and restore

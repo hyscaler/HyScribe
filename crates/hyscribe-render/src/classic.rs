@@ -130,6 +130,8 @@ pub struct Classic {
     body_opened: bool,
     /// The core blocks' styles the content enqueued, in order.
     block_styles: Vec<String>,
+    /// The block supports rules the content added, for `core-block-supports`.
+    block_rules: Vec<crate::layout::Rule>,
     /// The random header image picked, which stays for the request.
     random_header: OnceCell<Vec<(Key, Value)>>,
     /// The settings of each header video printed, for its script.
@@ -153,6 +155,7 @@ impl Classic {
             gallery_instances: 0,
             body_opened: false,
             block_styles: Vec::new(),
+            block_rules: Vec::new(),
             random_header: OnceCell::new(),
             header_videos: Vec::new(),
         }
@@ -162,6 +165,12 @@ impl Classic {
     /// footer prints late.
     pub fn block_styles(&self) -> &[String] {
         &self.block_styles
+    }
+
+    /// The compiled block supports stylesheet for `core-block-supports`,
+    /// empty when no block added rules.
+    pub fn block_supports(&self) -> String {
+        crate::layout::stylesheet(&self.block_rules)
     }
 
     /// The settings of the header videos printed since last asked, each of

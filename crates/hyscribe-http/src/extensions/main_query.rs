@@ -122,7 +122,13 @@ pub(super) fn served(
             Value::String(_) => Ok(()),
             _ => Err("order is ASC or DESC".into()),
         },
-        "meta_query" | "meta_key" | "meta_value" | "meta_compare" | "meta_type" => {
+        "meta_query"
+        | "meta_key"
+        | "meta_value"
+        | "meta_compare"
+        | "meta_type"
+        | "meta_compare_key"
+        | "meta_type_key" => {
             // A value waits for its key, which PHP reads all at once.
             let meta = super::query::meta(get).ok_or_else(|| {
                 format!("{name} is not served on the main query, or is set before its meta_key")

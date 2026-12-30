@@ -7,7 +7,7 @@
 use hyscribe_model::{
     Clause, Group, MetaCast, MetaClause, MetaCompare, MetaQuery, MetaTest, OrderBy,
 };
-use hyscribe_phpser::{Key, Value, lookup, php_trim};
+use hyscribe_phpser::{Key, Value, is_empty_string, lookup, php_trim};
 
 use super::terms::{any, count};
 
@@ -57,9 +57,10 @@ struct Named {
 impl Asked {
     /// What `orderby` sorts by for `key` when a clause gives it, as
     /// `parse_orderby()` looks: the first clause by `meta_value`,
-    /// `meta_value_num` or its meta key, any by its name. The outer `None`
-    /// is a clause not every post found has a row of, a name two share, or
-    /// one PHP itself gives a clause.
+    /// `meta_value_num` or its meta key, any by its name (including the
+    /// `-1`, `-2`, ... suffixes `WP_Meta_Query` gives duplicate names). The
+    /// outer `None` is a clause not every post found has a row of, or a
+    /// table alias PHP itself gives a clause.
     pub(super) fn order(&self, key: &[u8]) -> Option<Option<OrderBy>> {
         if POST_KEYS.contains(&key) {
             return Some(None);
@@ -74,9 +75,6 @@ impl Asked {
             let Some(at) = self.clauses.iter().position(named) else {
                 return (!alias(key)).then_some(None);
             };
-            if self.clauses.iter().skip(at + 1).any(named) {
-                return None;
-            }
             (at, false)
         };
         let sorts = self.clauses.get(at).is_some_and(|clause| clause.sorts);
@@ -87,11 +85,68 @@ impl Asked {
     }
 }
 
-/// Whether `key` is a name `WP_Meta_Query` makes: a join's alias, or a taken
-/// name with its number.
+/// Whether `key` is a join alias `WP_Meta_Query` generates: `mt<digits>` or
+/// `<prefix>postmeta` (with an optional `-<digits>` collision suffix).
 fn alias(key: &[u8]) -> bool {
-    let joined = |rest: &[u8]| rest.first().is_some_and(u8::is_ascii_digit);
-    key.strip_prefix(b"mt").is_some_and(joined) || key.ends_with(b"postmeta") || key.contains(&b'-')
+    let digits = |rest: &[u8]| rest.first().is_some_and(u8::is_ascii_digit);
+    let postmeta = |name: &[u8]| {
+        name.ends_with(b"postmeta")
+            || name.iter().rposition(|&b| b == b'-').is_some_and(|at| {
+                let (base, tail) = (name.get(..at), name.get(at + 1..));
+                base.is_some_and(|base| base.ends_with(b"postmeta")) && tail.is_some_and(digits)
+            })
+    };
+    key.strip_prefix(b"mt").is_some_and(digits) || postmeta(key)
+}
+
+/// Gives each named clause the unique key `get_sql_for_clause()` stores it
+/// under (`name`, `name-1`, `name-2`, ...). A clause whose name looks like a
+/// table alias after an unnamed clause cannot safely sort, since PHP's
+/// earlier unnamed clause may have taken that key.
+fn dedup_names(clauses: &mut [Named]) {
+    let mut taken: Vec<Vec<u8>> = Vec::new();
+    let mut unnamed = false;
+    for clause in clauses {
+        let Some(base) = clause.name.clone() else {
+            unnamed = true;
+            continue;
+        };
+        let mut name = base.clone();
+        let mut n = 1usize;
+        while taken.contains(&name) {
+            name = [base.as_slice(), b"-", n.to_string().as_bytes()].concat();
+            n += 1;
+        }
+        if unnamed && alias(&name) {
+            clause.sorts = false;
+        }
+        taken.push(name.clone());
+        clause.name = Some(name);
+    }
+}
+
+/// Whether `compare_key` matches only the clause's own key (`=` or `EXISTS`,
+/// or an unknown comparison PHP turns into `=`). Any other comparison reads
+/// ungranted keys or takes a list.
+fn served_compare_key(value: Option<&Value>) -> bool {
+    let Some(value) = value.filter(|value| **value != Value::Null) else {
+        return true;
+    };
+    if matches!(value, Value::Array(_)) {
+        return false;
+    }
+    !matches!(
+        value.to_php_string().to_ascii_uppercase().as_slice(),
+        b"!="
+            | b"LIKE"
+            | b"NOT LIKE"
+            | b"IN"
+            | b"NOT IN"
+            | b"NOT EXISTS"
+            | b"RLIKE"
+            | b"REGEXP"
+            | b"NOT REGEXP"
+    )
 }
 
 /// `WP_Meta_Query::parse_query_vars()`: the clause `meta_key` and the
@@ -107,35 +162,48 @@ pub(in crate::extensions) fn asked<'a>(
         Value::Array(list) => !list.is_empty(),
         _ => true,
     });
+    let compare_key = given("meta_compare_key");
+    let type_key = given("meta_type_key");
     let nested = meta_query(get("meta_query").unwrap_or(&Value::Null))?;
-    let Some(key) = given("meta_key") else {
-        return value.is_none().then_some(nested);
+    let mut asked = match given("meta_key") {
+        None => {
+            let ok = value.is_none() && served_compare_key(compare_key) && type_key.is_none();
+            ok.then_some(nested)?
+        }
+        Some(key) => {
+            let fields = [
+                ("key", Some(key)),
+                ("compare", given("meta_compare")),
+                ("type", given("meta_type")),
+                ("compare_key", compare_key),
+                ("type_key", type_key),
+                ("value", value),
+            ];
+            let field = |(name, value): (&str, Option<&Value>)| {
+                value.map(|value| (Key::String(name.into()), value.clone()))
+            };
+            let fields: Vec<_> = fields.into_iter().filter_map(field).collect();
+            let (clause, named) = first_order(None, &fields)?;
+            let mut clauses = vec![Clause::One(clause)];
+            let mut names = vec![named];
+            if let Some(nested) = nested {
+                clauses.push(Clause::Group(nested.query));
+                names.extend(nested.clauses);
+            }
+            let query = Group {
+                any: false,
+                clauses,
+            };
+            (count(&query) <= MAX_CLAUSES).then_some(Some(Asked {
+                query,
+                clauses: names,
+            }))?
+        }
     };
-    let fields = [
-        ("key", Some(key)),
-        ("compare", given("meta_compare")),
-        ("type", given("meta_type")),
-        ("value", value),
-    ];
-    let field = |(name, value): (&str, Option<&Value>)| {
-        value.map(|value| (Key::String(name.into()), value.clone()))
-    };
-    let fields: Vec<_> = fields.into_iter().filter_map(field).collect();
-    let (clause, named) = first_order(None, &fields)?;
-    let mut clauses = vec![Clause::One(clause)];
-    let mut names = vec![named];
-    if let Some(nested) = nested {
-        clauses.push(Clause::Group(nested.query));
-        names.extend(nested.clauses);
+    if let Some(asked) = &mut asked {
+        dedup_names(&mut asked.clauses);
     }
-    let query = Group {
-        any: false,
-        clauses,
-    };
-    (count(&query) <= MAX_CLAUSES).then_some(Some(Asked {
-        query,
-        clauses: names,
-    }))
+    Some(asked)
 }
 
 /// A user list's `meta_query`, `None` inside for no clause: first order
@@ -226,7 +294,9 @@ fn first_order(name: Option<&Key>, fields: &[(Key, Value)]) -> Option<(MetaClaus
     let Some(Value::String(key)) = get("key") else {
         return None;
     };
-    if get("compare_key").is_some() || get("type_key").is_some() {
+    if !served_compare_key(get("compare_key"))
+        || get("type_key").is_some_and(|value| *value != Value::Null)
+    {
         return None;
     }
     let cast = cast(get("type"))?;
@@ -272,7 +342,7 @@ fn first_order(name: Option<&Key>, fields: &[(Key, Value)]) -> Option<(MetaClaus
     };
     let named = Named {
         name: match name {
-            Some(Key::String(name)) if !name.is_empty() => Some(name.clone()),
+            Some(Key::String(name)) if !is_empty_string(name) => Some(name.clone()),
             _ => None,
         },
         key: key.clone(),

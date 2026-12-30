@@ -47,7 +47,7 @@ fn a_clause_as_asked() {
         Asked {
             taxonomy: "x".into(),
             hierarchical: None,
-            operator: Operator::NotIn,
+            operator: Operator::NotIn(true),
             terms: Terms::Names(vec![b"A b".to_vec()]),
             children: false,
         }
@@ -62,9 +62,14 @@ fn a_clause_as_asked() {
     }
     for (operator, read) in [
         ("IN", Operator::In),
-        ("AND", Operator::And),
+        ("in", Operator::In),
+        ("not in", Operator::NotIn(false)),
+        ("AND", Operator::And(true)),
+        ("and", Operator::And(false)),
         ("EXISTS", Operator::Exists),
+        ("exists", Operator::Exists),
         ("NOT EXISTS", Operator::NotExists),
+        ("not exists", Operator::NotExists),
     ] {
         let clause = format!(r#"{{"taxonomy":"x","operator":"{operator}"}}"#);
         assert_eq!(one(&clause).operator, read);
@@ -106,10 +111,11 @@ fn what_is_not_served() {
         "1",
         r#"[[]]"#,
         r#"[{"terms":[1]}]"#,
+        r#"[{"terms":[1],"field":"term_taxonomy_id"}]"#,
         r#"[{"taxonomy":["category"],"terms":[1]}]"#,
         r#"[{"taxonomy":"nav_menu","terms":[1]}]"#,
         r#"[{"taxonomy":"category","terms":[1],"field":"id"}]"#,
-        r#"[{"taxonomy":"category","terms":[1],"operator":"in"}]"#,
+        r#"[{"taxonomy":"category","terms":[1],"operator":"LIKE"}]"#,
         r#"[{"taxonomy":"category","terms":[[1]]}]"#,
         r#"[{"taxonomy":"category","terms":"a <b>","field":"name"}]"#,
     ] {
@@ -172,6 +178,22 @@ async fn terms_are_looked_up() {
             r#""terms":[1,2],"operator":"AND""#,
             Some(TermTest::In(Vec::new())),
         ),
+        (
+            r#""terms":[1,2],"operator":"and""#,
+            Some(TermTest::All(vec![1])),
+        ),
+        (
+            r#""terms":[1,2],"field":"term_taxonomy_id","include_children":false,"operator":"and""#,
+            Some(TermTest::In(Vec::new())),
+        ),
+        (
+            r#""terms":[1,2],"field":"term_taxonomy_id","operator":"and""#,
+            Some(TermTest::All(vec![1])),
+        ),
+        (
+            r#""terms":[1],"operator":"not in""#,
+            Some(TermTest::NotIn(vec![1])),
+        ),
         (r#""terms":[2]"#, Some(TermTest::In(Vec::new()))),
         (r#""terms":[2],"operator":"NOT IN""#, None),
         (r#""terms":[0]"#, Some(TermTest::In(Vec::new()))),
@@ -214,6 +236,16 @@ async fn terms_are_looked_up() {
     let unknown = found(r#"[{"taxonomy":"x","operator":"EXISTS"}]"#, 0).await;
     assert_eq!(
         unknown.unwrap().0,
+        Some(group(false, vec![TermTest::In(Vec::new())]))
+    );
+    // Flat taxonomy `term_taxonomy_id` with lowercase `and` skips `transform_query()`.
+    let flat_tt = found(
+        r#"[{"taxonomy":"post_tag","terms":[1],"field":"term_taxonomy_id","operator":"and"}]"#,
+        MAX_TERMS,
+    )
+    .await;
+    assert_eq!(
+        flat_tt.unwrap().0,
         Some(group(false, vec![TermTest::In(Vec::new())]))
     );
 }
@@ -265,6 +297,11 @@ async fn children_are_looked_up() {
     );
     let twice = r#""terms":[811,812],"operator":"AND""#;
     assert_eq!(found(twice, 4).await, Some((TermTest::In(Vec::new()), 2)));
+    let twice_lower = r#""terms":[811,812],"operator":"and""#;
+    assert_eq!(
+        found(twice_lower, 4).await,
+        Some((TermTest::All(vec![911, 912]), 2))
+    );
     // Flat taxonomies cap a lookup by name to the count given; hierarchical
     // ones take every matching term (`WP_Tax_Query::transform_query()`).
     let mut by_name = Read::Shadow(&db);
@@ -316,4 +353,27 @@ fn the_main_query_s_terms_know_their_taxonomy() {
         });
         assert_eq!(asked.hierarchical, Some(hierarchical), "{taxonomy}");
     }
+}
+
+/// `parse_tax_query()`: a `tag` is met in all its parts when it holds `+` or
+/// white space, or when `cat` is asked too, and in any when it holds a comma.
+#[test]
+fn a_tag_is_all_or_any_as_php_reads_it() {
+    let operator = |vars: &str| {
+        let vars = hyscribe_phpser::json_decode(vars.as_bytes()).unwrap();
+        let found = super::named(vars.as_array().unwrap()).unwrap();
+        found
+            .iter()
+            .find(|asked| asked.taxonomy == "post_tag")
+            .map(|asked| asked.operator)
+    };
+    assert_eq!(operator(r#"{"tag":"a"}"#), Some(Operator::In));
+    assert_eq!(operator(r#"{"tag":"a+b"}"#), Some(Operator::And(true)));
+    assert_eq!(operator(r#"{"tag":"a b"}"#), Some(Operator::And(true)));
+    assert_eq!(
+        operator(r#"{"tag":"a","cat":"3"}"#),
+        Some(Operator::And(true))
+    );
+    assert_eq!(operator(r#"{"tag":"a","cat":""}"#), Some(Operator::In));
+    assert_eq!(operator(r#"{"tag":"a,b","cat":"3"}"#), Some(Operator::In));
 }

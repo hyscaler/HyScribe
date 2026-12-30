@@ -1350,6 +1350,33 @@ fn the_content_s_core_block_styles_are_kept_once() {
     );
 }
 
+/// The block supports rules rendered for a classic theme's content are kept
+/// and compiled for `core-block-supports`.
+#[test]
+fn the_content_s_block_support_rules_are_kept() {
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let site = Fixture::default();
+    let request = Request::default();
+    let none = |_: &str| Value::Bool(false);
+    let global = crate::theme::classic_global_styles((None, None), None, &none);
+    let mut renderer = Renderer::new(&theme, &site, &request);
+    renderer.without_theme_json = true;
+    renderer.classic_global = Some(&global);
+    let markup = b"<!-- wp:columns --><div class=\"wp-block-columns\"><!-- wp:column --><div class=\"wp-block-column\"><p>a</p></div><!-- /wp:column --></div><!-- /wp:columns -->";
+    let html = String::from_utf8(renderer.render(markup)).unwrap();
+    assert!(
+        html.contains("wp-container-core-columns-is-layout-8f761849"),
+        "{html}"
+    );
+    let mut classic = Classic::new(("t", "t"));
+    assert!(classic.block_supports().is_empty());
+    classic.kept(&renderer);
+    assert_eq!(
+        classic.block_supports(),
+        ".wp-container-core-columns-is-layout-8f761849{flex-wrap:nowrap;}"
+    );
+}
+
 /// What an extension's blocks enqueued as the content rendered goes to the
 /// extensions, once per kept renderer, and nothing is asked for when there
 /// is none.

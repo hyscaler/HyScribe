@@ -23,7 +23,7 @@ pub(super) mod terms;
 pub(super) use meta::{Asked as Meta, asked as meta, of_users as user_meta};
 
 /// The query variables served.
-const SERVED: [&str; 50] = [
+const SERVED: [&str; 52] = [
     "post_type",
     "post_status",
     "posts_per_page",
@@ -38,6 +38,8 @@ const SERVED: [&str; 50] = [
     "meta_value",
     "meta_compare",
     "meta_type",
+    "meta_compare_key",
+    "meta_type_key",
     "no_found_rows",
     "ignore_sticky_posts",
     "has_password",
@@ -399,7 +401,9 @@ pub(crate) fn change_listed(
             | "meta_key"
             | "meta_value"
             | "meta_compare"
-            | "meta_type" => {}
+            | "meta_type"
+            | "meta_compare_key"
+            | "meta_type_key" => {}
             _ => return None,
         }
     }

@@ -160,6 +160,8 @@ pub struct ClassicPage<'a> {
     pub body_opened: bool,
     /// The core blocks' styles the posts' content enqueued, in order.
     pub content_styles: &'a [String],
+    /// The compiled `core-block-supports` stylesheet, empty for none.
+    pub block_supports: &'a str,
     /// `_custom_background_cb()`'s style element, empty for none.
     pub background: &'a [u8],
     /// Whether the active theme has a file of its own at a path, which a
@@ -312,6 +314,9 @@ impl ClassicPage<'_> {
                 ..Style::inline("classic-theme-styles", CLASSIC_CSS)
             }
             .print(""),
+            Queued::Core("core-block-supports") => {
+                Style::inline("core-block-supports", self.block_supports).print("")
+            }
             // Taken out by the buffer, its line left.
             Queued::Core("wp-block-styles-placeholder") => b"\n".to_vec(),
             // `wp-global-styles-placeholder`, which the buffer replaces.
@@ -326,6 +331,13 @@ impl ClassicPage<'_> {
         let siteurl = siteurl(self.site);
         let assets = Assets::default();
         let mut core = vec![
+            // `wp_enqueue_stored_styles()`.
+            Core::at(1, || {
+                if !self.block_supports.is_empty() {
+                    held(self.enqueued).style(Queued::Core("core-block-supports"));
+                }
+                Vec::new()
+            }),
             Core::at(10, || footer_actions(self.site, &siteurl, &assets, true)),
             Core::at(20, || {
                 [

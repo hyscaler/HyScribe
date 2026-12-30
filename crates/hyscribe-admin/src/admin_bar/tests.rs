@@ -526,8 +526,9 @@ fn an_extension_item_has_its_class() {
 }
 
 /// An extension's items go where their `admin_bar_menu` callbacks run among
-/// core's, by priority, those of one priority after core's, a child under its
-/// parent, and one whose parent is missing is not shown.
+/// core's, by priority, those of one priority before core's (as plugins add
+/// their callbacks before `_wp_admin_bar_init()`), a child under its parent,
+/// and one whose parent is missing is not shown.
 #[test]
 fn extension_items_are_added_by_priority() {
     let node = |id: &str, parent: &str, priority: i32| ExtNode {
@@ -541,11 +542,12 @@ fn extension_items_are_added_by_priority() {
     let site = Fake {
         nodes: vec![
             node("first", "", 0),
+            node("account-top", "user-actions", 0),
             node("late", "site-name", 31),
             node("child", "late", 31),
             node("orphan", "nowhere", 31),
             node("middle", "", 60),
-            node("end", "", 10_000),
+            node("end", "", i32::MAX),
         ],
         ..fake()
     };
@@ -559,28 +561,31 @@ fn extension_items_are_added_by_priority() {
         &bar,
         &[
             "my-account",
-            "menu-toggle",
             "first",
+            "menu-toggle",
             "hyscribe",
             "site-name",
             "late",
             "child",
-            "comments",
             "middle",
+            "comments",
             "new-content",
         ],
     );
     // The account item is in the secondary group, after the rest.
     let mut sorted = places.clone();
     sorted.sort_unstable();
+    // Priority 0 runs before core's priority 0 (`menu-toggle` and `user-info`).
     assert_eq!(sorted[0], places[1]);
-    assert!(places[2] > places[1] && places[2] < places[3] && places[3] < places[4]);
+    assert!(places[1] < places[2] && places[2] < places[3] && places[3] < places[4]);
     assert!(places[4] < places[5] && places[5] < places[6] && places[6] < places[7]);
-    // Priority 60 follows Comments (60), as a callback added later does.
+    // Priority 60 precedes Comments (60), as a callback added before `_wp_admin_bar_init()`.
     assert!(places[7] < places[8] && places[8] < places[9]);
+    let account = order(&bar, &["account-top", "user-info"]);
+    assert!(account[0] < account[1]);
     assert!(bar.contains("<a class='ab-item' role=\"menuitem\" href='/first/'>T first</a>"));
     assert!(!bar.contains("orphan"));
-    // One of the last priority is the last of the top level items.
+    // One of the last priority (`i32::MAX`) is the last of the top level items.
     let last = order(&bar, &["new-content", "end"]);
     assert!(last[0] < last[1]);
     let page = FrontPage {
@@ -598,13 +603,16 @@ fn extension_items_are_added_by_priority() {
             "late",
             "child",
             "middle",
+            "comments",
             "end",
             "search",
         ],
     );
     assert!(places[0] < places[1] && places[1] < places[2] && places[2] < places[3]);
-    assert!(places[3] < places[4] && places[4] < places[5] && places[5] < places[7]);
-    assert!(places[6] < places[7]);
+    assert!(places[3] < places[4] && places[4] < places[5] && places[5] < places[6]);
+    assert!(places[6] < places[7] && places[7] < places[8]);
+    let account = order(&bar, &["account-top", "user-info"]);
+    assert!(account[0] < account[1]);
 }
 
 /// The way back is the item before Log Out, and there for a switched person

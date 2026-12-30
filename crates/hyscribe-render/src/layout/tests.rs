@@ -229,6 +229,38 @@ fn float_gaps_are_zero_or_rejected() {
     assert_eq!(gap(1.5), Value::Null);
 }
 
+/// `core/columns` under a classic theme without `theme.json` hashes the same
+/// inputs as `wp_render_layout_support_flag()` (`8f761849`) and emits
+/// `flex-wrap:nowrap;`.
+#[test]
+fn columns_and_layout_fallbacks_match_php() {
+    let none = |_: &str| Value::Bool(false);
+    let classic = crate::theme::classic_global_styles((None, None), None, &none);
+    let attrs = Value::Array(Vec::new());
+    let columns = LayoutBlock {
+        name: "core/columns",
+        block_type: block_type("core/columns").unwrap(),
+        attributes: &attrs,
+        parent_layout: None,
+        first_chunk: None,
+        disable_styles: false,
+    };
+    let (html, rules) = render_layout(
+        &columns,
+        &classic,
+        b"<div class=\"wp-block-columns\"></div>".to_vec(),
+    );
+    let html = String::from_utf8(html).unwrap();
+    assert!(
+        html.contains("wp-container-core-columns-is-layout-8f761849"),
+        "{html}"
+    );
+    assert_eq!(
+        stylesheet(&rules),
+        ".wp-container-core-columns-is-layout-8f761849{flex-wrap:nowrap;}"
+    );
+}
+
 #[test]
 fn grid_numbers_are_cast_only_for_css() {
     let css = |json: &str| {

@@ -568,6 +568,10 @@ impl hyscribe_rest::Site for Rest<'_> {
         self.site.uploads.as_ref()?.file_size(file.as_bytes())
     }
 
+    fn uploads_basedir(&self) -> Option<Vec<u8>> {
+        self.site.uploads.as_ref().map(|uploads| uploads.basedir())
+    }
+
     fn wp_hash(&self, data: &[u8]) -> Option<String> {
         RenderSite::wp_hash(&self.reads.reads, data)
     }

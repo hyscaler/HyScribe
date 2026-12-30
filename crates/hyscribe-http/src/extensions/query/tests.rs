@@ -288,8 +288,9 @@ fn the_order_as_wp_query_reads_it() {
     );
 }
 
-/// A clause of a meta query sorts by its name, its place counted in depth;
-/// one not every post found has a row of, or that shares its name, does not.
+/// A clause of a meta query sorts by its name, its place counted in depth,
+/// duplicate names suffixed `-1`, `-2`, ... as `WP_Meta_Query` names them;
+/// one not every post found has a row of does not.
 #[test]
 fn a_clause_sorts_by_its_name() {
     let order = |meta: &str, by: &str| {
@@ -308,6 +309,7 @@ fn a_clause_sorts_by_its_name() {
         assert_eq!(order(nested, alias), None, "{alias}");
     }
     assert_eq!(order(nested, "mtx"), by(OrderBy::Date));
+    assert_eq!(order(nested, "wp_postmeta-x"), by(OrderBy::Date));
     let either = r#"{"relation":"OR","a":{"key":"_a"},"b":{"key":"_b"}}"#;
     assert_eq!(order(either, "a"), None);
     assert_eq!(order(either, "b"), None);
@@ -318,11 +320,30 @@ fn a_clause_sorts_by_its_name() {
     let missing = r#"{"a":{"key":"_a","compare":"NOT EXISTS"}}"#;
     assert_eq!(order(missing, "a"), None);
     let twice = r#"{"a":{"key":"_a"},"b":{"a":{"key":"_b"}}}"#;
-    assert_eq!(order(twice, "a"), None);
-    // An empty name is none, as PHP names such a clause itself.
+    assert_eq!(order(twice, "a"), by(OrderBy::Meta(0)));
+    assert_eq!(order(twice, "a-1"), by(OrderBy::Meta(1)));
+    assert_eq!(order(twice, "a-2"), by(OrderBy::Date));
+    let thrice = r#"{"a":{"key":"_a"},"a-1":{"key":"_b"},"x":{"a":{"key":"_c"}}}"#;
+    assert_eq!(order(thrice, "a"), by(OrderBy::Meta(0)));
+    assert_eq!(order(thrice, "a-1"), by(OrderBy::Meta(1)));
+    assert_eq!(order(thrice, "a-2"), by(OrderBy::Meta(2)));
+    // An unnamed clause before a clause named like a join alias keeps it from
+    // sorting, whereas without an unnamed clause before it the name sorts.
+    let shadowed = r#"{"0":{"key":"_a"},"mt1":{"key":"_b"},"wp_postmeta":{"key":"_c"}}"#;
+    assert_eq!(order(shadowed, "mt1"), None);
+    assert_eq!(order(shadowed, "wp_postmeta"), None);
+    let unshadowed = r#"{"a":{"key":"_a"},"mt1":{"key":"_b"}}"#;
+    assert_eq!(order(unshadowed, "mt1"), by(OrderBy::Meta(1)));
+    // An empty name or `"0"` is none, as PHP names such a clause itself.
     let query = hyscribe_phpser::json_decode(br#"{"":{"key":"_a"}}"#).unwrap();
     let asked = meta::asked(|name| (name == "meta_query").then_some(&query));
     assert_eq!(asked.flatten().unwrap().order(b""), Some(None));
+    let zero = Value::Array(vec![(
+        Key::String(b"0".to_vec()),
+        hyscribe_phpser::json_decode(br#"{"key":"_a"}"#).unwrap(),
+    )]);
+    let asked = meta::asked(|name| (name == "meta_query").then_some(&zero));
+    assert_eq!(asked.flatten().unwrap().order(b"0"), Some(None));
 }
 
 /// `meta_key` and its value make a clause before those of a `meta_query`,
@@ -335,7 +356,18 @@ fn a_meta_key_is_the_first_clause() {
         any: false,
         clauses: vec![key()],
     };
-    assert_eq!(meta(r#"{"meta_key":"_k"}"#), Some(Some(alone)));
+    assert_eq!(meta(r#"{"meta_key":"_k"}"#), Some(Some(alone.clone())));
+    for exact in [
+        r#"{"meta_key":"_k","meta_compare_key":"="}"#,
+        r#"{"meta_key":"_k","meta_compare_key":"exists"}"#,
+        r#"{"meta_key":"_k","meta_compare_key":"~"}"#,
+        r#"{"meta_key":"_k","meta_compare_key":""}"#,
+        r#"{"meta_key":"_k","meta_type_key":""}"#,
+    ] {
+        assert_eq!(meta(exact), Some(Some(alone.clone())), "{exact}");
+    }
+    assert_eq!(meta(r#"{"meta_compare_key":"="}"#), Some(None));
+    assert_eq!(meta(r#"{"meta_type_key":""}"#), Some(None));
     let both =
         r#"{"meta_key":"_k","meta_query":{"relation":"OR","0":{"key":"_a"},"1":{"key":"_b"}}}"#;
     let either = MetaQuery {
@@ -362,7 +394,11 @@ fn a_meta_key_is_the_first_clause() {
         r#"{"meta_key":"_k","meta_value":true}"#,
         r#"{"meta_key":"_k","meta_compare":["="]}"#,
         r#"{"meta_key":"_k","meta_compare_key":"LIKE"}"#,
+        r#"{"meta_key":"_k","meta_compare_key":["="]}"#,
         r#"{"meta_key":"_k","meta_type_key":"BINARY"}"#,
+        r#"{"meta_compare_key":"LIKE"}"#,
+        r#"{"meta_compare_key":["="]}"#,
+        r#"{"meta_type_key":"BINARY"}"#,
         r#"{"meta_key":"_k","meta_query":[{"value":"x"}]}"#,
     ] {
         assert_eq!(meta(unserved), None, "{unserved}");
@@ -506,6 +542,13 @@ fn meta_clauses_as_wp_meta_query_reads_them() {
     assert_eq!(one(r#""key":"_k","value":[]"#), keyed);
     assert_eq!(one(r#""key":"_k","type":"char""#), keyed);
     assert_eq!(one(r#""key":"_k","type":"""#), keyed);
+    assert_eq!(one(r#""key":"_k","compare_key":"=""#), keyed);
+    assert_eq!(one(r#""key":"_k","compare_key":"exists""#), keyed);
+    assert_eq!(one(r#""key":"_k","compare_key":"~""#), keyed);
+    assert_eq!(
+        one(r#""key":"_k","compare_key":null,"type_key":null"#),
+        keyed
+    );
     let both = r#"{"relation":"or","a":{"key":"_a"},"b":5,"c":{"key":"_c","value":"x"}}"#;
     let either = MetaQuery {
         any: true,
@@ -562,7 +605,17 @@ fn other_meta_clauses_are_not_served() {
         r#"[{"key":"_k","value":null}]"#,
         r#"[{"key":"_k","value":true}]"#,
         r#"[{"key":"_k","compare_key":"LIKE"}]"#,
+        r#"[{"key":"_k","compare_key":"!="}]"#,
+        r#"[{"key":"_k","compare_key":"NOT LIKE"}]"#,
+        r#"[{"key":"_k","compare_key":"IN"}]"#,
+        r#"[{"key":"_k","compare_key":"NOT IN"}]"#,
+        r#"[{"key":"_k","compare_key":"NOT EXISTS"}]"#,
+        r#"[{"key":"_k","compare_key":"REGEXP"}]"#,
+        r#"[{"key":"_k","compare_key":"RLIKE"}]"#,
+        r#"[{"key":"_k","compare_key":"NOT REGEXP"}]"#,
+        r#"[{"key":"_k","compare_key":["="]}]"#,
         r#"[{"key":"_k","type_key":"BINARY"}]"#,
+        r#"[{"key":"_k","type_key":"CHAR"}]"#,
         r#"[{"key":["_a","_b"]}]"#,
         r#"[{"value":"x"}]"#,
         r#"{"relation":["OR"],"a":{"key":"_k"}}"#,
@@ -1263,4 +1316,46 @@ fn a_changed_tax_query_replaces_the_terms_asked_for() {
     let clause = r#"{"taxonomy":"category","field":"term_id","terms":[2]}"#;
     assert_eq!(changed(&format!(r#"{{"tax_query":[{clause}]}}"#)), Some(1));
     assert_eq!(changed("{}"), None);
+    // `meta_compare_key` and `meta_type_key` are checked when changed on a collection.
+    for (var, args, ok) in [
+        (
+            "meta_compare_key",
+            r#"{"meta_key":"_k","meta_compare_key":"="}"#,
+            true,
+        ),
+        (
+            "meta_compare_key",
+            r#"{"meta_key":"_k","meta_compare_key":"LIKE"}"#,
+            false,
+        ),
+        (
+            "meta_type_key",
+            r#"{"meta_key":"_k","meta_type_key":""}"#,
+            true,
+        ),
+        (
+            "meta_type_key",
+            r#"{"meta_key":"_k","meta_type_key":"BINARY"}"#,
+            false,
+        ),
+    ] {
+        let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+        let mut query = PostQuery {
+            post_types: vec!["post".into()],
+            limit: 10,
+            ..PostQuery::default()
+        };
+        let listed = Listed {
+            args: args.as_array().unwrap(),
+            changed: &[var],
+            sticky: Vec::new(),
+            start_of_week: 1,
+            site: SITE,
+        };
+        assert_eq!(
+            change_listed(&mut query, &listed, &|_| None).is_some(),
+            ok,
+            "{var} {args:?}"
+        );
+    }
 }

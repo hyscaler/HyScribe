@@ -15,6 +15,9 @@ use crate::attachment::{
 };
 use crate::template::Renderer;
 
+/// Default padding and border of the playlist wrapper (`$outer`).
+const OUTER: i64 = 22;
+
 /// The player's width and height without a `$content_width`.
 const DEFAULT: (i64, i64) = (640, 360);
 
@@ -109,10 +112,17 @@ impl Renderer<'_> {
             .flat_map(|link| [b"<li>", &link[..], b"</li>"].concat())
             .collect();
         let images = !att(&atts, "images").is_empty();
-        let mut height = DEFAULT.1;
+        let content_width = site.content_width();
+        let (theme_width, mut height) = if content_width == 0 {
+            DEFAULT
+        } else {
+            let width = content_width - OUTER;
+            let height = (DEFAULT.1 as f64 * width as f64 / DEFAULT.0 as f64).round() as i64;
+            (width, height)
+        };
         let tracks = attachments
             .iter()
-            .map(|attachment| self.track(attachment, audio, images, &mut height))
+            .map(|attachment| self.track(attachment, audio, images, theme_width, &mut height))
             .enumerate()
             .map(|(at, track)| (Key::Int(i64::try_from(at).unwrap_or_default()), track))
             .collect();
@@ -138,8 +148,7 @@ impl Renderer<'_> {
         };
         [
             format!(
-                "<div class=\"wp-playlist wp-{kind}-playlist wp-playlist-{style}\">\n\t{current}\t<{kind} controls=\"controls\" preload=\"none\" width=\"{}\"\n\t\t{height}\t></{kind}>\n\t<div class=\"wp-playlist-next\"></div>\n\t<div class=\"wp-playlist-prev\"></div>\n\t<noscript>\n\t<ol>\n\t\t",
-                DEFAULT.0
+                "<div class=\"wp-playlist wp-{kind}-playlist wp-playlist-{style}\">\n\t{current}\t<{kind} controls=\"controls\" preload=\"none\" width=\"{theme_width}\"\n\t\t{height}\t></{kind}>\n\t<div class=\"wp-playlist-next\"></div>\n\t<div class=\"wp-playlist-prev\"></div>\n\t<noscript>\n\t<ol>\n\t\t",
             )
             .as_bytes(),
             &links,
@@ -152,7 +161,14 @@ impl Renderer<'_> {
 
     /// A track's data; a video's height at the player's width is left in
     /// `height`, the player's own.
-    fn track(&self, attachment: &Post, audio: bool, images: bool, height: &mut i64) -> Value {
+    fn track(
+        &self,
+        attachment: &Post,
+        audio: bool,
+        images: bool,
+        theme_width: i64,
+        height: &mut i64,
+    ) -> Value {
         let site = self.context.site;
         let url = attachment_url(site, attachment.id);
         let mime = mime_of(url.as_deref().unwrap_or_default());
@@ -174,11 +190,11 @@ impl Renderer<'_> {
         if !audio && !meta.is_empty() {
             let mut original = (Value::Int(DEFAULT.0), Value::Int(DEFAULT.1));
             if let (Some(width), Some(tall)) = (set("width"), set("height")) {
-                let scaled = tall.to_float() * DEFAULT.0 as f64 / width.to_float();
+                let scaled = tall.to_float() * theme_width as f64 / width.to_float();
                 *height = scaled.round() as i64;
                 original = (width.clone(), tall.clone());
             }
-            let resized = (Value::Int(DEFAULT.0), Value::Int(*height));
+            let resized = (Value::Int(theme_width), Value::Int(*height));
             let sides = |(width, height)| named([("width", width), ("height", height)]);
             let dimensions = [("original", sides(original)), ("resized", sides(resized))];
             put("dimensions", named(dimensions));

@@ -558,6 +558,8 @@ fn a_query_asks_only_by_what_is_granted() {
         &held(r#","meta_value":"1""#),
         &held(r#","meta_compare":">""#),
         &held(r#","meta_type":"NUMERIC""#),
+        &held(r#","meta_compare_key":"=""#),
+        &held(r#","meta_type_key":"BINARY""#),
         &held(r#","orderby":"meta_value""#),
         &held(r#","order":"asc""#),
         &held(r#","meta_query":[{"key":"_stock"}]"#),

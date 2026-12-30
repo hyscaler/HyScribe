@@ -251,12 +251,20 @@ pub(crate) fn new(theme_json: Value, origin: Origin, blocks: &Blocks) -> Value {
 }
 
 /// `unwrap_shared_block_style_variations()`: `styles.variations.<name>`
-/// moves under every block that registers the variation.
+/// moves under every block that registers the variation. Returns early,
+/// keeping `styles.variations`, when none are given or no registered block
+/// has style variations.
 fn unwrap_shared_variations(mut theme_json: Value, blocks: &Blocks) -> Value {
-    // Without shared variations nothing moves, and sanitizing drops the key.
-    let shared = php::get(&theme_json, &["styles", "variations"])
+    let Some(shared) = php::get(&theme_json, &["styles", "variations"])
+        .filter(|v| !php::empty(Some(v)))
         .cloned()
-        .unwrap_or(Value::Null);
+    else {
+        return theme_json;
+    };
+    if !blocks.iter().any(|meta| !meta.style_variations.is_empty()) {
+        return theme_json;
+    }
+    let empty = php::array();
     for meta in blocks.iter() {
         for (variation, _) in &meta.style_variations {
             let path = [
@@ -266,10 +274,15 @@ fn unwrap_shared_variations(mut theme_json: Value, blocks: &Blocks) -> Value {
                 "variations",
                 variation.as_str(),
             ];
-            let mut merged = php::get(&shared, &[variation])
-                .cloned()
-                .unwrap_or_else(php::array);
-            if let Some(block_level) = php::get(&theme_json, &path) {
+            let top_level = php::get(&shared, &[variation]).filter(|v| php::isset(Some(v)));
+            let block_level = php::get(&theme_json, &path).filter(|v| php::isset(Some(v)));
+            if !matches!(top_level.unwrap_or(&empty), Value::Array(_))
+                || !matches!(block_level.unwrap_or(&empty), Value::Array(_))
+            {
+                continue;
+            }
+            let mut merged = top_level.cloned().unwrap_or_else(php::array);
+            if let Some(block_level) = block_level {
                 php::replace_recursive(&mut merged, block_level);
             }
             if !php::empty(Some(&merged)) {

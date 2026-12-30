@@ -6720,6 +6720,8 @@ fn a_loop_s_arguments_of_others_are_left_or_granted() {
         ("meta_value", r#""2""#),
         ("meta_compare", r#""NOT EXISTS""#),
         ("meta_type", r#""SIGNED""#),
+        ("meta_compare_key", r#""=""#),
+        ("meta_type_key", r#""BINARY""#),
         ("orderby", r#""meta_value""#),
         ("order", r#""ASC""#),
     ] {

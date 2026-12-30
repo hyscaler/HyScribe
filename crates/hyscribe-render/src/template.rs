@@ -917,13 +917,8 @@ impl Renderer<'_> {
     fn states(&mut self, block: &Block, block_type: &BlockType, html: Vec<u8>) -> Vec<u8> {
         let name = block.name.as_deref().unwrap_or_default();
         let attributes = Value::Array(block.attrs.clone().unwrap_or_default());
-        let (html, rules) = crate::states::render(
-            html,
-            &attributes,
-            name,
-            block_type,
-            &self.context.theme.global,
-        );
+        let (html, rules) =
+            crate::states::render(html, &attributes, name, block_type, self.own_styles());
         self.assets.rules.extend(rules);
         html
     }
@@ -931,7 +926,7 @@ impl Renderer<'_> {
     /// The position support's `render_block` filter.
     fn position(&mut self, block: &Block, block_type: &BlockType, html: Vec<u8>) -> Vec<u8> {
         let attributes = Value::Array(block.attrs.clone().unwrap_or_default());
-        let global = &self.context.theme.global;
+        let global = self.own_styles();
         let mut counter = self.unique_id;
         let (html, rules) =
             crate::position::render(html, &attributes, block_type, global, &mut || {

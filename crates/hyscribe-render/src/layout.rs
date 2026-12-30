@@ -15,7 +15,7 @@ use crate::registry::BlockType;
 use crate::style::{declarations_string, parse_block_styles};
 
 /// A CSS rule as the style engine takes it.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Rule {
     pub(crate) selector: String,
     pub(crate) declarations: Vec<(String, Value)>,

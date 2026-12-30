@@ -30,6 +30,9 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An extension's `wp_kses()` lists are parsed once for a request: up to four lists of 64 KiB at most, each found by its whole text, so a changed list is never taken for another
 - Activating a theme works when the active theme's folder is gone: `theme_switched` holds its stylesheet, as `switch_theme()` stores it, and the next load runs `after_switch_theme` with that name
 - Deactivating a plugin finds it by `plugin_basename( trim() )`, so a name with spaces around it no longer leaves it active, and `recently_activated` keeps the name as the request wrote it
+- Blocks: a classic theme's pages print the layout and other block supports rules of their content in `core-block-supports`, and the content an extension asks for as REST renders it (`the_content`, `do_shortcode`) follows the active classic theme's global styles
+- Extensions: the `operator` of a `tax_query` is read in any case; `meta_compare_key` and `meta_type_key` are served where they only name the key, two clauses of one name are told apart as PHP does, and toolbar items of a plugin at core's priority come before core's
+- REST media: `image_quality`, `image_output_format` and `image_save_progressive` follow their filters, and empty metadata counts as none in `missing_image_sizes`; the playlist shortcode takes the theme's content width; theme.json keeps `styles.variations` where no block has variations
 
 ## 2026-12-29: Longer calls for a form, an Ajax action or a REST route
 

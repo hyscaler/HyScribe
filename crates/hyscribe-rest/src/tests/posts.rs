@@ -104,6 +104,9 @@ impl Site for Oracle {
             _ => None,
         }
     }
+    fn uploads_basedir(&self) -> Option<Vec<u8>> {
+        (!self.deny.contains(&"no_uploads")).then(|| b"/uploads".to_vec())
+    }
     fn wp_hash(&self, _: &[u8]) -> Option<String> {
         None
     }

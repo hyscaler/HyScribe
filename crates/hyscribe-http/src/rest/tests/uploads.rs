@@ -903,6 +903,35 @@ async fn uploads_stop_short() {
     );
     let without = field(&bare, missing).await.unwrap();
     assert_eq!(without.status(), StatusCode::NOT_IMPLEMENTED);
+    // `image_output_format` passes the full path under the uploads directory
+    // when uploads are configured, and the relative path otherwise.
+    let recorder = hyscribe_testkit::hooks::Recorder::new(&[], &[]);
+    let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = recorder.clone();
+    let answer = hyscribe_model::hooks::within(Some(dispatch), field(&site, "image_output_format"))
+        .await
+        .unwrap();
+    assert_eq!(answer.status(), StatusCode::OK);
+    let seen = recorder
+        .fired()
+        .into_iter()
+        .find(|(hook, _, _)| hook == "image_editor_output_format")
+        .unwrap();
+    let expected_prefix = format!("{}/", uploads.path().display());
+    let passed = String::from_utf8(seen.2[0].to_php_string()).unwrap();
+    assert!(passed.starts_with(&expected_prefix), "{passed}");
+    let bare_recorder = hyscribe_testkit::hooks::Recorder::new(&[], &[]);
+    let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = bare_recorder.clone();
+    let answer = hyscribe_model::hooks::within(Some(dispatch), field(&bare, "image_output_format"))
+        .await
+        .unwrap();
+    assert_eq!(answer.status(), StatusCode::OK);
+    let seen = bare_recorder
+        .fired()
+        .into_iter()
+        .find(|(hook, _, _)| hook == "image_editor_output_format")
+        .unwrap();
+    let passed = String::from_utf8(seen.2[0].to_php_string()).unwrap();
+    assert!(!passed.starts_with('/'), "{passed}");
     // A size its metadata lacks is the original's, null once that is gone.
     run(
         "UPDATE wp_postmeta SET meta_value = REPLACE(meta_value, '\"filesize\"', '\"filesizx\"') \

@@ -37,8 +37,12 @@ pub(in crate::extensions) type Registered<'a> = &'a (dyn Fn(&str) -> Option<bool
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Operator {
     In,
-    NotIn,
-    And,
+    /// `true` when given as uppercase `NOT IN`, which keeps the clause out
+    /// of `queried_terms`.
+    NotIn(bool),
+    /// `true` when given as uppercase `AND`, which fails on missing terms
+    /// in `transform_query()`.
+    And(bool),
     Exists,
     NotExists,
 }
@@ -70,7 +74,7 @@ impl Asked {
             hierarchical: Some(filter.taxonomy == "category"),
             taxonomy: filter.taxonomy,
             operator: match filter.exclude {
-                true => Operator::NotIn,
+                true => Operator::NotIn(true),
                 false => Operator::In,
             },
             terms: Terms::Ids(filter.terms),
@@ -82,7 +86,7 @@ impl Asked {
     /// then whether of a taxonomy of its own, `is_tax()`.
     pub(super) fn archive(&self) -> Option<bool> {
         let own = !["category", "post_tag"].contains(&self.taxonomy.as_str());
-        (self.operator != Operator::NotIn).then_some(own)
+        (self.operator != Operator::NotIn(true)).then_some(own)
     }
 }
 
@@ -123,7 +127,7 @@ pub(super) fn named(entries: &[(Key, Value)]) -> Option<Vec<Asked>> {
         let (operator, parts) = if tag.contains(&b',') {
             (Operator::In, split(&tag, |b| b == b',' || blank(b)))
         } else if tag.iter().any(|&b| each(b)) || get("cat").is_some() {
-            (Operator::And, split(&tag, each))
+            (Operator::And(true), split(&tag, each))
         } else {
             (Operator::In, vec![tag.as_slice()])
         };
@@ -131,7 +135,7 @@ pub(super) fn named(entries: &[(Key, Value)]) -> Option<Vec<Asked>> {
     }
     for (name, operator) in [
         ("tag_slug__in", Operator::In),
-        ("tag_slug__and", Operator::And),
+        ("tag_slug__and", Operator::And(true)),
     ] {
         let Some(asked) = get(name) else { continue };
         let asked = list(asked)?;
@@ -144,7 +148,12 @@ pub(super) fn named(entries: &[(Key, Value)]) -> Option<Vec<Asked>> {
         if ids.contains(&0) {
             return None;
         }
-        clauses.push(clause(taxonomy, Operator::And, Terms::Ids(ids), false));
+        clauses.push(clause(
+            taxonomy,
+            Operator::And(true),
+            Terms::Ids(ids),
+            false,
+        ));
     }
     Some(clauses)
 }
@@ -234,10 +243,12 @@ fn clause(entry: &[(Key, Value)], registered: Registered<'_>) -> Option<Asked> {
     if UNLISTED.contains(&taxonomy.as_str()) {
         return None;
     }
-    let operator = match get("operator").map(Value::to_php_string).as_deref() {
+    let raw = get("operator").map(Value::to_php_string);
+    let upper = raw.as_deref().map(<[u8]>::to_ascii_uppercase);
+    let operator = match upper.as_deref() {
         None | Some(b"IN") => Operator::In,
-        Some(b"NOT IN") => Operator::NotIn,
-        Some(b"AND") => Operator::And,
+        Some(b"NOT IN") => Operator::NotIn(raw.as_deref() == Some(b"NOT IN")),
+        Some(b"AND") => Operator::And(raw.as_deref() == Some(b"AND")),
         Some(b"EXISTS") => Operator::Exists,
         Some(b"NOT EXISTS") => Operator::NotExists,
         Some(_) => return None,
@@ -325,7 +336,7 @@ async fn test(
     match asked.operator {
         Operator::Exists => return Ok(Some(Some(TermTest::Exists(taxonomy(), true)))),
         Operator::NotExists => return Ok(Some(Some(TermTest::Exists(taxonomy(), false)))),
-        Operator::In | Operator::NotIn | Operator::And => {}
+        Operator::In | Operator::NotIn(_) | Operator::And(_) => {}
     }
     let by = TermQuery {
         taxonomy: taxonomy(),
@@ -378,7 +389,16 @@ async fn test(
             )
         }
     };
-    let all = asked.operator == Operator::And;
+    // `transform_query()` checks `'AND' === $query['operator']` in uppercase,
+    // except `term_taxonomy_id` without children, which skips it and counts
+    // all given IDs directly in SQL.
+    let strict_and = match asked.operator {
+        Operator::And(exact) => {
+            exact
+                || matches!(asked.terms, Terms::TaxonomyIds(_)) && !(hierarchical && asked.children)
+        }
+        _ => false,
+    };
     let mut found = Vec::new();
     if !empty {
         *left = match left.checked_sub(count) {
@@ -388,7 +408,7 @@ async fn test(
         let limit = (!hierarchical).then_some(count as u64);
         found = read.term_ids(&TermQuery { limit, ..query }).await?;
         // `Inexistent terms.`
-        if all && found.len() < count {
+        if strict_and && found.len() < count {
             return never;
         }
     }
@@ -407,7 +427,7 @@ async fn test(
         };
         found = read.term_ids(&TermQuery { include, ..by }).await?;
         // A term given with its parent is listed twice and found once.
-        if all && found.len() < with.len() {
+        if matches!(asked.operator, Operator::And(true)) && found.len() < with.len() {
             return never;
         }
     }
@@ -415,7 +435,7 @@ async fn test(
     Ok(Some(match (asked.operator, ids.is_empty()) {
         (Operator::In, _) => Some(TermTest::In(ids)),
         (_, true) => None,
-        (Operator::NotIn, false) => Some(TermTest::NotIn(ids)),
+        (Operator::NotIn(_), false) => Some(TermTest::NotIn(ids)),
         (_, false) => Some(TermTest::All(ids)),
     }))
 }

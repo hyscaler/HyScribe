@@ -189,9 +189,10 @@ impl Bar {
 
     /// The extensions' items whose `admin_bar_menu` callbacks run before
     /// core's step of priority `before` (those of the same priority run
-    /// after it), taken off `pending`, which is sorted by priority.
+    /// before it, as a plugin adds its callback before `_wp_admin_bar_init()`
+    /// runs `add_menus()`), taken off `pending`, which is sorted by priority.
     fn extensions(&mut self, pending: &mut Vec<ExtNode>, before: i32) {
-        let due = pending.partition_point(|node| node.priority < before);
+        let due = pending.partition_point(|node| node.priority <= before);
         for node in pending.drain(..due) {
             let meta = Meta {
                 class: node.class,
@@ -798,6 +799,7 @@ impl<'a> BarView<'a> {
 pub fn admin_bar(site: &dyn BarSite, browser: &Browser, view: Option<BarView>) -> String {
     let mut bar = Bar::default();
     let mut pending = site.extension_nodes(false);
+    bar.extensions(&mut pending, 0);
     bar.my_account_menu(site);
     // wp_admin_bar_sidebar_toggle().
     let toggle = "<span class=\"screen-reader-text\">Menu</span>".to_string();
@@ -892,6 +894,7 @@ pub fn front_bar(site: &dyn BarSite, browser: &Browser, page: &FrontPage) -> Str
         PageTheme::Classic(theme) => Screen::Classic(theme),
     };
     let mut pending = site.extension_nodes(true);
+    bar.extensions(&mut pending, 0);
     bar.my_account_menu(site);
     bar.extensions(&mut pending, 10);
     bar.hyscribe_item(site);

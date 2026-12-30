@@ -234,6 +234,7 @@ fn a_site_without_uploads_reads_no_sizes() {
     let oracle = crate::tests::Oracle::over(super::content::default_install(), false);
     assert_eq!(Site::image_size(&oracle, "2026/10/big.jpg"), None);
     assert_eq!(Site::file_size(&oracle, "2026/10/big.jpg"), None);
+    assert_eq!(Site::uploads_basedir(&oracle), None);
 }
 
 /// The scaled image 9139's `missing_image_sizes` as the administrator
@@ -381,4 +382,313 @@ fn only_an_image_has_an_original_to_edit() {
     assert_eq!(path(9131), Ok(Some("2026/10/sunset.jpg".to_string())));
     assert_eq!(path(9132), Ok(None));
     assert_eq!(path(1), Ok(None));
+}
+
+/// Empty metadata counts as no metadata in `missing_image_sizes`, and
+/// `image_output_format`, `image_save_progressive` and `image_quality`
+/// follow their WordPress filters.
+#[test]
+fn image_filters_and_empty_metadata_match_php() {
+    use std::sync::{Arc, Mutex};
+
+    use hyscribe_model::hooks::{Dispatch, scoped};
+    use hyscribe_phpser::Float;
+    use hyscribe_testkit::SqlValue;
+
+    use crate::response::{object, text};
+
+    let site = oracle(false);
+    // Empty array metadata yields all registered subsizes in `missing_image_sizes`.
+    let post = site.post(9139).unwrap();
+    let empty = Value::Array(Vec::new());
+    let missing = crate::media::missing_sizes(&context(&site), &post, true, Some(&empty)).unwrap();
+    let missing_names: Vec<Vec<u8>> = missing
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|(_, v)| v.to_php_string())
+        .collect();
+    assert_eq!(
+        missing_names,
+        [
+            &b"thumbnail"[..],
+            b"medium",
+            b"medium_large",
+            b"large",
+            b"1536x1536",
+            b"2048x2048",
+        ]
+    );
+
+    // `attached_file` prepends `basedir` for relative paths only and passes
+    // through `get_attached_file`, collapsing falsy values to `""`.
+    let bare = Oracle {
+        deny: &["no_uploads"],
+        ..oracle(false)
+    };
+    let check_path = |oracle: &Oracle, file: &[u8], answer: Option<Value>, expected: &[u8]| {
+        let answers: Vec<(&str, Value)> = answer
+            .into_iter()
+            .map(|v| ("get_attached_file", v))
+            .collect();
+        let (path, fired) = hyscribe_testkit::hooks::recorded(&answers, || {
+            crate::media::attached_file(&context(oracle), 9139, file)
+        });
+        assert_eq!(path, Value::String(expected.to_vec()), "{file:?}");
+        assert_eq!(fired[0].0, "get_attached_file");
+        assert_eq!(fired[0].2, [Value::Int(9139)]);
+    };
+    check_path(&site, b"2026/10/a.jpg", None, b"/uploads/2026/10/a.jpg");
+    check_path(&bare, b"2026/10/a.jpg", None, b"2026/10/a.jpg");
+    check_path(&site, b"", None, b"");
+    check_path(&site, b"/abs/a.jpg", None, b"/abs/a.jpg");
+    check_path(&site, b"C:\\a.jpg", None, b"C:\\a.jpg");
+    check_path(&site, b"C:a.jpg", None, b"/uploads/C:a.jpg");
+    check_path(&site, b"2026/10/a.jpg", Some(Value::Bool(false)), b"");
+    check_path(
+        &site,
+        b"2026/10/a.jpg",
+        Some(text("/alt/a.jpg")),
+        b"/alt/a.jpg",
+    );
+
+    // `image_output_format` and `image_save_progressive`.
+    let format_with = |answer: Value| {
+        let answers = [("image_editor_output_format", answer)];
+        hyscribe_testkit::hooks::recorded(&answers, || scaled_field(&site, "image_output_format"))
+    };
+    let ((status, body), fired) = format_with(object([("image/jpeg", text("image/webp"))]));
+    assert_eq!(
+        (status, body),
+        (200, r#"{"image_output_format":"image\/webp"}"#.into())
+    );
+    let hook = fired
+        .iter()
+        .find(|(name, _, _)| name == "image_editor_output_format")
+        .unwrap();
+    assert_eq!(hook.1, object([("image/jpeg", text("image/jpeg"))]));
+    assert_eq!(
+        hook.2,
+        [text("/uploads/2026/10/big-scaled.jpg"), text("image/jpeg")]
+    );
+    for unchanged in [
+        object([("image/jpeg", text("image/jpeg"))]),
+        object([("image/jpeg", Value::Int(5))]),
+        Value::Array(Vec::new()),
+        Value::Bool(false),
+    ] {
+        let ((status, body), _) = format_with(unchanged);
+        assert_eq!(
+            (status, body),
+            (200, r#"{"image_output_format":null}"#.into())
+        );
+    }
+
+    for (answer, expected) in [
+        (Value::Bool(true), "true"),
+        (Value::Int(1), "true"),
+        (Value::Bool(false), "false"),
+        (text("0"), "false"),
+    ] {
+        let answers = [("image_save_progressive", answer)];
+        let ((status, body), fired) = hyscribe_testkit::hooks::recorded(&answers, || {
+            scaled_field(&site, "image_save_progressive")
+        });
+        assert_eq!(
+            (status, body),
+            (200, format!(r#"{{"image_save_progressive":{expected}}}"#))
+        );
+        let hook = fired
+            .iter()
+            .find(|(name, _, _)| name == "image_save_progressive")
+            .unwrap();
+        assert_eq!(hook.1, Value::Bool(false));
+        assert_eq!(hook.2, [text("image/jpeg")]);
+    }
+
+    // `encode_quality`: defaults, clamping, 0 -> 1, numeric strings/floats,
+    // non-numeric fallback, and `jpeg_quality` firing only for JPEG.
+    for (mime, editor_ans, jpeg_ans, expected) in [
+        ("image/webp", Value::Int(86), Value::Int(50), 86),
+        ("image/png", Value::Int(0), Value::Int(50), 1),
+        ("image/png", Value::Int(1), Value::Int(50), 1),
+        ("image/png", Value::Int(100), Value::Int(50), 100),
+        ("image/png", Value::Int(-1), Value::Int(50), 82),
+        ("image/png", Value::Int(101), Value::Int(50), 82),
+        ("image/png", text("75"), Value::Int(50), 75),
+        (
+            "image/png",
+            Value::Float(Float::from_f64(64.9)),
+            Value::Int(50),
+            64,
+        ),
+        ("image/png", text("bad"), Value::Int(50), 82),
+        ("image/jpeg", Value::Int(90), Value::Int(77), 77),
+    ] {
+        let answers = [
+            ("wp_editor_set_quality", editor_ans),
+            ("jpeg_quality", jpeg_ans),
+        ];
+        let (quality, fired) = hyscribe_testkit::hooks::recorded(&answers, || {
+            crate::media::encode_quality(mime, (800, 600))
+        });
+        assert_eq!(quality, expected, "{mime}");
+        let jpeg_fired = fired.iter().any(|(name, _, _)| name == "jpeg_quality");
+        assert_eq!(jpeg_fired, mime == "image/jpeg", "{mime}");
+        if jpeg_fired {
+            let jpeg = fired
+                .iter()
+                .find(|(name, _, _)| name == "jpeg_quality")
+                .unwrap();
+            assert_eq!(jpeg.1, Value::Int(90));
+            assert_eq!(jpeg.2, [text("image_resize")]);
+        }
+    }
+
+    // `image_quality`: per-size divergence, output format conversion (JPEG -> WebP
+    // uses default 86 and skips `jpeg_quality`), and unfiltered metadata dimensions.
+    struct QualityHooks {
+        convert_to_webp: bool,
+        sizes_seen: Mutex<Vec<(String, i64, i64)>>,
+        jpeg_called: Mutex<bool>,
+    }
+    impl Dispatch for QualityHooks {
+        fn attached(&self, hook: &str) -> bool {
+            matches!(
+                hook,
+                "image_editor_output_format"
+                    | "wp_editor_set_quality"
+                    | "jpeg_quality"
+                    | "wp_get_attachment_metadata"
+            )
+        }
+        fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
+            match hook {
+                "wp_get_attachment_metadata" => {
+                    object([("width", Value::Int(111)), ("height", Value::Int(222))])
+                }
+                "image_editor_output_format" if self.convert_to_webp => {
+                    object([("image/jpeg", text("image/webp"))])
+                }
+                "wp_editor_set_quality" => {
+                    let mime = String::from_utf8_lossy(&args[0].to_php_string()).into_owned();
+                    let w = args[1].get_str("width").unwrap().to_int();
+                    let h = args[1].get_str("height").unwrap().to_int();
+                    self.sizes_seen.lock().unwrap().push((mime, w, h));
+                    if w == 150 && h == 150 {
+                        Value::Int(70)
+                    } else {
+                        value
+                    }
+                }
+                "jpeg_quality" => {
+                    *self.jpeg_called.lock().unwrap() = true;
+                    value
+                }
+                _ => value,
+            }
+        }
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+
+    let hooks = Arc::new(QualityHooks {
+        convert_to_webp: false,
+        sizes_seen: Mutex::new(Vec::new()),
+        jpeg_called: Mutex::new(false),
+    });
+    let dispatch: Arc<dyn Dispatch> = hooks.clone();
+    let (status, body) = scoped(&dispatch, || scaled_field(&site, "image_quality"));
+    assert_eq!(
+        (status, body),
+        (
+            200,
+            r#"{"image_quality":{"default":82,"sizes":{"thumbnail":70}}}"#.into()
+        )
+    );
+    // Full dimensions came from unfiltered metadata (2560x1600), not the filter's 111x222.
+    assert_eq!(
+        hooks.sizes_seen.lock().unwrap()[0],
+        ("image/jpeg".into(), 2560, 1600)
+    );
+    assert!(*hooks.jpeg_called.lock().unwrap());
+
+    let webp_hooks = Arc::new(QualityHooks {
+        convert_to_webp: true,
+        sizes_seen: Mutex::new(Vec::new()),
+        jpeg_called: Mutex::new(false),
+    });
+    let dispatch: Arc<dyn Dispatch> = webp_hooks.clone();
+    let (status, body) = scoped(&dispatch, || scaled_field(&site, "image_quality"));
+    assert_eq!(
+        (status, body),
+        (
+            200,
+            r#"{"image_quality":{"default":86,"sizes":{"thumbnail":70}}}"#.into()
+        )
+    );
+    assert_eq!(webp_hooks.sizes_seen.lock().unwrap()[0].0, "image/webp");
+    assert!(!*webp_hooks.jpeg_called.lock().unwrap());
+
+    // Non-array stored metadata yields 0x0 for full size.
+    let bad_meta = {
+        let mut rows = site::with_media(false).rows.clone();
+        let is = |value: &SqlValue, text: &[u8]| match value {
+            SqlValue::Number(number) => number.as_bytes() == text,
+            SqlValue::Text(bytes) => bytes == text,
+            SqlValue::Null => false,
+        };
+        for row in rows.iter_mut().filter(|row| row.table == "wp_postmeta") {
+            if is(&row.values[1], b"9139") && is(&row.values[2], b"_wp_attachment_metadata") {
+                row.values[3] = SqlValue::Text(b"i:1;".to_vec());
+            }
+        }
+        let state = Box::leak(Box::new(hyscribe_testkit::Dump { rows }));
+        Oracle {
+            role: "administrator",
+            fixture: site::Fixture {
+                ttd: false,
+                pretty: false,
+                extra: false,
+                state: Some(state),
+            },
+            deny: &[],
+        }
+    };
+    let bad_hooks = Arc::new(QualityHooks {
+        convert_to_webp: false,
+        sizes_seen: Mutex::new(Vec::new()),
+        jpeg_called: Mutex::new(false),
+    });
+    let dispatch: Arc<dyn Dispatch> = bad_hooks.clone();
+    let (status, _) = scoped(&dispatch, || scaled_field(&bad_meta, "image_quality"));
+    assert_eq!(status, 200);
+    assert_eq!(
+        bad_hooks.sizes_seen.lock().unwrap()[0],
+        ("image/jpeg".into(), 0, 0)
+    );
+}
+
+/// `$output_formats[ $mime ] ?? $mime`: an entry that is there but is no text
+/// is the output type, so `jpeg_quality` does not fire for it, and one that is
+/// null or missing is the post's own type.
+#[test]
+fn an_output_entry_that_is_no_text_is_not_the_posts_own_type() {
+    use crate::response::object;
+
+    let site = oracle(false);
+    let quality = |entry: Value| {
+        let answers = [(
+            "image_editor_output_format",
+            object([("image/jpeg", entry)]),
+        )];
+        let (served, fired) =
+            hyscribe_testkit::hooks::recorded(&answers, || scaled_field(&site, "image_quality"));
+        (
+            served.1,
+            fired.iter().any(|(name, _, _)| name == "jpeg_quality"),
+        )
+    };
+    let body = r#"{"image_quality":{"default":82,"sizes":[]}}"#;
+    assert_eq!(quality(Value::Int(5)), (body.into(), false));
+    assert_eq!(quality(Value::Null), (body.into(), true));
 }

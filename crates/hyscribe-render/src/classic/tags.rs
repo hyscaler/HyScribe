@@ -152,6 +152,9 @@ impl Classic {
                 self.block_styles.push(handle.clone());
             }
         }
+        self.block_rules
+            .extend(renderer.assets.rules.iter().cloned());
+        self.block_rules.extend(renderer.duotone.rules());
         // The extensions' blocks enqueue their own as they render.
         let assets = &renderer.assets;
         let styles: Vec<String> = (assets.styles.iter())

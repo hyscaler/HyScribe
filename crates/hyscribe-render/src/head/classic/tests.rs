@@ -161,6 +161,7 @@ fn the_toolbar_has_its_styles_in_the_head_and_its_place_in_the_footer() {
             hole: "<!-- hole -->",
             body_opened,
             content_styles: &[],
+            block_supports: "",
             background: &[],
             own_file: &|_| false,
         };
@@ -315,6 +316,7 @@ fn the_footer_hoists_the_content_s_block_styles_after_the_library() {
         hole: "<!-- hole -->",
         body_opened: false,
         content_styles: &styles,
+        block_supports: "",
         background: &[],
         own_file: &|_| false,
     };
@@ -414,6 +416,7 @@ fn a_classic_footer_prints_the_a11y_regions_when_loaded() {
             hole: "<!-- hole -->",
             body_opened: false,
             content_styles: &[],
+            block_supports: "",
             background: &[],
             own_file: &|_| false,
         };
@@ -456,6 +459,7 @@ fn a_classic_theme_prints_the_font_faces_of_its_settings() {
             hole: "<!-- hole -->",
             body_opened: false,
             content_styles: &[],
+            block_supports: "",
             background: &[],
             own_file: &|path| path == "fonts/own.woff2",
         };
@@ -469,4 +473,60 @@ fn a_classic_theme_prints_the_font_faces_of_its_settings() {
         assert!(fonts.contains(url), "{url}\n{fonts}");
     }
     assert!(!head(None).contains("wp-fonts-local"));
+}
+
+/// `wp_enqueue_stored_styles()` on `wp_footer` priority 1 enqueues
+/// `core-block-supports` when blocks added rules, hoisted before `</head>`,
+/// and prints nothing when there are none.
+#[test]
+fn the_footer_hoists_core_block_supports_when_present() {
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let global = crate::theme::classic_global_styles((None, None), None, &|_| {
+        hyscribe_phpser::Value::Bool(false)
+    });
+    let request = Request::default();
+    let title = DocumentTitle {
+        title: String::new(),
+        page: None,
+        context: crate::head::title::Context::Site(String::new()),
+    };
+    let render = |block_supports: &str| {
+        let queue = Mutex::new(Enqueued::default());
+        let page = ClassicPage {
+            theme: &theme,
+            global: &global,
+            site: &Bar(false),
+            request: &request,
+            title: &title,
+            supports: &|_| false,
+            stylesheet: "t",
+            enqueued: &queue,
+            hole: "<!-- hole -->",
+            body_opened: false,
+            content_styles: &[],
+            block_supports,
+            background: &[],
+            own_file: &|_| false,
+        };
+        let head = page.wp_head();
+        let footer = page.wp_footer();
+        let html = [
+            &b"<head>\n"[..],
+            &head,
+            b"</head>\n<body>\n",
+            &footer,
+            b"</body>",
+        ]
+        .concat();
+        String::from_utf8(hoist(&html, &queue, "<!-- hole -->")).unwrap()
+    };
+    let css = ".wp-container-core-columns-is-layout-8f761849{flex-wrap:nowrap;}";
+    let with = render(css);
+    let expected = format!(
+        "<style id=\"core-block-supports-inline-css\">\n{css}\n/*# sourceURL=core-block-supports-inline-css */\n</style>\n"
+    );
+    let style_at = with.find(&expected).expect(&with);
+    let head_end = with.find("</head>").unwrap();
+    assert!(style_at < head_end, "{with}");
+    assert!(!render("").contains("core-block-supports"));
 }

@@ -11,7 +11,9 @@ use std::sync::LazyLock;
 
 use hyscribe_image::subsizes::{SubSize, image_resize_dimensions, registered_image_subsizes};
 use hyscribe_model::Post;
-use hyscribe_phpser::{Key, Value, is_empty_string, json_decode, wp_basename};
+use hyscribe_phpser::{
+    Key, Maybe, Value, is_empty_string, json_decode, maybe_unserialize, wp_basename,
+};
 use hyscribe_render::attachment::{attachment_url, image_downsize, is_image, metadata};
 use hyscribe_render::rest::Rendering;
 
@@ -239,7 +241,7 @@ pub(crate) fn original_path(attached: &str, original: &str) -> Option<String> {
 /// `missing_image_sizes`: the sizes an image, or a PDF's fallbacks, could
 /// have and lack; 501 where PHP reads an original image's file the site
 /// cannot.
-fn missing_sizes(
+pub(crate) fn missing_sizes(
     context: &Context,
     post: &Post,
     image: bool,
@@ -262,7 +264,7 @@ fn missing_sizes(
             .filter(|name| fallback.contains(name) && !has(name));
         return Ok(names(missing.collect()));
     }
-    let Some(meta) = meta else {
+    let Some(meta) = meta.filter(|meta| !meta.is_empty()) else {
         return Ok(names(
             registered.iter().map(|size| size.name.as_str()).collect(),
         ));
@@ -446,22 +448,141 @@ pub(crate) fn fields(
             put("exif_orientation", Value::Int(orientation.max(1)));
         }
         if wants("image_output_format") {
-            put("image_output_format", Value::Null);
+            let format = output_format(context, post, &file);
+            put("image_output_format", format.map_or(Value::Null, text));
         }
         if wants("image_save_progressive") {
-            put("image_save_progressive", Value::Bool(false));
+            let progressive = crate::hooks::apply_filters(
+                "image_save_progressive",
+                Value::Bool(false),
+                &[&post.mime_type],
+            );
+            put(
+                "image_save_progressive",
+                Value::Bool(!progressive.is_empty()),
+            );
         }
         if wants("image_quality") {
-            // `wp_get_image_encode_quality()`: 86 for WebP, else 82.
-            let quality = 82 + 4 * i64::from(post.mime_type == "image/webp");
+            let output_mime = output_mime(context, post, &file);
+            let unfiltered = context
+                .site
+                .post_meta(post.id, "_wp_attachment_metadata")
+                .and_then(|stored| match maybe_unserialize(&stored) {
+                    Maybe::Value(meta @ Value::Array(_)) => Some(meta),
+                    _ => None,
+                });
+            let side = |key| {
+                unfiltered
+                    .as_ref()
+                    .and_then(|meta| meta.get_str(key))
+                    .map_or(0, |value| value.to_int().max(0))
+            };
+            let full_quality = encode_quality(&output_mime, (side("width"), side("height")));
+            let mut sizes = Vec::new();
+            for size in registered_sizes(context) {
+                let quality = encode_quality(
+                    &output_mime,
+                    (i64::from(size.width), i64::from(size.height)),
+                );
+                if quality != full_quality {
+                    sizes.push((Key::String(size.name.into_bytes()), Value::Int(quality)));
+                }
+            }
             let quality = object([
-                ("default", Value::Int(quality)),
-                ("sizes", list(Vec::new())),
+                ("default", Value::Int(full_quality)),
+                ("sizes", Value::Array(sizes)),
             ]);
             put("image_quality", quality);
         }
     }
     Ok(data)
+}
+
+/// `get_attached_file( $id )`, or an empty string when falsy, as the
+/// attachments controller passes it to `image_editor_output_format`.
+pub(crate) fn attached_file(context: &Context, id: u64, file: &[u8]) -> Value {
+    let windows = file.get(1) == Some(&b':') && file.get(2) == Some(&b'\\');
+    let relative = !is_empty_string(file) && !file.starts_with(b"/") && !windows;
+    let path = match context.site.uploads_basedir().filter(|_| relative) {
+        Some(base) => [&base[..], b"/", file].concat(),
+        None => file.to_vec(),
+    };
+    let path = crate::hooks::apply_filters("get_attached_file", Value::String(path), &[&id]);
+    if path.is_empty() {
+        Value::String(Vec::new())
+    } else {
+        path
+    }
+}
+
+/// What `image_editor_output_format` answers for the post's own type: the
+/// filtered list, or the post's own type where it is no list.
+fn filtered_formats(context: &Context, post: &Post, file: &[u8]) -> Value {
+    let mime = post.mime_type.as_str();
+    let filename = attached_file(context, post.id, file);
+    let formats = object([(mime, text(mime))]);
+    crate::hooks::apply_filters(
+        "image_editor_output_format",
+        formats,
+        &[&filename, &post.mime_type],
+    )
+}
+
+/// `WP_REST_Attachments_Controller::get_image_output_format()`: the output
+/// type when it is another one, as text.
+fn output_format(context: &Context, post: &Post, file: &[u8]) -> Option<String> {
+    let mime = post.mime_type.as_str();
+    let filtered = filtered_formats(context, post, file);
+    let Value::Array(_) = &filtered else {
+        return None;
+    };
+    let Value::String(output) = filtered.get_str(mime)? else {
+        return None;
+    };
+    (output != mime.as_bytes()).then(|| String::from_utf8_lossy(output).into_owned())
+}
+
+/// `$output_formats[ $mime_type ] ?? $mime_type` of `image_quality`: an entry
+/// that is there is the output type, whatever it is, and a number is the
+/// text `wp_get_image_encode_quality( string )` takes it as.
+fn output_mime(context: &Context, post: &Post, file: &[u8]) -> String {
+    let filtered = filtered_formats(context, post, file);
+    let entry = match &filtered {
+        Value::Array(_) => filtered
+            .get_str(&post.mime_type)
+            .filter(|v| **v != Value::Null),
+        _ => None,
+    };
+    entry.map_or_else(
+        || post.mime_type.clone(),
+        |entry| String::from_utf8_lossy(&entry.to_php_string()).into_owned(),
+    )
+}
+
+/// `wp_get_image_encode_quality( $mime_type, $size )`: 86 for WebP else 82,
+/// through `wp_editor_set_quality` and, for JPEG, `jpeg_quality`, resetting
+/// non-numeric or out-of-range answers to the default and squashing 0 to 1.
+pub(crate) fn encode_quality(mime: &str, (width, height): (i64, i64)) -> i64 {
+    let default = if mime == "image/webp" { 86 } else { 82 };
+    let size = object([("width", Value::Int(width)), ("height", Value::Int(height))]);
+    let mut quality = crate::hooks::apply_filters(
+        "wp_editor_set_quality",
+        Value::Int(default),
+        &[&mime.to_string(), &size],
+    );
+    if mime == "image/jpeg" {
+        quality = crate::hooks::apply_filters("jpeg_quality", quality, &[&"image_resize"]);
+    }
+    let quality = if quality.is_numeric() {
+        quality.to_int()
+    } else {
+        default
+    };
+    match quality {
+        0 => 1,
+        1..=100 => quality,
+        _ => default,
+    }
 }
 
 /// `wp_get_edit_root_attachment_id()` (7.2): the attachment the chain of

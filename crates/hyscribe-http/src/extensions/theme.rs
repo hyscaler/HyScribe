@@ -1380,7 +1380,8 @@ impl Theme {
                 return Err(Unread::Hidden(format!("a visitor does not see post {id}")));
             }
             let request = Request::default();
-            let mut rendering = Rendering::new(&site.theme, reading, &request);
+            let theme = crate::ThemeNow::new(site, reading);
+            let mut rendering = Rendering::new(theme.theme(), reading, &request);
             let rendered = kept(|| rendering.the_content(&post));
             Ok(Some(rendered))
         })
@@ -1396,7 +1397,8 @@ impl Theme {
         };
         self.reading(|site, reading| {
             let request = Request::default();
-            let mut rendering = Rendering::new(&site.theme, reading, &request);
+            let theme = crate::ThemeNow::new(site, reading);
+            let mut rendering = Rendering::new(theme.theme(), reading, &request);
             let expanded = kept(|| rendering.do_shortcode(content, bounds));
             expanded.map_err(str::to_owned).map_err(Unread::Failed)
         })
@@ -2322,7 +2324,13 @@ impl Theme {
             true => self.background(&page.site, &reads)?.1,
         };
         let stylesheet = page.site.option("stylesheet");
-        let content_styles = lock(&page.progress).classic.block_styles().to_vec();
+        let (content_styles, block_supports) = {
+            let progress = lock(&page.progress);
+            (
+                progress.classic.block_styles().to_vec(),
+                progress.classic.block_supports(),
+            )
+        };
         let classic = ClassicPage {
             theme: crate::active_theme(&page.site, &reads),
             global: &global,
@@ -2335,6 +2343,7 @@ impl Theme {
             hole: &page.hole,
             body_opened: lock(&page.progress).classic.body_opened(),
             content_styles: &content_styles,
+            block_supports: &block_supports,
             background: &background,
             own_file: &|path| own_file(&themes, &stylesheet, path),
         };

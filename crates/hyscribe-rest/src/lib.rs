@@ -268,6 +268,10 @@ pub trait Site {
     fn file_size(&self, _file: &str) -> Option<Option<u64>> {
         None
     }
+    /// `wp_upload_dir()`'s `basedir`, if the site has uploads.
+    fn uploads_basedir(&self) -> Option<Vec<u8>> {
+        None
+    }
     /// `wp_hash( $data )`, `None` without the salts it signs with.
     fn wp_hash(&self, data: &[u8]) -> Option<String>;
     /// `wp_generate_password( 10, false )`, an oEmbed answer's secret.

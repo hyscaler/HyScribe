@@ -1786,12 +1786,14 @@ fn query_taxonomies(
 }
 
 /// The arguments of a query that read meta or sort by it.
-const META_VARS: [&str; 7] = [
+const META_VARS: [&str; 9] = [
     "meta_query",
     "meta_key",
     "meta_value",
     "meta_compare",
     "meta_type",
+    "meta_compare_key",
+    "meta_type_key",
     "orderby",
     "order",
 ];

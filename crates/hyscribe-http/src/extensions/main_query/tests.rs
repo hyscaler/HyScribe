@@ -143,12 +143,19 @@ fn a_meta_key_is_served_with_its_value_and_order() {
         ("meta_value", text("5")),
         ("meta_compare", text(">=")),
         ("meta_type", text("NUMERIC")),
+        ("meta_compare_key", text("=")),
+        ("meta_type_key", text("")),
         ("orderby", text("meta_value_num date")),
         ("orderby", text("_price")),
     ] {
         assert_eq!(served_with(name, &value, &keyed), Ok(()), "{name}");
     }
     assert!(served_with("meta_type", &text("BINARY"), &keyed).is_err());
+    assert!(served_with("meta_compare_key", &text("LIKE"), &keyed).is_err());
+    assert!(served_with("meta_type_key", &text("BINARY"), &keyed).is_err());
+    assert!(served("meta_compare_key", &text("LIKE")).is_err());
+    assert!(served("meta_type_key", &text("BINARY")).is_err());
+    assert_eq!(served("meta_compare_key", &text("=")), Ok(()));
     assert_eq!(served_with("orderby", &text("_other"), &keyed), Ok(()));
     let missing = BTreeMap::from([price(), ("meta_compare".into(), text("NOT EXISTS"))]);
     assert!(served_with("orderby", &text("meta_value"), &missing).is_err());
@@ -499,6 +506,9 @@ async fn a_term_taxonomy_id_is_of_the_taxonomy_named() {
 async fn a_term_taxonomy_id_the_database_cannot_answer_is_an_error() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let config = crate::extensions::tests::saves();
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
     let db = hyscribe_db::Db::connect(&config).await.unwrap();
     let home = Some("http://127.0.0.1:8081".to_string());
     let site = Site::load(db, home.clone(), home).await.unwrap();

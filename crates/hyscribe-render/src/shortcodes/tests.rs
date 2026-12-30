@@ -721,6 +721,79 @@ fn a_track_has_the_size_stored_or_the_default() {
     }
 }
 
+/// `wp_playlist_shortcode()` sizes the player and resized video tracks from
+/// `$content_width - 22` when `$content_width` is set.
+#[test]
+fn playlists_follow_the_themes_content_width() {
+    struct SizedReel(&'static [u8], i64);
+    impl Site for SizedReel {
+        fn option(&self, name: &str) -> Option<Vec<u8>> {
+            Reel(self.0).option(name)
+        }
+        fn home_url(&self) -> Vec<u8> {
+            Reel(self.0).home_url()
+        }
+        fn post(&self, id: u64) -> Option<Post> {
+            Reel(self.0).post(id)
+        }
+        fn post_terms(&self, id: u64, taxonomy: &str) -> Vec<hyscribe_model::Term> {
+            Reel(self.0).post_terms(id, taxonomy)
+        }
+        fn post_meta(&self, id: u64, key: &str) -> Option<Vec<u8>> {
+            Reel(self.0).post_meta(id, key)
+        }
+        fn query(&self, query: &PostQuery) -> Vec<Post> {
+            Reel(self.0).query(query)
+        }
+        fn can_read_post(&self, id: u64) -> bool {
+            Reel(self.0).can_read_post(id)
+        }
+        fn content_width(&self) -> i64 {
+            self.1
+        }
+    }
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let render = |meta: &'static [u8], width: i64, shortcode: &str| {
+        let site = SizedReel(meta, width);
+        let mut renderer = Renderer::new(&theme, &site, &request);
+        renderer.context.post_id = Some(1);
+        String::from_utf8(renderer.do_shortcode(shortcode.as_bytes())).unwrap()
+    };
+    // Audio playlist takes `content_width - 22`.
+    let audio = render(b"", 500, "[playlist ids=\"2\"]");
+    assert!(audio.contains("width=\"478\""), "{audio}");
+    assert!(!audio.contains("height="), "{audio}");
+    // Video without dimensions scales default 640x360 to width 478 -> height 269.
+    let no_dims = render(
+        b"a:1:{s:8:\"filesize\";i:9;}",
+        500,
+        "[playlist type=\"video\" ids=\"2\"]",
+    );
+    assert!(no_dims.contains("width=\"478\""), "{no_dims}");
+    assert!(no_dims.contains("height=\"269\""), "{no_dims}");
+    assert!(
+        no_dims.contains(
+            "\"dimensions\":{\"original\":{\"width\":640,\"height\":360},\"resized\":{\"width\":478,\"height\":269}}"
+        ),
+        "{no_dims}"
+    );
+    // Video with 320x200 scales to width 478 -> height round(200 * 478 / 320) = 299.
+    let scaled = render(
+        b"a:2:{s:5:\"width\";i:320;s:6:\"height\";i:200;}",
+        500,
+        "[playlist type=\"video\"]",
+    );
+    assert!(scaled.contains("width=\"478\""), "{scaled}");
+    assert!(scaled.contains("height=\"299\""), "{scaled}");
+    assert!(
+        scaled.contains(
+            "\"dimensions\":{\"original\":{\"width\":320,\"height\":200},\"resized\":{\"width\":478,\"height\":299}}"
+        ),
+        "{scaled}"
+    );
+}
+
 #[test]
 fn an_image_tag_without_its_end_is_no_image() {
     assert_eq!(split_image(b"<a href=x> <img src=x"), None);

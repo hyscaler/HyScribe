@@ -1769,7 +1769,7 @@ fn query_title(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
         .filter(|v| **v != Value::Null)
         .map(Value::to_php_string)
         .or_else(|| context.post().map(|post| post.post_type.into_bytes()));
-    let shown = match kind.as_deref() {
+    let shown = match kind.as_deref().filter(|kind| !is_empty_string(kind)) {
         None => false,
         Some(b"archive") => request.archive.is_some(),
         Some(b"search") => request.search.is_some(),
@@ -1826,7 +1826,7 @@ fn query_title(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
 /// and `default` without one.
 fn tag(level: Option<&Value>, default: &[u8]) -> Vec<u8> {
     match level {
-        Some(Value::Int(0)) => b"p".to_vec(),
+        Some(level) if level.to_int() == 0 => b"p".to_vec(),
         // Every caller registers a default level, so `default` is a backstop.
         _ => level.map_or(default.to_vec(), |level| {
             format!("h{}", level.to_int()).into_bytes()

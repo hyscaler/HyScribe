@@ -28,6 +28,7 @@ fn view(settings: bool, rules: bool) -> View {
         site_editor: false,
         lock: None,
         changeset: None,
+        library: None,
         widgets: false,
     }
 }
@@ -125,6 +126,7 @@ async fn a_settings_view_fails_with_its_statement() {
     let writer = writer().await;
     let view = View {
         plugins: Some(vec!["a/a.php".into()]),
+        library: Some("list"),
         ..view(true, true)
     };
     let ctx = context(1, SITE, SITE, Default::default());

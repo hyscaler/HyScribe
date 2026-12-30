@@ -1421,11 +1421,23 @@ fn media_bulk_actions_are_checked_as_php_checks_them() {
         };
         assert_eq!(outcome(&site, &delete, None), None, "{mode:?}");
     }
+    // The list's own form names its mode, whatever the user's is.
+    let site = Oracle {
+        mode: Some("grid"),
+        ..role("administrator")
+    };
+    for (query, expected) in [
+        ("mode=list&action=trash&media[]=801", Some(501)),
+        ("mode=list&action=-1&action2=-1&media[]=801", None),
+        ("mode=grid&action=trash&media[]=801", None),
+        ("mode=table&action=trash&media[]=801", None),
+        ("mode[]=list&action=trash&media[]=801", None),
+    ] {
+        assert_eq!(outcome(&site, &upload(query), None), expected, "{query}");
+    }
     let site = role("administrator");
-    assert_eq!(
-        outcome(&site, &upload("mode=list&action=trash"), None),
-        None
-    );
+    let grid = upload("mode=grid&action=trash&media[]=801");
+    assert_eq!(outcome(&site, &grid, None), None);
     assert_eq!(outcome(&site, "upload.php", None), None);
     assert_eq!(outcome(&role("subscriber"), &delete, None), Some(403));
     let unsigned = "upload.php?action=delete&media[]=804";

@@ -1016,9 +1016,15 @@ fn enclosure_element(field: &[u8]) -> Vec<u8> {
     .concat()
 }
 
-/// `get_self_link()`: the requested URI on the home URL's host.
+/// `get_self_link()`: the requested URI on the home URL's host, over https
+/// where the site is.
 pub(crate) fn self_link(site: &dyn Site, request: &Request) -> Vec<u8> {
-    [b"http://".as_slice(), &host(&site.home_url()), &request.uri].concat()
+    let home = site.home_url();
+    let scheme: &[u8] = match home.starts_with(b"https://") {
+        true => b"https://",
+        false => b"http://",
+    };
+    [scheme, &host(&home), &request.uri].concat()
 }
 
 #[cfg(test)]

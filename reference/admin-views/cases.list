@@ -22,3 +22,8 @@ dashboard-boxes	GET	index.php	-	none	-	-
 ajax-columns	POST	admin-ajax.php	action=hidden-columns&hidden=author,tags&page=edit-post	screen-options-nonce	screenoptionnonce	-
 screen-options	POST	edit.php?paged=2	wp_screen_options[option]=edit_post_per_page&wp_screen_options[value]=1&mode=excerpt	screen-options-nonce	screenoptionnonce	-
 posts-after	GET	edit.php?post_status=publish	-	none	-	-
+# The media library's mode, kept as the user's.
+library-list	GET	upload.php?mode=list	-	none	-	-
+library-after	GET	upload.php	-	none	-	-
+library-grid	GET	upload.php?mode=grid	-	none	-	-
+library-last	GET	upload.php	-	none	-	-

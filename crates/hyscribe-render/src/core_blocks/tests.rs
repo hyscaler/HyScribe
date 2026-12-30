@@ -1926,3 +1926,40 @@ fn without_theme_json(
         .filter(|(name, ..)| !name.starts_with("wp_theme_json_data_"))
         .collect()
 }
+
+/// A `level` PHP casts to 0 is a paragraph, another a heading of it, and the
+/// default without one.
+#[test]
+fn a_level_of_zero_is_a_paragraph() {
+    let text = |level: &str| Value::String(level.into());
+    for (level, expected) in [
+        (None, "h1"),
+        (Some(Value::Int(0)), "p"),
+        (Some(text("0")), "p"),
+        (Some(Value::Bool(false)), "p"),
+        (Some(Value::Int(3)), "h3"),
+        (Some(text("2")), "h2"),
+    ] {
+        assert_eq!(tag(level.as_ref(), b"h1"), expected.as_bytes(), "{level:?}");
+    }
+}
+
+/// A query title of an empty type prints nothing, on an archive too.
+#[test]
+fn a_query_title_of_no_type_prints_nothing() {
+    let theme = twentytwentyfive();
+    let site = crate::fixture::DefaultInstall {
+        home: b"http://127.0.0.1:8081".to_vec(),
+    };
+    let request = Request {
+        archive: Some(crate::Archive::Date),
+        ..Request::default()
+    };
+    let renderer = crate::Renderer::new(&theme, &site, &request);
+    let titled = |kind: &str| {
+        let markup = format!("<!-- wp:query-title {{\"type\":\"{kind}\"}} /-->");
+        render_markup(&renderer.context, markup.as_bytes())
+    };
+    assert!(titled("").is_empty());
+    assert!(!titled("archive").is_empty());
+}

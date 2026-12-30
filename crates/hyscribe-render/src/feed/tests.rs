@@ -368,3 +368,17 @@ fn comment_feeds_match_php() {
     );
     assert_eq!(golden.lines().count(), 12);
 }
+
+/// `get_self_link()` keeps the site's scheme.
+#[test]
+fn a_feed_links_itself_over_the_site_s_scheme() {
+    let request = Request {
+        uri: b"/feed/".to_vec(),
+        ..Request::default()
+    };
+    for home in ["https://example.test", "http://example.test:8081"] {
+        let site = DefaultInstall { home: home.into() };
+        let link = String::from_utf8(self_link(&site, &request)).unwrap();
+        assert_eq!(link, format!("{home}/feed/"));
+    }
+}

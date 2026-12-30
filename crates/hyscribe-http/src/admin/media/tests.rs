@@ -365,7 +365,6 @@ async fn bulk_actions_are_checked() {
     assert_eq!(status(attach).await, 302);
     let detach = "action=detach&parent_post_id=1&media[]=99999";
     assert_eq!(status(detach).await, 302);
-    assert_eq!(status("mode=list&action=delete&media[]=801").await, 501);
     assert_eq!(status("action=bogus&media[]=801").await, 302);
     assert_eq!(status("action=delete&media=").await, 500);
     let deleted = asked("action=delete&media[]=802").await;
@@ -386,6 +385,9 @@ async fn bulk_actions_are_checked() {
         .unwrap();
     hyscribe_db::cache::flush(&db);
     assert_ne!(status("action=delete&media[]=803").await, 302);
+    // The list's form names its mode, whatever the user's is.
+    let listed = asked("mode=list&action=delete&media[]=801").await;
+    assert_eq!(listed.headers()["location"], "upload?deleted=1");
     conn.execute(sqlx::AssertSqlSafe(mode("list")))
         .await
         .unwrap();
@@ -401,6 +403,52 @@ async fn bulk_actions_are_checked() {
     let uri = "/hs-admin/upload?action=delete&media[]=803";
     let denied = send(&as_user, "GET", uri, &cookies, None).await;
     assert_eq!(denied.status().as_u16(), 403);
+}
+
+/// The library's view keeps the mode it is asked for as the user's, which
+/// the next view shows; another mode, another screen and a user who may not
+/// upload keep none.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_library_keeps_the_mode_asked_for() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = loaded().await;
+    let kept = async || {
+        let mut conn = connect(&db).await;
+        let sql = "SELECT meta_value FROM wp_usermeta WHERE meta_key = 'wp_media_library_mode'";
+        let row: Option<String> = sqlx::query_scalar(sql)
+            .fetch_optional(&mut conn)
+            .await
+            .unwrap();
+        row
+    };
+    let (first, cookies) = site(&db, dir.path(), false).await;
+    let view = async |uri: &str| {
+        let answer = send(&first, "GET", uri, &cookies, None).await;
+        page_of(answer).await.contains("id=\"posts-filter\"")
+    };
+    assert!(!view("/hs-admin/upload").await);
+    assert!(!view("/hs-admin/upload?mode=table").await);
+    view("/hs-admin/index?mode=list").await;
+    assert_eq!(kept().await, None);
+    assert!(view("/hs-admin/upload?mode=list").await);
+    assert_eq!(kept().await.as_deref(), Some("list"));
+    assert!(view("/hs-admin/upload").await);
+    assert!(!view("/hs-admin/upload?mode=grid").await);
+    assert_eq!(kept().await.as_deref(), Some("grid"));
+    assert!(!view("/hs-admin/upload").await);
+    as_role(&db, "subscriber").await;
+    let (as_user, cookies) = site(&db, dir.path(), false).await;
+    let refused = send(
+        &as_user,
+        "GET",
+        "/hs-admin/upload?mode=list",
+        &cookies,
+        None,
+    )
+    .await;
+    assert_eq!(refused.status().as_u16(), 403);
+    assert_eq!(kept().await.as_deref(), Some("grid"));
 }
 
 /// Each role's attachment queries and single attachments answer as PHP's,

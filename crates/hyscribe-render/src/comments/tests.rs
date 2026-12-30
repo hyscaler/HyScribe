@@ -591,6 +591,35 @@ fn an_empty_cpage_names_no_page() {
     }
 }
 
+/// A page number past every integer lists no comments, as the query PHP
+/// makes with it finds none.
+#[test]
+fn a_page_past_the_integers_lists_nothing() {
+    let comments = (1..=4)
+        .map(|id| Comment {
+            id,
+            post_id: 1,
+            date_gmt: format!("2026-11-12 00:00:0{id}"),
+            ..Comment::default()
+        })
+        .collect();
+    let site = linked_site(b"page_comments=1&comments_per_page=2", comments);
+    let theme = twentytwentyfive();
+    let block = &crate::blocks::parse_blocks(b"<!-- wp:comments {\"legacy\":true} /-->")[0];
+    for (vars, shown) in [("cpage=1", 2), ("cpage=9223372036854775807", 0)] {
+        let request = Request {
+            singular: true,
+            post: Some(1),
+            vars: parse_str(vars.as_bytes()),
+            ..Request::default()
+        };
+        let mut renderer = Renderer::new(&theme, &site, &request);
+        renderer.context.post_id = Some(1);
+        let html = String::from_utf8(renderer.block(block)).unwrap();
+        assert_eq!(html.matches("<li id=\"comment-").count(), shown, "{html}");
+    }
+}
+
 /// The legacy block's template runs with its own post as the global one,
 /// also on another post's page: `get_comments_pagenum_link()` links the
 /// pages of the post whose comments it lists.

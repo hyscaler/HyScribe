@@ -79,7 +79,9 @@ impl Thread {
             .collect();
         if let Some(paging) = &paging {
             // Pages below the first list the first.
-            let offset = paging.paged.map_or(0, |p| (p.max(1) - 1) * paging.number);
+            let offset = paging
+                .paged
+                .map_or(0, |p| (p.max(1) - 1).saturating_mul(paging.number));
             top = top
                 .into_iter()
                 .skip(usize::try_from(offset).unwrap_or(usize::MAX))

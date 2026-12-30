@@ -34,7 +34,7 @@ use tokio::runtime::Handle;
 
 use super::saves::dashboard::{context, quick_press_draft, welcome};
 use super::saves::options::flush_rewrite_rules;
-use super::saves::screen::{Found, Synced, save_settings, sync};
+use super::saves::screen::{Found, Synced, save_settings, sync, update_user_option};
 use super::saves::{Acting, update_post_meta};
 use super::{Admin, Preloads, failed, with_cookies};
 use crate::Site;
@@ -72,6 +72,8 @@ pub(super) struct View {
     /// The changeset the Customizer opens, which takes the lock before the
     /// screen answers, whatever it answers.
     changeset: Option<u64>,
+    /// The mode the view of the media library asks for, kept as the user's.
+    library: Option<&'static str>,
     /// Whether the view is the Widgets screen's, whose sidebars
     /// `retrieve_widgets()` stores.
     widgets: bool,
@@ -192,6 +194,14 @@ pub(super) fn plan(
         changeset: (path == "/hs-admin/customize")
             .then(|| super::customize::lock_target(admin, get))
             .flatten(),
+        library: get
+            .get_str("mode")
+            .filter(|_| path == "/hs-admin/upload" && admin.can("upload_files"))
+            .and_then(|mode| match mode.as_bytes()? {
+                b"grid" => Some("grid"),
+                b"list" => Some("list"),
+                _ => None,
+            }),
         widgets: path == "/hs-admin/widgets" && to_retrieve(&*admin, query),
     }
 }
@@ -292,6 +302,7 @@ pub(super) fn quick_press(admin: &Admin) -> View {
         lock: None,
         spent: None,
         changeset: None,
+        library: None,
         widgets: false,
     }
 }
@@ -309,6 +320,11 @@ pub(super) async fn written<'w>(
     // `options-permalink.php` flushes before its header syncs the settings.
     if view.rules && page {
         flush_rewrite_rules(&mut write).await?;
+    }
+    // `upload.php` keeps the mode before it answers, also with a redirect.
+    if let Some(mode) = view.library {
+        let mode = Value::String(mode.into());
+        update_user_option(&mut write, ctx.user, "media_library_mode", &mode).await?;
     }
     // `prepare_items()` runs before the header.
     if view.plugins.is_some() && page {

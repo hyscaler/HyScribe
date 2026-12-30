@@ -391,14 +391,15 @@ pub fn media_action(asked: &Asked) -> Option<Value> {
     asked.current_action(false)
 }
 
-/// `upload.php`'s bulk actions in list mode: the library's mode is the
-/// user's, as the list's form sends none.
+/// `upload.php`'s bulk actions in list mode: the mode the list's form sends,
+/// else the user's.
 fn media_list(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
-    if asked.get("mode").is_some() {
-        return None;
-    }
     let doaction = media_action(asked)?;
-    let mode = site.user_option("media_library_mode");
+    let mode = asked.get("mode").and_then(Value::as_bytes);
+    let mode = match mode.filter(|mode| matches!(mode, b"grid" | b"list")) {
+        Some(mode) => Some(mode.to_vec()),
+        None => site.user_option("media_library_mode"),
+    };
     if mode.is_none_or(|mode| mode == b"grid" || Value::String(mode).is_empty()) {
         return None;
     }

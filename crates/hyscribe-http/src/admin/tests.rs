@@ -3522,7 +3522,7 @@ async fn page_views_and_screen_state_write_as_php() {
         let php = hyscribe_testkit::settled_page(&php);
         assert_eq!(with_values(&php, &page), page, "{case}");
     }
-    assert_eq!(golden.lines().count(), 17);
+    assert_eq!(golden.lines().count(), 21);
 }
 
 /// The scratch databases, `wordpress_saves` and the copies beside it, which

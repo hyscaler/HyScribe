@@ -304,7 +304,7 @@ class Host:
     def links(self):
         for table in re.finditer(r"interface!\(linker, \"([\w-]+)\", \d+, ", self.calls):
             body = block(self.calls, table.end())
-            for entry in re.split(r"\n\s+func_(?:wrap|new) ", body)[1:]:
+            for entry in re.split(r"\n\s+func_\w+ ", body)[1:]:
                 name = re.match(r'"([\w-]+)" => ', entry)
                 call = f"{table[1]} {name[1]}".replace("-", "_")
                 yield call, self.reached("", entry[name.end() :], set())

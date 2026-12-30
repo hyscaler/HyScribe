@@ -3367,6 +3367,30 @@ async fn search_feeds_are_not_sorted_by_relevance() {
     );
 }
 
+/// The owner's `posts_per_page` and `posts_per_rss` settings are honoured up
+/// to 1000, with `-1` read as 1000 rather than 1.
+#[tokio::test]
+async fn owner_posts_per_page_and_rss_take_up_to_1000_and_minus_one() {
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let mut site = Site::load(db, None, None).await.unwrap();
+    for (feed, key) in [(false, "posts_per_page"), (true, "posts_per_rss")] {
+        for (value, expected) in [
+            ("-1", 1000),
+            ("250", 250),
+            ("1000", 1000),
+            ("5000", 1000),
+            ("-5", 5),
+            ("-2000", 1000),
+            ("0", 1),
+            ("", 1),
+        ] {
+            Arc::make_mut(&mut site.options).insert(key.into(), value.as_bytes().to_vec());
+            let query = post_query(&site, &HashMap::new(), feed, vec![], false);
+            assert_eq!(query.limit, expected, "{key}={value}");
+        }
+    }
+}
+
 /// A visitor's `orderby` and `order` sort the main query as `WP_Query` reads
 /// them: only its known names reach the SQL, a list of them in the order
 /// sent, each once, and an array in its own directions.

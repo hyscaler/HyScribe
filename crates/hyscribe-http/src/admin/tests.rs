@@ -5563,3 +5563,47 @@ async fn the_saves_read_posts_that_are_not_there() {
         assert_eq!(seen(0), "http://127.0.0.1:8081/?attachment_id=980");
     });
 }
+
+/// `edit.php` redirects `?p=`, `?attachment_id=` and `?page_id=` to
+/// `edit-comments` without any bulk action, on GET and POST, while keeping
+/// post type checks and 501 for unported core post types.
+#[tokio::test(flavor = "multi_thread")]
+async fn edit_screen_redirects_comment_queries_without_an_action() {
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in("wordpress", dir.path()).await;
+    for (uri, expected) in [
+        (
+            "/hs-admin/edit?p=5",
+            "http://127.0.0.1:8081/hs-admin/edit-comments?p=5",
+        ),
+        (
+            "/hs-admin/edit?attachment_id=7",
+            "http://127.0.0.1:8081/hs-admin/edit-comments?p=7",
+        ),
+        (
+            "/hs-admin/edit?post_type=page&page_id=2",
+            "http://127.0.0.1:8081/hs-admin/edit-comments?p=2",
+        ),
+        (
+            "/hs-admin/edit?p=0&page_id=4",
+            "http://127.0.0.1:8081/hs-admin/edit-comments?p=4",
+        ),
+    ] {
+        let response = send(&site, "GET", uri, &cookies, None).await;
+        assert_eq!(response.status(), StatusCode::FOUND, "{uri}");
+        assert_eq!(location(&response), expected, "{uri}");
+    }
+    let form = Some(("application/x-www-form-urlencoded", "p=9"));
+    let posted = send(&site, "POST", "/hs-admin/edit", &cookies, form).await;
+    assert_eq!(posted.status(), StatusCode::FOUND);
+    assert_eq!(
+        location(&posted),
+        "http://127.0.0.1:8081/hs-admin/edit-comments?p=9"
+    );
+    let attachment = "/hs-admin/edit?p=5&post_type=attachment";
+    let response = send(&site, "GET", attachment, &cookies, None).await;
+    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    let unknown = "/hs-admin/edit?p=5&post_type=nope";
+    let response = send(&site, "GET", unknown, &cookies, None).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+}

@@ -7,7 +7,7 @@
 //! answered `501` when it has none, as is one whose next step is not ported.
 
 use hyscribe_auth::caps::{
-    CapPost, CapabilityData, own_taxonomy_caps, post_type_exists, taxonomy_cap, taxonomy_cap_of,
+    CapPost, CapabilityData, post_type_exists, taxonomy_cap, taxonomy_cap_of,
 };
 use hyscribe_kses::{esc_html, esc_url, esc_url_raw, sanitize_key};
 use hyscribe_model::hooks::{apply_filters, editable_role};
@@ -480,11 +480,28 @@ fn no_access() -> Refusal {
     died(403, "Sorry, you are not allowed to access this page.")
 }
 
-/// `edit.php`'s bulk actions on posts, pages and the types extensions
-/// registered: `edit.php` dies for a type that does not exist or has no
-/// screen, and a registered type is checked by its own `edit_posts`.
+/// Back-compat redirects on `edit.php` to a post's comments (`?p=`,
+/// `?attachment_id=`, `?page_id=`), checked before any bulk action.
+pub fn edit_comment_redirect(asked: &Asked) -> Option<u64> {
+    ["p", "attachment_id", "page_id"]
+        .into_iter()
+        .find_map(|name| asked.request(name).filter(|id| !id.is_empty()).map(absint))
+}
+
+/// `edit.php`'s back-compat redirects and bulk actions on posts, pages and
+/// the types extensions registered: `edit.php` dies for a type that does
+/// not exist or has no screen, and a registered type is checked by its own
+/// `edit_posts`.
 fn posts_list(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
-    let doaction = asked.current_action(true)?;
+    enum Step {
+        Redirect,
+        Bulk(Value),
+    }
+    let step = if edit_comment_redirect(asked).is_some() {
+        Step::Redirect
+    } else {
+        Step::Bulk(asked.current_action(true)?)
+    };
     let name = match asked.request("post_type").map(Value::to_php_string) {
         None => "post".to_string(),
         Some(name) => String::from_utf8_lossy(&name).into_owned(),
@@ -509,7 +526,19 @@ fn posts_list(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
         }
         _ => return Some(Ok(())),
     };
-    Some(posts_bulk(site, asked, &doaction, &edit))
+    // The menu offers the posts list to who may edit posts.
+    if !site.current_user_can("edit_posts", &[]) {
+        return Some(Err(no_access()));
+    }
+    if !site.current_user_can(&edit, &[]) {
+        return Some(Err(higher(
+            "Sorry, you are not allowed to edit posts in this post type.",
+        )));
+    }
+    match step {
+        Step::Redirect => Some(Ok(())),
+        Step::Bulk(doaction) => Some(posts_bulk(site, asked, &doaction)),
+    }
 }
 
 /// The status check of `wp_trash_post()` or `wp_untrash_post()`, which
@@ -530,23 +559,7 @@ fn post_status(site: &dyn ActionSite, id: i64) -> String {
     post.map(|post| post.status).unwrap_or_default()
 }
 
-fn posts_bulk(site: &dyn ActionSite, asked: &Asked, doaction: &Value, edit: &str) -> Checked {
-    // The menu offers the posts list to who may edit posts.
-    if !site.current_user_can("edit_posts", &[]) {
-        return Err(no_access());
-    }
-    if !site.current_user_can(edit, &[]) {
-        return Err(higher(
-            "Sorry, you are not allowed to edit posts in this post type.",
-        ));
-    }
-    // Back-compat redirects to a post's comments.
-    if ["p", "attachment_id", "page_id"]
-        .iter()
-        .any(|n| asked.filled(n))
-    {
-        return Ok(());
-    }
+fn posts_bulk(site: &dyn ActionSite, asked: &Asked, doaction: &Value) -> Checked {
     referer(site, asked, "bulk-posts")?;
     // `ids` and `post` that PHP refuses with a fatal error are not ported,
     // nor emptying a status (`delete_all`), which no action below matches.
@@ -763,7 +776,7 @@ fn quickdraft(site: &dyn ActionSite, asked: &Asked, found: Option<CapPost>, id: 
     }
 }
 
-/// `edit-tags.php`'s actions on categories and tags.
+/// `edit-tags.php`'s actions on categories, tags and extensions' taxonomies.
 fn terms_list(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
     let doaction = terms_action(asked)?;
     // Without a taxonomy the screen is not ported.
@@ -772,7 +785,26 @@ fn terms_list(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
     // A taxonomy that is neither core's two nor an extension's has no screen.
     let manage = match taxonomy.as_deref() {
         Some(name @ ("category" | "post_tag")) => taxonomy_cap(name, "manage_terms"),
-        Some(name) => own_taxonomy_caps(name).map(|own| own.manage_terms),
+        Some(name) => {
+            let own = hyscribe_model::hooks::taxonomies();
+            match own.iter().find(|own| own.name == name) {
+                Some(own) => {
+                    let screen = crate::own_taxonomies::TaxonomyScreen::registered(
+                        &own.name,
+                        &own.object_types,
+                        &own.args,
+                    );
+                    if !screen.show_ui {
+                        return Some(Err(died(
+                            500,
+                            "Sorry, you are not allowed to edit terms in this taxonomy.",
+                        )));
+                    }
+                    Some(screen.manage_terms)
+                }
+                None => None,
+            }
+        }
         None => None,
     };
     let Some(manage) = manage else {

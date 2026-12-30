@@ -59,7 +59,7 @@ impl TermEditArgs {
             }
         }
         Some(TermEditArgs {
-            taxonomy: Taxonomy::for_screen(taxonomy?.as_bytes(), own, post_type.as_deref())?,
+            taxonomy: Taxonomy::for_edit(taxonomy?.as_bytes(), own, post_type.as_deref())?,
             tag_id,
             back,
             message,
@@ -148,7 +148,7 @@ pub fn term_edit(site: &dyn TermEditSite, args: &TermEditArgs, request: &Request
             "You attempted to edit an item that does not exist. Perhaps it was deleted?",
         );
     };
-    if !site.can_for("edit_term", id) {
+    if !taxonomy.show_ui || !site.can_for("edit_term", id) {
         return Answer::Denied(
             "<h1>You need a higher level of permission.</h1><p>Sorry, you are not allowed to edit this item.</p>",
         );

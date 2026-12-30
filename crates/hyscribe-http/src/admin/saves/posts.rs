@@ -1490,11 +1490,12 @@ async fn bulk_edit_posts(
             }
         }
     }
-    // The page chosen as the parent and its ancestors are not moved under it.
+    // The page chosen as the parent and its ancestors, up to 50 deep as
+    // `bulk_edit_posts()` walks them, are not moved under it.
     let mut children = Vec::new();
     let mut parent = shared.get("post_parent").map_or(0, Value::to_int);
     // No post has ID 0, so no parent ends the walk at once.
-    while !children.contains(&parent) {
+    while children.len() < 50 && !children.contains(&parent) {
         children.push(parent);
         let page = write
             .post(u64::try_from(parent).unwrap_or_default())

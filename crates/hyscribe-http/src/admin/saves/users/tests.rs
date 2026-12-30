@@ -27,9 +27,10 @@ fn dodelete(post: &str) -> Request<'_> {
 
 /// `users.php`'s deletion writes PHP's rows and answers as PHP: a user
 /// deleted with their post, another whose post passes to user 1, and user
-/// 1 kept; a request PHP sends back to its form, or that passes content to
-/// no user, is not ported, and an option PHP knows not deletes no one.
-#[tokio::test]
+/// 1 kept; a request with no option chosen goes back to the confirmation
+/// page with its error and nonce, one that passes content to no user is
+/// not ported, and an option PHP knows not deletes no one.
+#[tokio::test(flavor = "multi_thread")]
 async fn deletions_are_php_s() {
     let _turn = turn().await;
     let writer = writer().await;
@@ -57,6 +58,23 @@ async fn deletions_are_php_s() {
     let action = async |conn: &mut Connection, (deleted, heir): (u64, u64)| {
         for post in [
             format!("users[]={deleted}"),
+            format!("users[]={deleted}&delete_option="),
+        ] {
+            let to = redirected(&writer, conn, &dodelete(&post)).await;
+            let expected = format!(
+                "{SITE}/hs-admin/users?action=delete\
+                 &users%5B0%5D={deleted}&error=true&_wpnonce=nonce-bulk-users"
+            );
+            assert_eq!(to, expected, "{post}");
+        }
+        let both = format!("users[]={deleted}&users[]={heir}");
+        let to = redirected(&writer, conn, &dodelete(&both)).await;
+        let expected = format!(
+            "{SITE}/hs-admin/users?action=delete\
+             &users%5B0%5D={deleted}&users%5B1%5D={heir}&error=true&_wpnonce=nonce-bulk-users"
+        );
+        assert_eq!(to, expected);
+        for post in [
             format!("users[]={deleted}&wp_http_referer[]=x"),
             format!("users[]={deleted}&delete_option=delete"),
             format!("users[]={heir}&delete_option[{heir}]=reassign&reassign_user[{heir}]=-1"),
@@ -193,4 +211,85 @@ async fn user_actions_show_to_the_next_read() {
     let delete = crate::admin::saves::handler("users", b"dodelete").unwrap();
     let deleted = saves.run((delete, site), ("", &gone));
     assert_eq!(through(&saves.db, user, deleted).await, (true, false));
+}
+
+/// When `send_retrieve_password_email` returns false for a user, `users.php`
+/// stores no key and queues no mail for them while still counting the true
+/// return of `retrieve_password()`, and only failed queued mails reduce
+/// `reset_count`.
+#[tokio::test]
+async fn suppressed_reset_email_counts_without_mailing() {
+    use std::sync::Arc;
+
+    struct Suppress(Vec<u8>);
+
+    impl hyscribe_model::hooks::Dispatch for Suppress {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "send_retrieve_password_email"
+        }
+        fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
+            if hook == "send_retrieve_password_email"
+                && args.first().and_then(Value::as_bytes) == Some(self.0.as_slice())
+            {
+                return Value::Bool(false);
+            }
+            value
+        }
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+
+    assert_eq!(
+        Answer::Redirect("users?reset_count=3&update=resetpassword".into()).mailed(2, 1),
+        Answer::Redirect("users?reset_count=2&update=resetpassword".into())
+    );
+    assert_eq!(
+        Answer::Redirect("users?reset_count=2&update=resetpassword".into()).mailed(1, 1),
+        Answer::Redirect("users?reset_count=2&update=resetpassword".into())
+    );
+    assert_eq!(
+        Answer::Redirect("users".into()).mailed(0, 0),
+        Answer::Redirect("users".into())
+    );
+
+    let saves = super::super::tests::Scratch::load().await;
+    let quiet = saves.user("quiet-reset").await;
+    let loud = saves.user("loud-reset").await;
+    let site = &super::super::tests::unread::Unread::default();
+    let reset = crate::admin::saves::handler("users", b"resetpassword").unwrap();
+    let query = format!("users[]={quiet}&users[]={loud}");
+    let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> =
+        Arc::new(Suppress(b"quiet-reset".to_vec()));
+
+    let _ = mailed();
+    failing(false);
+    let ok = hyscribe_model::hooks::within(Some(Arc::clone(&dispatch)), async {
+        saves.run((reset, site), (&query, "")).await
+    })
+    .await;
+    assert_eq!(
+        ok,
+        Answer::Redirect("users?reset_count=2&update=resetpassword".into())
+    );
+    let sent = mailed();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].to, b"loud-reset@example.test");
+    let mut write = saves.writer.begin().await.unwrap();
+    let key_of = async |write: &mut Write<'_>, id: u64| {
+        write.user(id).await.unwrap().unwrap().1.activation_key
+    };
+    assert_eq!(key_of(&mut write, quiet).await, "");
+    assert!(!key_of(&mut write, loud).await.is_empty());
+    drop(write);
+
+    failing(true);
+    let failed = hyscribe_model::hooks::within(Some(dispatch), async {
+        saves.run((reset, site), (&query, "")).await
+    })
+    .await;
+    failing(false);
+    assert_eq!(mailed().len(), 1);
+    assert_eq!(
+        failed,
+        Answer::Redirect("users?reset_count=1&update=resetpassword".into())
+    );
 }

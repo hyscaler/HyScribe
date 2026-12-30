@@ -391,3 +391,64 @@ async fn moves_follow_the_new_post_s_permissions() {
     }
     assert_eq!(edit(w, all, quoted, "comment_type=it's").await.0, Err(TYPE));
 }
+
+/// Moving a reply to another post requires its kept parent to be on the
+/// destination post too, unless the parent is cleared or moved with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn kept_parent_must_be_on_the_new_post() {
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let w = &mut write;
+    let child = w.insert_comment(&reply(1, "1")).await.unwrap();
+    let orphan = w.insert_comment(&reply(999_999_999, "1")).await.unwrap();
+    let run = async |w: &mut Write<'_>, comment: u64, query: &str| {
+        let post = fields(&format!("comment_ID={comment}&{query}"));
+        edit_comment(w, &asked(&post), &FILTERED, None)
+            .await
+            .unwrap()
+    };
+    // Omitted or unchanged parent still on post 1 is refused.
+    assert_eq!(run(w, child, "comment_post_ID=2").await, Err(INVALID));
+    assert_eq!(
+        run(w, child, "comment_post_ID=2&comment_parent=1").await,
+        Err(INVALID)
+    );
+    // Missing kept parent is refused too.
+    assert_eq!(run(w, orphan, "comment_post_ID=2").await, Err(INVALID));
+    // Clearing the parent or choosing one on post 2 succeeds.
+    assert_eq!(
+        run(w, child, "comment_post_ID=2&comment_parent=0").await,
+        Ok(())
+    );
+    assert_eq!(w.comment(child).await.unwrap().unwrap().post_id, 2);
+    assert_eq!(w.comment(child).await.unwrap().unwrap().parent, 0);
+    drop(write);
+
+    // Moving a reply while setting a parent on post 2 also covers the kept
+    // parent lookup's database error path.
+    for budget in 0..100 {
+        let mut write = writer.begin().await.unwrap();
+        let child = write.insert_comment(&reply(1, "1")).await.unwrap();
+        let on_two = write
+            .insert_comment(&CommentFields {
+                post_id: 2,
+                ..reply(0, "1")
+            })
+            .await
+            .unwrap();
+        write.fail_after(budget);
+        let query = format!("comment_ID={child}&comment_post_ID=2&comment_parent={on_two}");
+        let post = fields(&query);
+        match edit_comment(&mut write, &asked(&post), &FILTERED, None).await {
+            Err(Error::Db(_)) => {}
+            edited => {
+                assert_eq!(edited.unwrap(), Ok(()));
+                write.fail_after(usize::MAX);
+                let saved = write.comment(child).await.unwrap().unwrap();
+                assert_eq!((saved.post_id, saved.parent), (2, on_two));
+                return;
+            }
+        }
+    }
+    panic!("every statement budget failed");
+}

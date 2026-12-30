@@ -92,6 +92,18 @@ pub(super) async fn edit_comment(
     {
         return Ok(Err(invalid));
     }
+    // The checks above run only when the parent changes; a kept parent must
+    // be on the destination post too.
+    if post_id != comment.post_id {
+        // A negative parent was refused above, so its sign is no concern here.
+        let kept = parent.map_or(comment.parent, i64::unsigned_abs);
+        if kept != 0 {
+            let found = write.comment(kept).await?;
+            if found.is_none_or(|found| found.post_id != post_id) {
+                return Ok(Err("Invalid parent comment."));
+            }
+        }
+    }
     let id = id.unsigned_abs();
     let text = |bytes: Vec<u8>| text(&bytes);
     let edit = CommentEdit {

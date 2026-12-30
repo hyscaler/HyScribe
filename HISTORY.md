@@ -24,6 +24,10 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An extension of SDK 0.10 may ask for up to 2 seconds for a front end form, an Ajax action or a REST route it names in `[hooks] long_calls`, such as a shop's checkout, where a call had 500 ms at most. The administrator approves each by name ([ADR 0022](docs/adr/0022-extension-host.md))
 - The extra time starts only once the extension has checked a nonce sent for the current user. A site runs four such calls at once, one for a client address, and a call that finds no place goes on within its ordinary time
 - A call that runs out of time leaves no lock and no half finished change in the database: its statements and its open transaction end on the server before it returns. No email starts once the time is over
+- Term counts of taxonomies that include `attachment` count inherited attachments by their parent's status, `wp_update_term_count_now()` takes the generic count whenever a taxonomy's object types are not all registered post types, and the media modal's `save-attachment-compat` saves terms of extension taxonomies registered for the attachment
+- `retrieve_password()` runs `send_retrieve_password_email` before `get_password_reset_key()` (returning false stores no key and sends no mail), and `get_password_reset_key()` refuses a missing user with `invalidcombo` before any hook
+- The owner's `posts_per_page` and `posts_per_rss` settings apply up to 1,000 posts per query (`-1` as 1,000), and `GET wp/v2/comments` no longer reads a negative `post` as its positive
+- `edit-tags.php` actions and `term.php` refuse extension taxonomies without `show_ui` as WordPress does, `edit.php` redirects `?p=`, `?attachment_id=` and `?page_id=` to `edit-comments` without a bulk action, moving a comment to another post checks its kept parent on the destination post, Bulk Edit stops its parent walk at 50 ancestors, and `users.php` deletion with no option chosen redirects back to the confirmation screen with its error and nonce
 
 ## 2026-12-29: User switching
 

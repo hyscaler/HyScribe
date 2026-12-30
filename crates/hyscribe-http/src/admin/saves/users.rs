@@ -6,13 +6,14 @@ use hyscribe_admin::actions::{Asked, user_ids};
 use hyscribe_admin::posts::Answer;
 use hyscribe_db::{DbError, Meta, Write};
 use hyscribe_phpser::{
-    Key, Maybe, Value, add_query_arg, is_empty_string, lookup, maybe_unserialize, remove_query_arg,
+    Key, Maybe, Value, absint, add_query_arg, is_empty_string, lookup, maybe_unserialize,
+    parse_str, remove_query_arg,
 };
 use hyscribe_write::Error;
 use hyscribe_write::users::{Refusal, retrieve_password, set_role, wp_delete_user};
 
 use super::dashboard::context;
-use super::{Acting, Mailed, Saving, Stop, text};
+use super::{Acting, Mailed, Saving, Stop, read, text};
 use crate::mail::{MailSite, Queued};
 
 /// `$redirect`: the list's own `wp_http_referer` field, else the list.
@@ -85,10 +86,18 @@ pub(super) fn dodelete<'a>(
         if asked.request("users").is_none_or(Value::is_empty) {
             return Ok(Answer::Redirect(text(&redirect)));
         }
-        // PHP sends a request with no option back to the confirmation page,
-        // whose link carries a nonce.
-        let Some(Value::Array(options)) = asked.request("delete_option").filter(|o| !o.is_empty())
-        else {
+        let ids = user_ids(asked);
+        if asked.request("delete_option").is_none_or(Value::is_empty) {
+            let list: Vec<String> = ids.iter().map(i64::to_string).collect();
+            let url = site.admin_url(&format!(
+                "users.php?action=delete&users[]={}&error=true",
+                list.join("&users[]=")
+            ));
+            let nonce = read(|| site.create_nonce("bulk-users"));
+            let to = add_query_arg(&[(b"_wpnonce", Some(nonce.as_bytes()))], url.as_bytes());
+            return Ok(Answer::Redirect(text(&to)));
+        }
+        let Some(Value::Array(options)) = asked.request("delete_option") else {
             return Err(Error::Unported("a deletion with no option chosen").into());
         };
         let heirs = asked.request("reassign_user");
@@ -100,7 +109,7 @@ pub(super) fn dodelete<'a>(
         );
         let me = i64::try_from(asked.user).unwrap_or_default();
         let (mut update, mut count): (&[u8], u64) = (b"del", 0);
-        for id in user_ids(asked) {
+        for id in ids {
             if id == me {
                 update = b"err_admin_del";
                 continue;
@@ -180,7 +189,8 @@ pub(super) async fn retrieve_password_mail(
     (asked, site): (&Asked<'_>, &dyn Acting),
 ) -> Result<Result<(), Refusal>, Error> {
     let reset = match retrieve_password(write, login).await? {
-        Ok(reset) => reset,
+        Ok(Some(reset)) => reset,
+        Ok(None) => return Ok(Ok(())),
         Err(refusal) => return Ok(Err(refusal)),
     };
     // `get_user_locale()`: the user's, else the site's, else `en_US`.
@@ -204,12 +214,17 @@ pub(super) async fn retrieve_password_mail(
 }
 
 /// The users list's password resets are the only mails a screen's action
-/// waits for: `reset_count` counts those mailed, as PHP counts them.
+/// waits for: `reset_count` leaves out those whose mail failed, as PHP's
+/// `retrieve_password()` returns an error for them.
 impl Mailed for Answer {
     fn mailed(self, waited: usize, sent: usize) -> Answer {
         match self {
-            Answer::Redirect(to) if waited > 0 => {
-                let count = sent.to_string();
+            Answer::Redirect(to) if sent < waited => {
+                let query = to.split_once('?').map_or("", |(_, query)| query);
+                let parsed = parse_str(query.as_bytes());
+                let count = parsed.get_str("reset_count").map_or(0, absint);
+                let failed = u64::try_from(waited - sent).unwrap_or(u64::MAX);
+                let count = count.saturating_sub(failed).to_string();
                 let args: [(&[u8], Option<&[u8]>); 1] = [(b"reset_count", Some(count.as_bytes()))];
                 Answer::Redirect(text(&add_query_arg(&args, to.as_bytes())))
             }

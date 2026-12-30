@@ -37,6 +37,10 @@ const CHECKS: [&str; 4] = [
     "resetpass_form",
 ];
 
+/// The filter deciding whether `retrieve_password()` creates a key and sends
+/// mail: `$send`, `$user_login` (under `[users] logins`) and `$user_data`.
+const SEND_RESET_EMAIL: &str = "send_retrieve_password_email";
+
 /// A failed sign in's hook: the username as typed, which a password typed
 /// in the wrong field is, then the errors, whose messages repeat it.
 const LOGIN_FAILED: &str = "wp_login_failed";
@@ -233,6 +237,14 @@ fn told_of_users<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option<C
             (_, Value::Object { class, .. }) if class == b"WP_User" => {
                 user(grants, arg.clone(), false)
             }
+            _ => arg.clone(),
+        });
+        return Some(Cow::Owned(given.collect()));
+    }
+    if hook == SEND_RESET_EMAIL {
+        let given = args.iter().zip(0_usize..).map(|(arg, at)| match (at, arg) {
+            (1, Value::String(_)) if grants.users(true).is_err() => Value::String(Vec::new()),
+            (2, Value::Object { .. }) => user(grants, arg.clone(), false),
             _ => arg.clone(),
         });
         return Some(Cow::Owned(given.collect()));

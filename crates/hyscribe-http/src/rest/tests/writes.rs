@@ -1678,9 +1678,13 @@ async fn own_posts_are_written_as_php_s() {
                 }
             }
             let ctx = crate::rest::writes::context(&site, &plan, now());
-            let marks = golden.ends_with("-data").then(marks);
+            // Its counts read the types the extension registered.
+            let marks = match golden.ends_with("-data") {
+                true => marks(),
+                false => crate::admin::saves::tests::types::request(),
+            };
             let outcome = acted_with(conn, &plan, (&ctx, &own, &[]));
-            let outcome = hyscribe_model::hooks::within(marks, outcome).await;
+            let outcome = hyscribe_model::hooks::within(Some(marks), outcome).await;
             assert!(matches!(outcome, Outcome::Written(_)), "{golden}");
             Ok(())
         };

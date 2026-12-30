@@ -1334,6 +1334,68 @@ async fn writes_terms() {
 }
 
 #[tokio::test]
+async fn counts_attachments_for_a_term_taxonomy() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let draft_parent = write
+        .insert_post(&PostFields {
+            status: "draft".into(),
+            ..hello()
+        })
+        .await
+        .unwrap();
+    let attachment = |status: &str, parent: u64| PostFields {
+        post_type: "attachment".into(),
+        status: status.into(),
+        parent,
+        ..hello()
+    };
+    let of_published = write.insert_post(&attachment("inherit", 1)).await.unwrap();
+    let of_draft = write
+        .insert_post(&attachment("inherit", draft_parent))
+        .await
+        .unwrap();
+    let orphan = write.insert_post(&attachment("inherit", 0)).await.unwrap();
+    let published = write.insert_post(&attachment("publish", 0)).await.unwrap();
+    let term = write.insert_term(b"Photos", b"photos", 0).await.unwrap();
+    let tt = write
+        .insert_term_taxonomy((term, "ext_media"), b"", 0)
+        .await
+        .unwrap();
+    for object in [of_published, of_draft, orphan, published, 1] {
+        write.add_relationship(object, tt).await.unwrap();
+    }
+    assert_eq!(
+        write.term_attachment_count(tt, &["publish"]).await.unwrap(),
+        2
+    );
+    assert_eq!(
+        write.term_attachment_count(tt, &["draft"]).await.unwrap(),
+        1
+    );
+    assert_eq!(
+        write
+            .term_attachment_count(tt, &["publish", "draft"])
+            .await
+            .unwrap(),
+        3
+    );
+    assert_eq!(
+        write.term_attachment_count(tt, &["inherit"]).await.unwrap(),
+        3
+    );
+    assert_eq!(write.term_attachment_count(tt, &[]).await.unwrap(), 0);
+    assert_eq!(
+        write
+            .term_attachment_count(MISSING, &["publish"])
+            .await
+            .unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
 async fn reads_terms_inside_the_action() {
     let _one = ONE_AT_A_TIME.lock().await;
     let writer = writer().await;
@@ -1674,6 +1736,7 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         alone!(w.comment_child_ids(&[1]).await.err()),
         alone!(w.term_taxonomy_count(1).await.err()),
         alone!(w.term_post_count(1, &["publish"], &["post"]).await.err()),
+        alone!(w.term_attachment_count(1, &["publish"]).await.err()),
         alone!(w.user_count().await.err()),
     ];
     let writes = [

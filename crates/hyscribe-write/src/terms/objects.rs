@@ -9,9 +9,7 @@ use hyscribe_phpser::{Key, Value, is_empty_string, php_trim};
 
 use super::edit::insert;
 use super::fired::{id_string, id_strings, related, wp_taxonomy};
-use super::{
-    LINK_CATEGORY, Registered, Taxonomy, TaxonomyRef, TermArgs, TermError, TermIds, existing,
-};
+use super::{Registered, Taxonomy, TaxonomyRef, TermArgs, TermError, TermIds, existing};
 use crate::actions::{apply_filters, count_callback, do_action, fired};
 use crate::steps::{Steps, step};
 
@@ -114,9 +112,18 @@ fn counted_statuses(write: &mut Write<'_>, taxonomy: TaxonomyRef<'_>) -> Vec<Str
         .collect()
 }
 
+/// `post_type_exists( $name )`: core's types and those extensions registered.
+fn is_registered_post_type(name: &str) -> bool {
+    hyscribe_auth::caps::post_type_exists(name)
+        || hyscribe_model::hooks::post_types()
+            .iter()
+            .any(|(own, _)| own == name)
+}
+
 /// `wp_update_term_count_now( $tt_ids, $taxonomy )`: the extension's
 /// `update_count_callback` where the taxonomy names one, else
-/// `_update_post_term_count()`.
+/// `_update_post_term_count()` when every object type is a registered post
+/// type, else `_update_generic_term_count()`.
 async fn count(
     write: &mut Write<'_>,
     tt_ids: &[u64],
@@ -137,7 +144,18 @@ async fn count(
             false => Err(CountError::Callback),
         };
     }
-    Ok(post_count(write, tt_ids, taxonomy).await?)
+    let all_posts = taxonomy.counted().into_iter().all(|kind| {
+        let kind = kind
+            .strip_prefix("attachment:")
+            .map_or(kind.as_str(), |_| "attachment");
+        is_registered_post_type(kind)
+    });
+    if all_posts {
+        post_count(write, tt_ids, taxonomy).await?;
+    } else {
+        generic_count(write, tt_ids, taxonomy).await?;
+    }
+    Ok(())
 }
 
 /// `_update_post_term_count( $tt_ids, $taxonomy )` of an extension's
@@ -150,33 +168,65 @@ pub async fn wp_update_post_term_count(
     post_count(write, tt_ids, taxonomy.into()).await
 }
 
-/// `_update_post_term_count( $tt_ids, $taxonomy )`, or
-/// `_update_generic_term_count()` of the links' categories, with its actions.
+/// Stores `count` on `tt_id` with PHP's count actions.
+async fn store_count(
+    write: &mut Write<'_>,
+    taxonomy: TaxonomyRef<'_>,
+    tt_id: u64,
+    count: u64,
+) -> Result<(), DbError> {
+    let name = || Value::String(taxonomy.name().as_bytes().to_vec());
+    let told = vec![id_value(tt_id), name(), id_value(count)];
+    do_action(write, "update_term_count", told);
+    let edited = vec![id_value(tt_id), name(), Value::Array(Vec::new())];
+    do_action(write, "edit_term_taxonomy", edited.clone());
+    write.set_term_count(tt_id, count).await?;
+    do_action(write, "edited_term_taxonomy", edited);
+    Ok(())
+}
+
+/// `_update_generic_term_count( $tt_ids, $taxonomy )`, with its actions.
+async fn generic_count(
+    write: &mut Write<'_>,
+    tt_ids: &[u64],
+    taxonomy: TaxonomyRef<'_>,
+) -> Result<(), DbError> {
+    for &tt_id in tt_ids {
+        let count = write.term_object_count(tt_id).await?;
+        store_count(write, taxonomy, tt_id, count).await?;
+    }
+    Ok(())
+}
+
+/// `_update_post_term_count( $tt_ids, $taxonomy )`, with its actions.
 async fn post_count(
     write: &mut Write<'_>,
     tt_ids: &[u64],
     taxonomy: TaxonomyRef<'_>,
 ) -> Result<(), DbError> {
-    let types = taxonomy.counted();
-    let types: Vec<&str> = types.iter().map(String::as_str).collect();
-    let generic = taxonomy.name() == LINK_CATEGORY;
-    let statuses = match generic {
-        true => Vec::new(),
-        false => counted_statuses(write, taxonomy),
-    };
+    let mut check_attachments = false;
+    let counted = taxonomy.counted();
+    let mut types = std::collections::BTreeSet::new();
+    for kind in &counted {
+        let kind = kind.split(':').next().unwrap_or_default();
+        if kind == "attachment" {
+            check_attachments = true;
+        } else if is_registered_post_type(kind) {
+            types.insert(kind);
+        }
+    }
+    let types: Vec<&str> = types.into_iter().collect();
+    let statuses = counted_statuses(write, taxonomy);
     let statuses: Vec<&str> = statuses.iter().map(String::as_str).collect();
-    let name = || Value::String(taxonomy.name().as_bytes().to_vec());
     for &tt_id in tt_ids {
-        let count = match generic {
-            true => write.term_object_count(tt_id).await,
-            false => write.term_post_count(tt_id, &statuses, &types).await,
-        }?;
-        let told = vec![id_value(tt_id), name(), id_value(count)];
-        do_action(write, "update_term_count", told);
-        let edited = vec![id_value(tt_id), name(), Value::Array(Vec::new())];
-        do_action(write, "edit_term_taxonomy", edited.clone());
-        write.set_term_count(tt_id, count).await?;
-        do_action(write, "edited_term_taxonomy", edited);
+        let mut count = 0;
+        if check_attachments {
+            count += write.term_attachment_count(tt_id, &statuses).await?;
+        }
+        if !types.is_empty() {
+            count += write.term_post_count(tt_id, &statuses, &types).await?;
+        }
+        store_count(write, taxonomy, tt_id, count).await?;
     }
     Ok(())
 }

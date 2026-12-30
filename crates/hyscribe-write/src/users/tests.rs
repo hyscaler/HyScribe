@@ -842,6 +842,7 @@ async fn keeps_the_lost_password_form_s_keys() {
         let found = retrieve_password(write, b"oracle-lost")
             .await
             .unwrap()
+            .unwrap()
             .unwrap();
         let (login, email) = (
             b"oracle-lost".to_vec(),
@@ -855,7 +856,7 @@ async fn keeps_the_lost_password_form_s_keys() {
             hash.as_bytes()
         ));
         let found = retrieve_password(write, b" oracle-mail@example.test ").await;
-        assert_eq!(found.unwrap().unwrap().id, mail);
+        assert_eq!(found.unwrap().unwrap().unwrap().id, mail);
         let refused = retrieve_password(write, b"nobody").await.unwrap();
         assert_eq!(refused.unwrap_err().code, "invalidcombo");
     })
@@ -888,9 +889,9 @@ async fn refuses_what_the_lost_password_form_refuses() {
         }
         // A login that is an address no user has as their email.
         let found = retrieve_password(write, b"mail@login.test").await.unwrap();
-        assert_eq!(found.unwrap().id, mail);
+        assert_eq!(found.unwrap().unwrap().id, mail);
         let found = retrieve_password(write, b"@at").await.unwrap();
-        assert_eq!(found.unwrap().id, at);
+        assert_eq!(found.unwrap().unwrap().id, at);
     })
     .await;
 }
@@ -936,11 +937,15 @@ async fn lost_passwords_return_each_database_error() {
     fails_at_each_step(setup, async |write, id| {
         retrieve_password(write, b"oracle-lost@example.test")
             .await?
+            .unwrap()
             .unwrap();
         retrieve_password(write, b"oracle-lost@other.test")
             .await?
             .unwrap_err();
-        retrieve_password(write, b"oracle-lost").await?.unwrap();
+        retrieve_password(write, b"oracle-lost")
+            .await?
+            .unwrap()
+            .unwrap();
         reset_password(write, id, b"new").await?;
         Ok(())
     })
@@ -1874,7 +1879,7 @@ async fn an_extension_can_refuse_a_lost_password_request() {
             retrieve_password(write, b"oracle-lost").await.unwrap()
         })
         .await;
-        assert_eq!(found.unwrap().id, id);
+        assert_eq!(found.unwrap().unwrap().id, id);
     })
     .await;
 }
@@ -1935,6 +1940,137 @@ async fn a_lost_password_request_that_was_not_checked_is_refused() {
         let asked = retrieve_password(write, b"oracle-lost");
         let kept = within(Some(unrun(&["another_hook"], None)), asked).await;
         assert!(kept.unwrap().is_ok());
+    })
+    .await;
+}
+
+/// `get_password_reset_key()` of a missing user answers `invalidcombo`
+/// before firing any reset hook.
+#[tokio::test(flavor = "multi_thread")]
+async fn get_password_reset_key_of_missing_user_refuses_before_hooks() {
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct Seen(Mutex<Vec<String>>);
+
+    impl hyscribe_model::hooks::Dispatch for Seen {
+        fn attached(&self, _: &str) -> bool {
+            true
+        }
+        fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+            value
+        }
+        fn action(&self, hook: &str, _: &[Value]) {
+            self.0.lock().unwrap().push(hook.into());
+        }
+    }
+
+    rolled_back(async |write| {
+        let seen = Arc::new(Seen::default());
+        let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+        let refused = hyscribe_model::hooks::within(Some(dispatch), async {
+            get_password_reset_key(write, 999_999_999).await.unwrap()
+        })
+        .await;
+        let refusal = refused.unwrap_err();
+        assert_eq!(refusal.code, "invalidcombo");
+        assert_eq!(refusal.message, NO_ACCOUNT);
+        assert!(seen.0.lock().unwrap().is_empty());
+    })
+    .await;
+}
+
+/// `send_retrieve_password_email` runs before `get_password_reset_key()`,
+/// receives the login and user without secrets, and returning false stores
+/// no reset key and skips the reset key actions.
+#[tokio::test(flavor = "multi_thread")]
+async fn send_retrieve_password_email_filter_controls_key_storage() {
+    use std::sync::{Arc, Mutex};
+
+    struct ResetFilter {
+        answer: Value,
+        seen: Mutex<Vec<Vec<Value>>>,
+        actions: Mutex<Vec<String>>,
+    }
+
+    impl hyscribe_model::hooks::Dispatch for ResetFilter {
+        fn attached(&self, hook: &str) -> bool {
+            matches!(
+                hook,
+                "send_retrieve_password_email"
+                    | "retreive_password"
+                    | "retrieve_password"
+                    | "retrieve_password_key"
+            )
+        }
+        fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
+            if hook == "send_retrieve_password_email" {
+                let mut given = vec![value];
+                given.extend(args.iter().cloned());
+                self.seen.lock().unwrap().push(given);
+                return self.answer.clone();
+            }
+            value
+        }
+        fn action(&self, hook: &str, _: &[Value]) {
+            self.actions.lock().unwrap().push(hook.into());
+        }
+    }
+
+    rolled_back(async |write| {
+        let id = insert_ok(write, new_user("oracle-lost")).await;
+        let hook = Arc::new(ResetFilter {
+            answer: Value::Bool(false),
+            seen: Default::default(),
+            actions: Default::default(),
+        });
+        let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = hook.clone();
+        let res = hyscribe_model::hooks::within(Some(dispatch), async {
+            retrieve_password(write, b" oracle-lost@example.test ")
+                .await
+                .unwrap()
+        })
+        .await;
+        assert!(res.unwrap().is_none());
+        assert!(hook.actions.lock().unwrap().is_empty());
+        let (_, row) = write.user(id).await.unwrap().unwrap();
+        assert_eq!(row.activation_key, "");
+        {
+            let seen = hook.seen.lock().unwrap();
+            assert_eq!(seen.len(), 1);
+            assert_eq!(seen[0][0], Value::Bool(true));
+            assert_eq!(
+                seen[0][1],
+                Value::String(b"oracle-lost@example.test".to_vec())
+            );
+            // The user as the hooks beside it get it: no password, key,
+            // address or roles.
+            assert_eq!(seen[0][2], crate::users::wp_user(id, b"oracle-lost", &row));
+        }
+
+        // Returning true proceeds to `get_password_reset_key()` and stores a key.
+        let allow = Arc::new(ResetFilter {
+            answer: Value::Bool(true),
+            seen: Default::default(),
+            actions: Default::default(),
+        });
+        let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = allow.clone();
+        let res = hyscribe_model::hooks::within(Some(dispatch), async {
+            retrieve_password(write, b"oracle-lost").await.unwrap()
+        })
+        .await;
+        let key = res.unwrap().unwrap();
+        assert_eq!(key.id, id);
+        assert_eq!(
+            *allow.actions.lock().unwrap(),
+            [
+                "retreive_password",
+                "retrieve_password",
+                "retrieve_password_key",
+            ]
+        );
+        let (_, row) = write.user(id).await.unwrap().unwrap();
+        assert!(!row.activation_key.is_empty());
     })
     .await;
 }

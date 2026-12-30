@@ -426,6 +426,17 @@ fn notes_and_moves_are_checked_as_php_checks_them() {
     });
     let target = "/?rest_route=/wp/v2/comments&post=9001";
     assert_eq!(allow(unread, "administrator", target), "GET");
+    // A negative post ID must not be read as its positive in `context=edit`.
+    let positive = "/?rest_route=/wp/v2/comments&type=note&context=edit&post=1";
+    assert_eq!(super::get(more, "administrator", positive).status, 200);
+    let negative = "/?rest_route=/wp/v2/comments&type=note&context=edit&post=-1";
+    let refused = super::get(more, "administrator", negative);
+    assert_eq!(refused.status, 403);
+    assert!(
+        String::from_utf8(refused.body)
+            .unwrap()
+            .contains(r#""code":"rest_forbidden_context""#)
+    );
 }
 
 /// Comments on a pattern or a global styles post are read as their own

@@ -68,17 +68,20 @@ fn written(
     own: &[TaxonomyScreen],
     post_type: Option<&str>,
 ) -> Result<(Written, Listed), Error> {
-    let taxonomy = match name {
-        b"category" => Some(Written::Core(Taxonomy::Category)),
-        b"post_tag" => Some(Written::Core(Taxonomy::PostTag)),
+    match name {
+        b"category" => Listed::for_screen(name, own, post_type)
+            .map(|listed| (Written::Core(Taxonomy::Category), listed)),
+        b"post_tag" => Listed::for_screen(name, own, post_type)
+            .map(|listed| (Written::Core(Taxonomy::PostTag), listed)),
         _ => own
             .iter()
-            .find(|screen| screen.name.as_bytes() == name)
-            .map(|screen| Written::Own(taken(screen))),
-    };
-    taxonomy
-        .zip(Listed::for_screen(name, own, post_type))
-        .ok_or(Error::Unported("the terms of this taxonomy"))
+            .find(|screen| screen.show_ui && screen.name.as_bytes() == name)
+            .map(|screen| {
+                let listed = Listed::registered(screen, post_type.or(Some("post")));
+                (Written::Own(taken(screen)), listed)
+            }),
+    }
+    .ok_or(Error::Unported("the terms of this taxonomy"))
 }
 
 /// The term fields of `$_POST`, as `wp_insert_term()` and

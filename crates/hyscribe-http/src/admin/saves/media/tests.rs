@@ -848,3 +848,124 @@ async fn a_meta_box_save_leaves_an_attachment_s_fields() {
     let answer = save("&content[]=x").await;
     assert!(unported(&answer), "{answer:?}");
 }
+
+/// `get_attachment_taxonomies()` and comma splitting match PHP's order and
+/// edge cases.
+#[test]
+fn attachment_taxonomies_and_comma_splitting() {
+    use hyscribe_admin::own_taxonomies::TaxonomyScreen;
+
+    assert_eq!(super::split_commas(b""), vec![&b""[..]]);
+    assert_eq!(super::split_commas(b","), vec![&b""[..], b""]);
+    assert_eq!(super::split_commas(b" a ,, b "), vec![&b"a"[..], b"b"]);
+    assert_eq!(super::split_commas(b",a,"), vec![&b""[..], b"a", b""]);
+
+    let tax = |name: &str, types: &[&str]| {
+        let types: Vec<String> = types.iter().map(|t| (*t).into()).collect();
+        TaxonomyScreen::registered(name, &types, &Value::Array(Vec::new()))
+    };
+    let own = vec![
+        tax("t_all", &["attachment", "attachment:image"]),
+        tax("t_ext", &["attachment:jpg"]),
+        tax("t_mime", &["attachment:image/jpeg"]),
+        tax("t_top", &["attachment:image"]),
+        tax("t_sub", &["attachment:jpeg"]),
+        tax("t_empty", &["attachment:"]),
+        tax("t_zero", &["attachment:0"]),
+        tax("t_other", &["attachment:audio", "post"]),
+    ];
+    let names = |mime: &str, file: &[u8]| -> Vec<&str> {
+        super::attachment_taxonomies(mime, file, &own)
+            .into_iter()
+            .map(|t| t.name.as_str())
+            .collect()
+    };
+    assert_eq!(
+        names("image/jpeg", b"2026/03/sunset.jpg"),
+        ["t_all", "t_ext", "t_mime", "t_top", "t_sub"]
+    );
+    assert_eq!(
+        names("image/jpeg", b"dir\\sunset.jpg/"),
+        ["t_all", "t_ext", "t_mime", "t_top", "t_sub"]
+    );
+    assert_eq!(names("", b"plain"), ["t_all"]);
+    assert_eq!(names("0", b"plain"), ["t_all"]);
+    assert_eq!(names("plain", b"plain"), ["t_all"]);
+    assert_eq!(names("image/", b"plain"), ["t_all", "t_top"]);
+    assert_eq!(names("image/0", b"plain"), ["t_all", "t_top"]);
+}
+
+/// `save-attachment-compat` saves extension taxonomies registered for the
+/// attachment, matching PHP's MIME/extension rules and rejecting arrays.
+#[tokio::test]
+async fn save_attachment_compat_saves_extension_taxonomies() {
+    use hyscribe_admin::own_taxonomies::TaxonomyScreen;
+
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            Unread::taxonomies(Vec::new());
+        }
+    }
+
+    let _turn = turn().await;
+    let tax = |name: &str, types: &[&str]| {
+        let types: Vec<String> = types.iter().map(|t| (*t).into()).collect();
+        TaxonomyScreen::registered(name, &types, &Value::Array(Vec::new()))
+    };
+    Unread::taxonomies(vec![
+        tax("ext_media", &["attachment"]),
+        tax("ext_img", &["attachment:image"]),
+        tax("ext_jpg", &["attachment:jpg"]),
+        tax("ext_audio", &["attachment:audio"]),
+        tax("ext_omitted", &["attachment"]),
+    ]);
+    let _clear = Clear;
+    in_content(&[], async |conn| {
+        let writer = writer().await;
+        let site = Unread::default();
+        let handler = ajax_handler(b"save-attachment-compat").unwrap();
+        let run = async |conn: &mut Connection, body: &str| {
+            let post = fields(body);
+            let asked = asked("/hs-admin/admin-ajax", &[], &post);
+            acted(&writer, conn, (handler, &site), &asked).await
+        };
+        let body = "id=801&attachments[801][ext_media]=O%27Brien+%5C+Co,,+Landscapes\
+            &attachments[801][ext_img]=Photos&attachments[801][ext_jpg]=Jpeg\
+            &attachments[801][ext_audio]=Songs";
+        assert_eq!(run(conn, body).await.unwrap(), Ajax::Attachment(801));
+
+        let terms_of = async |check: &mut hyscribe_db::Write<'_>, tax: &str| {
+            check.object_terms(801, tax).await.unwrap().len()
+        };
+        let term = async |check: &mut hyscribe_db::Write<'_>, name: &str| {
+            check.term_by_name("ext_media", name).await.unwrap()
+        };
+        let mut check = writer.begin_on(conn).await.unwrap();
+        assert_eq!(terms_of(&mut check, "ext_media").await, 2);
+        assert_eq!(term(&mut check, "Landscapes").await.unwrap().count, 1);
+        assert!(term(&mut check, "O'Brien \\ Co").await.is_some());
+        assert_eq!(terms_of(&mut check, "ext_img").await, 1);
+        assert_eq!(terms_of(&mut check, "ext_jpg").await, 1);
+        assert_eq!(terms_of(&mut check, "ext_audio").await, 0);
+        assert_eq!(terms_of(&mut check, "ext_omitted").await, 0);
+        drop(check);
+
+        // Clearing terms with an empty string replaces existing terms.
+        let clear = "id=801&attachments[801][ext_media]=";
+        assert_eq!(run(conn, clear).await.unwrap(), Ajax::Attachment(801));
+        let mut check = writer.begin_on(conn).await.unwrap();
+        assert_eq!(terms_of(&mut check, "ext_media").await, 0);
+        drop(check);
+
+        // Invalid term name (WP_Error) is ignored as PHP ignores it.
+        let invalid = "id=801&attachments[801][ext_media]=%3Cb%3E%3C%2Fb%3E";
+        assert_eq!(run(conn, invalid).await.unwrap(), Ajax::Attachment(801));
+
+        // Array value for a taxonomy field is not ported (PHP fatal TypeError).
+        let array = "id=801&attachments[801][ext_media][]=Bad";
+        let err = run(conn, array).await.map_err(|e| format!("{e:?}"));
+        assert!(unported(&err), "{err:?}");
+    })
+    .await;
+}

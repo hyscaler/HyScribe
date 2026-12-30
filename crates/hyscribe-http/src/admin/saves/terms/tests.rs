@@ -527,6 +527,7 @@ fn an_extension_s_taxonomy_is_written_with_its_count_callback() {
             r#"{"update_count_callback":"ext_tally_count"}"#,
         ),
         screen("ext_plain", "{}"),
+        screen("ext_hidden", r#"{"show_ui":false}"#),
     ];
     let counter = |name: &[u8]| match written(name, &own, None).unwrap().0 {
         Written::Own(registered) => registered.counter,
@@ -534,6 +535,57 @@ fn an_extension_s_taxonomy_is_written_with_its_count_callback() {
     };
     assert_eq!(counter(b"ext_tally"), Some("ext_tally_count".to_string()));
     assert_eq!(counter(b"ext_plain"), None);
+    assert!(matches!(
+        written(b"ext_hidden", &own, None),
+        Err(Error::Unported(_))
+    ));
+}
+
+/// Ajax term writes refuse an extension taxonomy without `show_ui` before
+/// writing anything.
+#[tokio::test]
+async fn ajax_term_writes_refuse_extension_taxonomy_without_show_ui() {
+    use hyscribe_model::hooks::{RegisteredTaxonomy, within};
+
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            Unread::taxonomies(Vec::new());
+        }
+    }
+
+    let args = hyscribe_phpser::json_decode(br#"{"show_ui":false}"#).unwrap();
+    let hidden = TaxonomyScreen::registered("ext_hidden", &["post".to_string()], &args);
+    let dispatch = hyscribe_testkit::hooks::registered(
+        Vec::new(),
+        vec![RegisteredTaxonomy {
+            name: "ext_hidden".into(),
+            object_types: vec!["post".into()],
+            args,
+        }],
+    );
+    Unread::taxonomies(vec![hidden]);
+    let _clear = Clear;
+    within(Some(dispatch), async {
+        for (handler, post) in [
+            (
+                ajax_add_tag as Handler<Ajax>,
+                "taxonomy=ext_hidden&screen=edit-ext_hidden&tag-name=Hidden",
+            ),
+            (
+                inline_save_tax,
+                "taxonomy=ext_hidden&tax_ID={tag}&name=Hidden",
+            ),
+            (ajax_delete_tag, "taxonomy=ext_hidden&tag_ID={tag}"),
+        ] {
+            let refused = answer(handler, post).await;
+            assert!(
+                matches!(refused, Err(Stop::Failed(Error::Unported(_)))),
+                "{post}"
+            );
+        }
+    })
+    .await;
 }
 
 /// The terms added to a taxonomy an extension no longer registers are

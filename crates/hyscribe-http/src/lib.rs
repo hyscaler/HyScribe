@@ -4530,6 +4530,16 @@ fn shown_search(query: &HashMap<String, String>) -> Option<String> {
     })
 }
 
+/// The owner's `posts_per_page` or `posts_per_rss` setting: `-1` lists every
+/// post in WordPress, capped here at 1000, and any other value as `WP_Query`
+/// reads it up to 1000.
+fn owner_per_page(setting: &str) -> u64 {
+    match Value::String(setting.as_bytes().to_vec()).to_int() {
+        -1 => 1000,
+        n => n.unsigned_abs().clamp(1, 1000),
+    }
+}
+
 /// The query of a list page with the tax query's `terms`; a feed lists
 /// `posts_per_rss` posts.
 fn post_query(
@@ -4550,12 +4560,11 @@ fn post_query(
     };
     let exact = flag("exact");
     let date = date_query(query);
-    let per_page = if feed {
-        absint(&site.option("posts_per_rss"))
+    let per_page = owner_per_page(&site.option(if feed {
+        "posts_per_rss"
     } else {
-        absint(&site.option("posts_per_page"))
-    }
-    .clamp(1, 100);
+        "posts_per_page"
+    }));
     // The home list's first page puts sticky posts first.
     let home = search.is_none() && !feed && !date.archive && !term_archive;
     let paged = Paging::of(query).paged;

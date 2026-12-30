@@ -121,6 +121,10 @@ pub(super) fn lost_password(
         // PHP's `wp-login.php?checkemail=confirm`, beside the page asked for.
         _ => format!("{}?checkemail=confirm", Names::new(reads.site).login_path()).into_bytes(),
     };
+    let Some(key) = key else {
+        let location = wp_safe_redirect(reads.site, &to, &reads.admin_url(""));
+        return (redirected(headers, location), Vec::new());
+    };
     let mail = reset_mail(reads, &key);
     let mailer = &reads.site.mailer;
     let sent = reads.reads.block_on(mailer.retrieve_password(

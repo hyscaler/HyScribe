@@ -55,6 +55,8 @@ pub struct Taxonomy {
     delete_cap: String,
     /// `publicly_queryable`: its terms have archives.
     viewable: bool,
+    /// `show_ui`: whether the taxonomy has a term management screen.
+    show_ui: bool,
     /// The post type of the screen, `$post_type`: posts unless another of
     /// the taxonomy's was asked for.
     post_type: String,
@@ -79,6 +81,7 @@ impl Taxonomy {
             edit_cap: "manage_categories".into(),
             delete_cap: "manage_categories".into(),
             viewable: true,
+            show_ui: true,
             post_type: "post".into(),
             typenow: "post".into(),
             object_types: vec!["post".into()],
@@ -97,6 +100,7 @@ impl Taxonomy {
             edit_cap: "manage_post_tags".into(),
             delete_cap: "manage_post_tags".into(),
             viewable: true,
+            show_ui: true,
             post_type: "post".into(),
             typenow: "post".into(),
             object_types: vec!["post".into()],
@@ -123,6 +127,7 @@ impl Taxonomy {
             edit_cap: screen.edit_terms.clone(),
             delete_cap: screen.delete_terms.clone(),
             viewable: screen.viewable,
+            show_ui: screen.show_ui,
             post_type: asked.unwrap_or("post").into(),
             typenow: typenow.into(),
             object_types: screen.object_types.clone(),
@@ -163,6 +168,22 @@ impl Taxonomy {
         post_type: Option<&str>,
     ) -> Option<Self> {
         Self::find(name, own, post_type.or(Some("post")))
+    }
+
+    /// `term.php`'s lookup: like [`Taxonomy::for_screen`], but keeps an
+    /// extension taxonomy without `show_ui` so `term_edit` can run PHP's
+    /// empty `tag_ID` redirect, missing term error and 403 refusal in order.
+    pub(crate) fn for_edit(
+        name: &[u8],
+        own: &[TaxonomyScreen],
+        post_type: Option<&str>,
+    ) -> Option<Self> {
+        let post_type = post_type.unwrap_or("post");
+        if let Some(core) = Taxonomy::named(name) {
+            return (post_type == "post").then_some(core);
+        }
+        let screen = own.iter().find(|screen| screen.name.as_bytes() == name)?;
+        Some(Taxonomy::registered(screen, Some(post_type)))
     }
 
     /// Whether it is `category`, whose screens and notes differ from the others'.

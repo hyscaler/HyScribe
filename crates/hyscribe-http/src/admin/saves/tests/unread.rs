@@ -4,6 +4,7 @@
 //! configuration's constants and whether the user may switch themes.
 
 use hyscribe_admin::actions::ActionSite;
+use hyscribe_admin::own_taxonomies::TaxonomyScreen;
 use hyscribe_admin::own_types::OwnType;
 use hyscribe_auth::caps::{CapPost, CapabilityData};
 use hyscribe_config::Constants;
@@ -18,6 +19,9 @@ thread_local! {
     static WRITTEN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Whether the tickets have the terms of `types::with_labels`.
     static LABELLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Extra taxonomies registered for a test on the current thread.
+    static EXTRA_TAXONOMIES: std::cell::RefCell<Vec<TaxonomyScreen>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// A site any other read of fails the test: the write oracle's
@@ -36,6 +40,12 @@ impl Unread {
     /// The test's tickets have labels, categories and tags too, or not.
     pub(in crate::admin) fn label(on: bool) {
         LABELLED.set(on);
+    }
+
+    /// Sets extra taxonomies returned by [`Acting::registered_taxonomies`] on
+    /// the current thread.
+    pub(in crate::admin) fn taxonomies(screens: Vec<TaxonomyScreen>) {
+        EXTRA_TAXONOMIES.with_borrow_mut(|extra| *extra = screens);
     }
 }
 
@@ -168,6 +178,7 @@ impl Acting for Unread {
         if LABELLED.get() {
             screens.extend(super::types::label_screens());
         }
+        EXTRA_TAXONOMIES.with_borrow(|extra| screens.extend(extra.iter().cloned()));
         screens
     }
     fn theme_name(&self) -> String {

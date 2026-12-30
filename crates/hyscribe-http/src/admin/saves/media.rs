@@ -6,9 +6,13 @@
 //! rows are committed.
 
 use hyscribe_admin::actions::{Asked, media_action};
+use hyscribe_admin::own_taxonomies::TaxonomyScreen;
 use hyscribe_admin::posts::Answer;
 use hyscribe_db::{Meta, Write};
-use hyscribe_phpser::{Value, absint, add_query_arg, addslashes, remove_query_arg, stripslashes};
+use hyscribe_phpser::{
+    Value, absint, add_query_arg, addslashes, is_empty_string, php_trim, remove_query_arg,
+    stripslashes,
+};
 use hyscribe_render::formatting::sanitize_text_field;
 use hyscribe_write::Error;
 use hyscribe_write::caps::Caps;
@@ -17,8 +21,10 @@ use hyscribe_write::posts::{
     AttachmentDeleted, Context, PostArgs, wp_delete_attachment, wp_delete_post, wp_trash_post,
     wp_untrash_post, wp_update_post,
 };
+use hyscribe_write::terms::{TermRef, wp_set_object_terms};
 
 use super::posts::{Data, context, existing, mentions};
+use super::terms::{kept, taken};
 use super::{Acting, Ajax, Saving, Stop, referer, text};
 
 /// The action's context with the `attachment` post type's capabilities.
@@ -272,8 +278,73 @@ pub(super) fn save_attachment<'a>(
     })
 }
 
+/// `get_attachment_taxonomies( $post )` over the taxonomies extensions
+/// registered: `attachment`, the file's extension, its MIME type and each
+/// token of its MIME type, deduplicated in order.
+fn attachment_taxonomies<'a>(
+    mime_type: &str,
+    file: &[u8],
+    own: &'a [TaxonomyScreen],
+) -> Vec<&'a TaxonomyScreen> {
+    let mut objects = vec!["attachment".to_string()];
+    let file = String::from_utf8_lossy(file);
+    let filename = file
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default();
+    if let Some((_, ext)) = filename.rsplit_once('.') {
+        objects.push(format!("attachment:{ext}"));
+    }
+    if !is_empty_string(mime_type.as_bytes()) {
+        objects.push(format!("attachment:{mime_type}"));
+        for token in mime_type.split('/') {
+            if !is_empty_string(token.as_bytes()) {
+                objects.push(format!("attachment:{token}"));
+            }
+        }
+    }
+    let mut found: Vec<&'a TaxonomyScreen> = Vec::new();
+    for object in &objects {
+        for tax in own {
+            if tax.object_types.iter().any(|kind| kind == object)
+                && !found.iter().any(|seen| seen.name == tax.name)
+            {
+                found.push(tax);
+            }
+        }
+    }
+    found
+}
+
+/// `array_map( 'trim', preg_split( '/,+/', $text ) )`.
+fn split_commas(text: &[u8]) -> Vec<&[u8]> {
+    let mut parts = Vec::new();
+    let mut rest = text;
+    loop {
+        match rest.iter().position(|&b| b == b',') {
+            Some(comma) => {
+                parts.push(php_trim(rest.get(..comma).unwrap_or_default()));
+                let tail = rest.get(comma..).unwrap_or_default();
+                match tail.iter().position(|&b| b != b',') {
+                    Some(next) => rest = tail.get(next..).unwrap_or_default(),
+                    None => {
+                        parts.push(b"");
+                        break;
+                    }
+                }
+            }
+            None => {
+                parts.push(php_trim(rest));
+                break;
+            }
+        }
+    }
+    parts
+}
+
 /// `wp_ajax_save_attachment_compat()`, past its checks: the attachment
-/// saved as it is, with no fields of a plugin's to take.
+/// saved, and the terms of the taxonomies extensions registered for it.
 pub(super) fn save_attachment_compat<'a>(
     write: &'a mut Write<'_>,
     asked: &'a Asked<'a>,
@@ -283,6 +354,30 @@ pub(super) fn save_attachment_compat<'a>(
         let id = asked.request("id").map_or(0, absint);
         let ctx = attachments_context(write, asked, site).await?;
         update_attachment(write, &ctx, id, &|_| {}).await?;
+        let post = existing(write, id).await?;
+        let file = write
+            .meta_value(Meta::Post, id, "_wp_attached_file")
+            .await?
+            .unwrap_or_default();
+        let own = site.registered_taxonomies();
+        let data = asked
+            .request("attachments")
+            .and_then(|all| all.get_str(&id.to_string()));
+        for tax in attachment_taxonomies(&post.mime_type, &file, &own) {
+            let Some(value) = data.and_then(|fields| fields.get_str(&tax.name)) else {
+                continue;
+            };
+            if matches!(value, Value::Array(_)) {
+                return Err(Error::Unported("a list for an attachment's terms").into());
+            }
+            let slashed = addslashes(&value.to_php_string());
+            let terms: Vec<TermRef<'_>> = split_commas(&slashed)
+                .into_iter()
+                .map(TermRef::Text)
+                .collect();
+            let set = wp_set_object_terms(write, id, &terms, &taken(tax), false).await;
+            let _ = kept(set, tax.hierarchical)?;
+        }
         Ok(Ajax::Attachment(id))
     })
 }

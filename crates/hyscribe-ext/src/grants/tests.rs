@@ -253,6 +253,8 @@ fn hooks_around_the_checks_are_sensitive() {
         "lostpassword_errors",
         "lostpassword_user_data",
         "password_reset_expiration",
+        // It drops a reset's mail while the form says it was sent.
+        "send_retrieve_password_email",
         "user_request_key_expiration",
         // It prints on the login screen that confirms a request.
         "user_request_action_confirmed_message",

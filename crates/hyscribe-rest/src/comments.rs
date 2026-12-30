@@ -230,7 +230,9 @@ fn items_permission(context: &Context, params: &Params) -> Result<(), RestError>
     }
     if edit && note && posts {
         for id in post_ids(params) {
-            if !context.can_for("edit_post", id.to_int().unsigned_abs()) {
+            let allowed =
+                u64::try_from(id.to_int()).is_ok_and(|id| context.can_for("edit_post", id));
+            if !allowed {
                 let message = "Sorry, you are not allowed to edit comments.";
                 return Err(context.forbidden("rest_forbidden_context", message));
             }

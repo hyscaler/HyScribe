@@ -212,6 +212,29 @@ impl Write<'_> {
         self.count(query).await
     }
 
+    /// `_update_post_term_count()`'s count of the attachments in `statuses`,
+    /// or inheriting from a parent in `statuses`, with the term taxonomy `id`.
+    pub async fn term_attachment_count(
+        &mut self,
+        id: u64,
+        statuses: &[&str],
+    ) -> Result<u64, DbError> {
+        let mut sql = Sql::new(
+            "SELECT COUNT(*) FROM {prefix}term_relationships, {prefix}posts p1 \
+             WHERE p1.ID = {prefix}term_relationships.object_id AND ( post_status IN (",
+        );
+        list(&mut sql, texts_or_none(statuses));
+        sql.push(
+            " OR ( post_status = 'inherit' AND post_parent > 0 AND \
+             ( SELECT post_status FROM {prefix}posts WHERE ID = p1.post_parent ) IN (",
+        );
+        list(&mut sql, texts_or_none(statuses));
+        sql.push(" ) ) AND post_type = 'attachment' AND term_taxonomy_id = ?");
+        sql.bind(Bind::Int(id));
+        let query = sql.query(&self.writer.prefix);
+        self.count(query).await
+    }
+
     /// `_update_generic_term_count()`'s count of the objects with the term
     /// taxonomy `id`.
     pub async fn term_object_count(&mut self, id: u64) -> Result<u64, DbError> {

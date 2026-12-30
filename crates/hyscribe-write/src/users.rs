@@ -759,7 +759,12 @@ pub async fn get_password_reset_key(
     id: u64,
 ) -> Result<Result<ResetKey, Refusal>, Error> {
     let mut steps = Steps::new(write);
-    let (login, user) = step!(steps, user(id)).unwrap_or_default();
+    let Some((login, user)) = step!(steps, user(id)) else {
+        return steps.finish(Ok(Err(Refusal {
+            code: "invalidcombo",
+            message: NO_ACCOUNT.into(),
+        })));
+    };
     do_action("retreive_password", &[&login]);
     do_action("retrieve_password", &[&login]);
     let key = steps.keep(generate_password(20, false).map_err(Error::Random));
@@ -793,13 +798,15 @@ pub async fn get_password_reset_key(
 }
 
 /// `retrieve_password( $user_login )` up to its mail, the login slashed as
-/// `$_POST` holds it: the user's new reset key, by their email when the
-/// login has an `@` past its first character, else the error PHP gives, or
-/// a refusal where an extension's check did not run to its end.
+/// `$_POST` holds it: the user's new reset key (`None` when
+/// `send_retrieve_password_email` returns false, with no key stored), by
+/// their email when the login has an `@` past its first character, else the
+/// error PHP gives, or a refusal where an extension's check did not run to
+/// its end.
 pub async fn retrieve_password(
     write: &mut Write<'_>,
     login: &[u8],
-) -> Result<Result<ResetKey, Refusal>, Error> {
+) -> Result<Result<Option<ResetKey>, Refusal>, Error> {
     let login = stripslashes(login);
     let login = php_trim(&login);
     let (mut user, mut errors) = (None, None);
@@ -846,14 +853,26 @@ pub async fn retrieve_password(
         };
         ran.err().map(refusal)
     });
-    match (errors, user) {
-        (Some(refusal), _) => Ok(Err(refusal)),
-        (None, None) => Ok(Err(Refusal {
+    let found = match (errors, user) {
+        (Some(refusal), _) => return Ok(Err(refusal)),
+        (None, Some(id)) => write.user(id).await?.map(|row| (id, row)),
+        (None, None) => None,
+    };
+    let Some((id, (row_login, row))) = found else {
+        return Ok(Err(Refusal {
             code: "invalidcombo",
             message: NO_ACCOUNT.into(),
-        })),
-        (None, Some(id)) => get_password_reset_key(write, id).await,
+        }));
+    };
+    let send = apply_filters(
+        "send_retrieve_password_email",
+        Value::Bool(true),
+        &[&login.to_vec(), &wp_user(id, &row_login, &row)],
+    );
+    if send.is_empty() {
+        return Ok(Ok(None));
     }
+    get_password_reset_key(write, id).await.map(|r| r.map(Some))
 }
 
 /// The `WP_Error` of `retrieve_password()` as the hooks are handed it.

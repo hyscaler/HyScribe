@@ -263,7 +263,7 @@ pub(crate) async fn own_posts(
     conn: &mut Connection,
     (posts, kinds): OwnPosts<'_>,
 ) -> Result<(), String> {
-    setup(writer, conn, async |w, ctx| {
+    let saved = setup(writer, conn, async |w, ctx| {
         for cap in crate::admin::saves::tests::types::TICKET_CAPS {
             hyscribe_write::roles::set_cap(w, "administrator", cap, Some(true)).await?;
         }
@@ -300,8 +300,9 @@ pub(crate) async fn own_posts(
             }
         }
         Ok(())
-    })
-    .await
+    });
+    let request = crate::admin::saves::tests::types::request();
+    hyscribe_model::hooks::within(Some(request), saved).await
 }
 
 /// `post.php`'s trash, restore and delete, `edit.php`'s bulk actions and
@@ -438,7 +439,7 @@ async fn an_extension_s_posts_are_removed_as_php_removes_them() {
         async |conn| {
             let tickets = [(970, "ext_ticket", "draft"), (971, "ext_ticket", "publish")];
             own_posts(writer, conn, (&tickets, &bug)).await?;
-            setup(writer, conn, async |w, _| {
+            let saved = setup(writer, conn, async |w, _| {
                 let taxonomy = |name: &str| hyscribe_write::terms::Registered {
                     name: name.into(),
                     hierarchical: true,
@@ -453,8 +454,9 @@ async fn an_extension_s_posts_are_removed_as_php_removes_them() {
                 let blue = wp_insert_term(w, &label, b"Blue", &args).await?.term_id;
                 wp_set_object_terms(w, 970, &[TermRef::Id(blue)], &label, false).await?;
                 Ok((red, kept))
-            })
-            .await
+            });
+            let request = crate::admin::saves::tests::types::labelled_request();
+            hyscribe_model::hooks::within(Some(request), saved).await
         },
         async |conn, (red, kept)| {
             let query = format!(
@@ -2044,4 +2046,29 @@ async fn quick_edit_assigns_no_term_the_user_may_not() {
     let (answer, rows) = tried(904, &sql, ("admin-ajax", "", &body), read).await;
     assert_eq!(answer, Ok(Answer::Page(String::new())));
     assert_eq!(rows, ["Renamed 0"]);
+}
+
+/// Bulk Edit walks at most 50 ancestors of the chosen parent page, as
+/// `bulk_edit_posts()` does: the 50th ancestor is skipped while the 51st is
+/// updated, and `wp_check_post_hierarchy_for_loops()` then breaks the loop
+/// that parent makes, leaving its parent 0.
+#[tokio::test]
+async fn bulk_edit_stops_after_50_ancestors() {
+    let _turn = turn().await;
+    let mut chain = Vec::with_capacity(51);
+    for step in 0..51_u64 {
+        let id = 1000 + step;
+        let parent = if step == 0 { 0 } else { id - 1 };
+        let title = format!("Level {step}");
+        chain.push(post_row(id, (1, "publish", "page"), (&title, ""), parent));
+    }
+    let query = "action=edit&bulk_edit=Update&post_type=page&post_parent=1050\
+                 &comment_status=closed&post[]=1000&post[]=1001";
+    let read = "SELECT CONCAT(ID, ' ', post_parent, ' ', comment_status) FROM wp_posts \
+                WHERE ID IN (1000, 1001) ORDER BY ID";
+    let (answer, rows) = tried(1, &chain, ("edit", query, ""), read).await;
+    let expected =
+        "/hs-admin/edit?post_type=page&post_parent=1050&paged=1&updated=1&skipped=1&locked=0";
+    assert_eq!(answer, Ok(Answer::Redirect(expected.into())));
+    assert_eq!(rows, ["1000 0 closed", "1001 1000 open"]);
 }

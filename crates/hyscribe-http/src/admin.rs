@@ -3775,6 +3775,25 @@ fn meta_box_save(reads: &LoginReads<'_>, asking: &Asking) -> Option<String> {
         .filter(|post_type| post_type != "attachment")
 }
 
+/// `edit.php`'s back-compat redirect to a post's comments (`?p=`,
+/// `?attachment_id=`, `?page_id=`), for a post type this port lists;
+/// `501` for an unported core type, `None` when none of the three is set.
+fn edit_redirect(admin: &Admin, asked: &Asked) -> Option<Response> {
+    let id = hyscribe_admin::actions::edit_comment_redirect(asked)?;
+    let post_type = asked
+        .request("post_type")
+        .map(Value::to_php_string)
+        .unwrap_or_else(|| b"post".to_vec());
+    Some(
+        if PostType::named(&post_type, admin.own_types()).is_some() {
+            let to = Urls::admin_url(admin, &format!("edit-comments.php?p={id}"));
+            redirect(screen_headers(), to.as_bytes())
+        } else {
+            not_ported()
+        },
+    )
+}
+
 fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Response {
     let site: &Site = shared;
     let (uri, headers, post) = (asking.uri, asking.headers, asking.post);
@@ -3895,6 +3914,13 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                     Some(_) => None,
                     None => hyscribe_admin::actions::admin(&admin, name, &asked, post),
                 };
+                if matches!(checked, Some(Ok(())))
+                    && name == "edit"
+                    && let Some(answer) = edit_redirect(&admin, &asked)
+                {
+                    let renewed = renewed_cookies(&reads, &names, logged_in, https);
+                    return with_cookies(answer, renewed);
+                }
                 match checked {
                     Some(Err(refusal)) => return refused(reads.public(), refusal),
                     // The deletion's confirmation page, a screen.

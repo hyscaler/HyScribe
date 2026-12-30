@@ -630,6 +630,23 @@ async fn every_failed_statement_fails_the_action() {
         let tags = TermList::Text(b"alpha, beta");
         wp_set_post_terms(write, 1, tags, Taxonomy::PostTag, false).await?;
         wp_set_post_categories(write, 1, &[], false).await?;
+        let media = Registered {
+            name: "ext_fail_media".into(),
+            hierarchical: false,
+            object_types: vec!["attachment".into()],
+            default_term: false,
+            counter: None,
+        };
+        let generic = Registered {
+            name: "ext_fail_user".into(),
+            hierarchical: false,
+            object_types: vec!["user".into()],
+            default_term: false,
+            counter: None,
+        };
+        let one = [TermRef::Text(b"One")];
+        wp_set_object_terms(write, 1, &one, &media, false).await?;
+        wp_set_object_terms(write, 1, &one, &generic, false).await?;
         wp_delete_term(write, Taxonomy::Category, news.term_id).await?;
         Ok(())
     })
@@ -867,4 +884,218 @@ fn core_s_other_taxonomies_are_told() {
     for other in ["category", "post_tag", "ext_topic"] {
         assert_eq!(Registered::core(other), None, "{other}");
     }
+}
+
+/// Registers an extension post type so `wp_update_term_count_now()` counts
+/// its terms as post terms rather than generic objects.
+struct OwnTypes;
+
+impl hyscribe_model::hooks::Dispatch for OwnTypes {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(
+        &self,
+        _: &str,
+        value: hyscribe_phpser::Value,
+        _: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {}
+
+    fn post_types(&self) -> Vec<(String, hyscribe_phpser::Value)> {
+        vec![("ext_item".into(), hyscribe_phpser::Value::Array(Vec::new()))]
+    }
+}
+
+/// A media taxonomy counts attachments of published parents (and attachments
+/// directly published), leaving out those of draft parents or without a
+/// parent, and sums with any non-attachment post types on the same taxonomy.
+#[tokio::test]
+async fn attachment_taxonomies_count_by_parent_status() {
+    rolled_back(async |write| {
+        let hello = write.post(1).await.unwrap().unwrap();
+        let draft = write
+            .insert_post(&PostFields {
+                status: "draft".into(),
+                ..hello.clone()
+            })
+            .await
+            .unwrap();
+        let attachment = |status: &str, parent: u64| PostFields {
+            post_type: "attachment".into(),
+            status: status.into(),
+            parent,
+            ..hello.clone()
+        };
+        let of_published = write.insert_post(&attachment("inherit", 1)).await.unwrap();
+        let of_draft = write
+            .insert_post(&attachment("inherit", draft))
+            .await
+            .unwrap();
+        let orphan = write.insert_post(&attachment("inherit", 0)).await.unwrap();
+        let direct = write.insert_post(&attachment("publish", 0)).await.unwrap();
+        let media = Registered {
+            name: "ext_media".into(),
+            hierarchical: false,
+            object_types: vec!["attachment:image".into(), "attachment".into()],
+            default_term: false,
+            counter: None,
+        };
+        let photo = [TermRef::Text(b"Photo")];
+        let count_of = async |write: &mut Write<'_>, tax: &str| {
+            write
+                .term_by_name(tax, "Photo")
+                .await
+                .unwrap()
+                .unwrap()
+                .count
+        };
+        wp_set_object_terms(write, of_published, &photo, &media, false)
+            .await
+            .unwrap();
+        assert_eq!(count_of(write, "ext_media").await, 1);
+        wp_set_object_terms(write, of_draft, &photo, &media, false)
+            .await
+            .unwrap();
+        assert_eq!(count_of(write, "ext_media").await, 1);
+        wp_set_object_terms(write, orphan, &photo, &media, false)
+            .await
+            .unwrap();
+        assert_eq!(count_of(write, "ext_media").await, 1);
+        wp_set_object_terms(write, direct, &photo, &media, false)
+            .await
+            .unwrap();
+        assert_eq!(count_of(write, "ext_media").await, 2);
+
+        // Mixed attachment and post types sum both, ignoring unknown types.
+        let mixed = Registered {
+            name: "ext_mixed".into(),
+            hierarchical: false,
+            object_types: vec![
+                "attachment:image/jpeg".into(),
+                "post".into(),
+                "post".into(),
+                "ext_missing".into(),
+            ],
+            default_term: false,
+            counter: None,
+        };
+        let unknown = write
+            .insert_post(&PostFields {
+                post_type: "ext_missing".into(),
+                status: "publish".into(),
+                ..hello
+            })
+            .await
+            .unwrap();
+        let tt = wp_set_object_terms(write, of_published, &photo, &mixed, false)
+            .await
+            .unwrap();
+        wp_set_object_terms(write, 1, &photo, &mixed, false)
+            .await
+            .unwrap();
+        wp_set_object_terms(write, draft, &photo, &mixed, false)
+            .await
+            .unwrap();
+        wp_set_object_terms(write, unknown, &photo, &mixed, false)
+            .await
+            .unwrap();
+        // `wp_update_term_count_now` chose generic for `ext_missing` (4 objects).
+        assert_eq!(count_of(write, "ext_mixed").await, 4);
+        // `_update_post_term_count` directly sums attachment (1) + published post (1).
+        wp_update_post_term_count(write, &mixed, &tt).await.unwrap();
+        assert_eq!(count_of(write, "ext_mixed").await, 2);
+    })
+    .await;
+}
+
+/// `wp_update_term_count_now()` uses `_update_generic_term_count()` unless
+/// every object type is a registered post type (stripping `attachment:` only).
+#[tokio::test(flavor = "multi_thread")]
+async fn generic_count_runs_when_an_object_type_is_no_post_type() {
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        std::sync::Arc::new(OwnTypes);
+    rolled_back(async |write| {
+        let hello = write.post(1).await.unwrap().unwrap();
+        let draft = write
+            .insert_post(&PostFields {
+                status: "draft".into(),
+                ..hello.clone()
+            })
+            .await
+            .unwrap();
+        let ext_pub = write
+            .insert_post(&PostFields {
+                post_type: "ext_item".into(),
+                status: "publish".into(),
+                ..hello.clone()
+            })
+            .await
+            .unwrap();
+        let ext_draft = write
+            .insert_post(&PostFields {
+                post_type: "ext_item".into(),
+                status: "draft".into(),
+                ..hello
+            })
+            .await
+            .unwrap();
+        let term = [TermRef::Text(b"One")];
+        let count_of = async |write: &mut Write<'_>, tax: &str| {
+            write.term_by_name(tax, "One").await.unwrap().unwrap().count
+        };
+        // Non-post object type (`user`) and non-attachment colon suffix use generic count.
+        for (name, types) in [
+            ("ext_user_tax", vec!["user".into()]),
+            ("ext_post_sub", vec!["post:extra".into()]),
+        ] {
+            let tax = Registered {
+                name: name.into(),
+                hierarchical: false,
+                object_types: types,
+                default_term: false,
+                counter: None,
+            };
+            wp_set_object_terms(write, draft, &term, &tax, false)
+                .await
+                .unwrap();
+            assert_eq!(count_of(write, name).await, 1, "{name}");
+        }
+        // Empty object types count as post terms (0, not generic).
+        let empty = Registered {
+            name: "ext_empty_tax".into(),
+            hierarchical: false,
+            object_types: Vec::new(),
+            default_term: false,
+            counter: None,
+        };
+        wp_set_object_terms(write, draft, &term, &empty, false)
+            .await
+            .unwrap();
+        assert_eq!(count_of(write, "ext_empty_tax").await, 0);
+
+        // A post type registered by an extension uses post count, not generic.
+        let own = Registered {
+            name: "ext_own_tax".into(),
+            hierarchical: false,
+            object_types: vec!["ext_item".into()],
+            default_term: false,
+            counter: None,
+        };
+        hyscribe_model::hooks::within(Some(dispatch), async {
+            wp_set_object_terms(write, ext_pub, &term, &own, false)
+                .await
+                .unwrap();
+            wp_set_object_terms(write, ext_draft, &term, &own, false)
+                .await
+                .unwrap();
+            assert_eq!(count_of(write, "ext_own_tax").await, 1);
+        })
+        .await;
+    })
+    .await;
 }

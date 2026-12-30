@@ -171,6 +171,25 @@ fn a_login_tells_its_user_field_by_field() {
         let ids = [Value::Int(7), text("auth")];
         assert_eq!(told(&none, hook, &ids).unwrap()[..], ids, "{hook}");
     }
+    let reset = [Value::Bool(true), text("ann"), object("WP_User")];
+    let reset_said = |grants: &Grants| {
+        let told = told(grants, "send_retrieve_password_email", &reset).unwrap();
+        let told = told.iter().map(hyscribe_phpser::json_encode);
+        let told = told.map(|json| String::from_utf8(json.unwrap()).unwrap());
+        told.collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(
+        reset_said(&grants(false, false, &[])),
+        r#"true "" {"data":{"ID":"x"}}"#
+    );
+    assert_eq!(
+        reset_said(&grants(true, false, &[])),
+        r#"true "" {"data":{"ID":"x","display_name":"x"}}"#
+    );
+    assert_eq!(
+        reset_said(&grants(true, true, &[])),
+        r#"true "ann" {"data":{"ID":"x","user_login":"x","display_name":"x"}}"#
+    );
 }
 
 /// A comment takes another type from `preprocess_comment` only where the

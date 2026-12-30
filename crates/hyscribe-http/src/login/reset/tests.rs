@@ -886,3 +886,53 @@ async fn a_reset_shows_to_the_next_read() {
     assert!(site.db.cache_stats().refused > refused);
     assert_eq!(row().await, kept);
 }
+
+/// When `send_retrieve_password_email` returns false, the lost password form
+/// still redirects as confirmed, without storing a key or sending mail.
+#[tokio::test(flavor = "multi_thread")]
+async fn suppressed_lost_password_redirects_without_key_or_mail() {
+    struct Suppress;
+    impl hyscribe_model::hooks::Dispatch for Suppress {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "send_retrieve_password_email"
+        }
+        fn filter(
+            &self,
+            hook: &str,
+            value: hyscribe_phpser::Value,
+            _: &[hyscribe_phpser::Value],
+        ) -> hyscribe_phpser::Value {
+            if hook == "send_retrieve_password_email" {
+                return hyscribe_phpser::Value::Bool(false);
+            }
+            value
+        }
+        fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {}
+    }
+
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = loaded("").await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = site(&db, dir.path(), true).await;
+    let (handle, shared) = (Handle::current(), Arc::clone(&site));
+    let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(Suppress);
+    let ((status, _), mails, location) = tokio::task::spawn_blocking(move || {
+        let reads = LoginReads::new(&shared, handle, crate::now());
+        let (query, form) = (parse_str(b""), parse_str(b"user_login=admin"));
+        let mut headers = Vec::new();
+        let out = hyscribe_model::hooks::scoped(&dispatch, || {
+            lost_password(&reads, &posted(&query, &form), "lostpassword", &mut headers)
+        });
+        let location = headers
+            .into_iter()
+            .find(|(k, _)| *k == header::LOCATION)
+            .map(|(_, v)| v);
+        (out.0, out.1, location)
+    })
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::FOUND);
+    assert_eq!(location.as_deref(), Some("/hs-login?checkemail=confirm"));
+    assert!(mails.is_empty());
+    assert_eq!(stored(&db, 1).await.1, "");
+}

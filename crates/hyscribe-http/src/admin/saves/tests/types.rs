@@ -120,7 +120,7 @@ pub(in crate::admin) fn unwritable() -> OwnType {
 
 /// The dispatcher of a request whose extension registered them, which the
 /// capability checks read.
-pub(in crate::admin) fn request() -> Arc<dyn Dispatch> {
+pub(crate) fn request() -> Arc<dyn Dispatch> {
     let own = registered().into_iter().map(|own| (own.name, own.args));
     hyscribe_testkit::hooks::registered(own.collect(), Vec::new())
 }

@@ -1239,6 +1239,7 @@ const SENSITIVE: &[&str] = &[
     "rest_request_before_callbacks",
     "resetpass_form",
     "retrieve_password_key",
+    "send_retrieve_password_email",
     "set_auth_cookie",
     "set_logged_in_cookie",
     "upload_mimes",
@@ -1273,7 +1274,7 @@ const SENSITIVE: &[&str] = &[
 /// ([`Grants::made_sensitive`]).
 const MADE_SENSITIVE: [(&str, &[&str]); 2] =
     [("0.9", &MADE_SENSITIVE_9), ("0.10", &MADE_SENSITIVE_10)];
-const MADE_SENSITIVE_10: [&str; 27] = [
+const MADE_SENSITIVE_10: [&str; 28] = [
     "customize_changeset_save_data",
     "login_enqueue_scripts",
     "login_errors",
@@ -1292,6 +1293,7 @@ const MADE_SENSITIVE_10: [&str; 27] = [
     "register_form",
     "resetpass_form",
     "script_loader_tag",
+    "send_retrieve_password_email",
     "update_custom_css_data",
     "wp_authenticate_user",
     "wp_check_filetype_and_ext",

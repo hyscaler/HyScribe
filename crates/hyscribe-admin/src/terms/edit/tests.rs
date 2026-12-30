@@ -142,4 +142,25 @@ fn an_extension_s_term_is_edited_on_its_own_screen() {
         panic!("no redirect");
     };
     assert!(to.contains("post_type=ext_a"), "{to}");
+    // A taxonomy without `show_ui` redirects when `tag_ID` is empty, dies
+    // 500 when the term is missing, and refuses 403 for an existing term.
+    let Answer::Redirect(to) = page(r#"{"show_ui":false}"#, "taxonomy=ext_brand&post_type=ext_a")
+    else {
+        panic!("no redirect");
+    };
+    assert!(to.contains("taxonomy=ext_brand"), "{to}");
+    let missing = "You attempted to edit an item that does not exist. Perhaps it was deleted?";
+    assert_eq!(
+        page(r#"{"show_ui":false}"#, "taxonomy=ext_brand&tag_ID=999"),
+        Answer::Died(missing)
+    );
+    let own = screen("{}");
+    let other = TermEditArgs::parse("taxonomy=other&tag_ID=1", None, &own);
+    assert!(other.is_none());
+    assert_eq!(
+        page(r#"{"show_ui":false}"#, query),
+        Answer::Denied(
+            "<h1>You need a higher level of permission.</h1><p>Sorry, you are not allowed to edit this item.</p>",
+        )
+    );
 }

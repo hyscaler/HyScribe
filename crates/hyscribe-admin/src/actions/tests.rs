@@ -2237,3 +2237,104 @@ fn the_users_list_gives_the_roles_a_filter_leaves() {
         hyscribe_model::hooks::scoped(&failing, || outcome(&site, &change("editor"), None));
     assert_eq!(failed, Some(403));
 }
+
+/// `edit-tags.php` refuses every action on an extension taxonomy without
+/// `show_ui` before capability or nonce checks, while one with `show_ui`
+/// runs its own capability and nonce checks.
+#[test]
+fn terms_list_refuses_taxonomies_without_show_ui() {
+    use hyscribe_model::hooks::{RegisteredTaxonomy, scoped};
+    let taxonomies = vec![
+        RegisteredTaxonomy {
+            name: "ext_hidden".into(),
+            object_types: vec!["post".into()],
+            args: hyscribe_phpser::json_decode(br#"{"show_ui":false}"#).unwrap(),
+        },
+        RegisteredTaxonomy {
+            name: "ext_private".into(),
+            object_types: vec!["post".into()],
+            args: hyscribe_phpser::json_decode(br#"{"public":false}"#).unwrap(),
+        },
+        RegisteredTaxonomy {
+            name: "ext_shown".into(),
+            object_types: vec!["post".into()],
+            args: hyscribe_phpser::json_decode(br#"{"show_ui":true}"#).unwrap(),
+        },
+    ];
+    let dispatch = hyscribe_testkit::hooks::registered(Vec::new(), taxonomies);
+    let admin = role("administrator");
+    let sub = role("subscriber");
+    let expected = || {
+        Err(died(
+            500,
+            "Sorry, you are not allowed to edit terms in this taxonomy.",
+        ))
+    };
+    scoped(&dispatch, || {
+        for target in [
+            "edit-tags.php?action=add-tag&taxonomy=ext_hidden",
+            "edit-tags.php?action=delete&taxonomy=ext_hidden&tag_ID=1",
+            "edit-tags.php?action=delete&taxonomy=ext_hidden&delete_tags[]=1",
+            "edit-tags.php?action=editedtag&taxonomy=ext_hidden&tag_ID=1",
+            "edit-tags.php?action=edit&taxonomy=ext_hidden&tag_ID=1",
+            "edit-tags.php?action=add-tag&taxonomy=ext_private",
+        ] {
+            for site in [&admin, &sub] {
+                assert_eq!(
+                    check(site, target, None, None),
+                    Some(expected()),
+                    "{target}"
+                );
+            }
+        }
+        let ok = "edit-tags.php?action=add-tag&taxonomy=ext_shown\
+                  &_wpnonce_add-tag=%25nonce:add-tag%25";
+        assert_eq!(check(&admin, ok, None, None), Some(Ok(())));
+        assert_eq!(outcome(&sub, ok, None), Some(403));
+    });
+}
+
+/// `edit.php` checks post type and permissions for `?p=`, `?attachment_id=`
+/// and `?page_id=` before any bulk action, without requiring a bulk nonce.
+#[test]
+fn edit_php_redirects_comments_without_an_action() {
+    let admin = role("administrator");
+    let author = role("author");
+    let sub = role("subscriber");
+    for query in [
+        "edit.php?p=5",
+        "edit.php?attachment_id=5",
+        "edit.php?page_id=5",
+        "edit.php?p=0&page_id=5",
+        "edit.php?p=5&post_type=page",
+    ] {
+        assert_eq!(check(&admin, query, None, None), Some(Ok(())), "{query}");
+    }
+    assert_eq!(check(&admin, "edit.php?p=0", None, None), None);
+    assert_eq!(check(&admin, "edit.php?p=", None, None), None);
+    assert_eq!(
+        outcome(&admin, "edit.php?p=5&post_type=nope", None),
+        Some(500)
+    );
+    assert_eq!(outcome(&sub, "edit.php?p=5", None), Some(403));
+    assert_eq!(
+        check(&author, "edit.php?p=5&post_type=page", None, None),
+        Some(Err(higher(
+            "Sorry, you are not allowed to edit posts in this post type.",
+        )))
+    );
+    let get = fields("p=0&attachment_id=-7&page_id=9");
+    let asked = Asked {
+        get: &get,
+        post: &[],
+        referer: None,
+        uri: b"/hs-admin/edit",
+        home: "http://127.0.0.1:8081",
+        user: 1,
+        now: 0,
+        ip: b"",
+        agent: b"",
+        form: None,
+    };
+    assert_eq!(edit_comment_redirect(&asked), Some(7));
+}

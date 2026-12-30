@@ -287,8 +287,7 @@ fn block_types(folder: &Path, blocks: &[Block]) -> Vec<BlockType> {
         let Ok(bytes) = crate::installed::read_at_most(&file, MAX_BLOCK_JSON) else {
             continue;
         };
-        let metadata =
-            hyscribe_phpser::json_decode(&bytes).filter(|m| crate::calls::within_bounds(m, 0));
+        let metadata = hyscribe_phpser::json_decode(&bytes).filter(|m| m.as_array().is_some());
         let name = metadata
             .as_ref()
             .and_then(|m| m.get_str("name"))

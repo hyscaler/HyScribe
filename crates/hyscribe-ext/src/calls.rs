@@ -1395,7 +1395,7 @@ const MAX_TYPE_ARGS: usize = 32 << 10;
 const MAX_ARGS_DEPTH: usize = 16;
 const MAX_ARGS_ENTRIES: usize = 256;
 
-pub(crate) fn within_bounds(value: &Value, depth: usize) -> bool {
+fn within_bounds(value: &Value, depth: usize) -> bool {
     let entries = match value {
         Value::Array(entries) => entries,
         _ => return true,

@@ -89,6 +89,15 @@ fn keyed(names: &[&str]) -> Value {
     Value::Array(names.iter().map(entry).collect())
 }
 
+/// How many authors each of the first three pages of the users sitemap lists.
+async fn users_of(site: &Arc<Site>) -> [usize; 3] {
+    let mut found = [0; 3];
+    for (page, count) in (1..).zip(&mut found) {
+        *count = users(site, page).await.unwrap().len();
+    }
+    found
+}
+
 /// The types and taxonomies an extension registers public and viewable are
 /// in the index and have their sitemaps, in registration order after core's;
 /// a private one has none. The filters of the max URLs, the post types, the
@@ -104,14 +113,16 @@ async fn extensions_types_and_the_sitemap_filters() {
     hyscribe_testkit::writes::load_default_install(&db)
         .await
         .unwrap();
-    let post = |id: u32, name: &str| {
+    let users = include_str!("../../../../reference/rest/users.sql");
+    execute(&db, users).await;
+    let post = |id: u32, author: u32, name: &str| {
         format!(
-            "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status, comment_status, ping_status, post_password, post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES ({id}, 1, '2026-10-01 09:00:00', '2026-10-01 09:00:00', '', '{name}', '', 'publish', 'closed', 'closed', '', '{name}', '', '', '2026-10-01 09:00:00', '2026-10-01 09:00:00', '', 0, '', 0, 'ext_product', '', 0);"
+            "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status, comment_status, ping_status, post_password, post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES ({id}, {author}, '2026-10-01 09:00:00', '2026-10-01 09:00:00', '', '{name}', '', 'publish', 'closed', 'closed', '', '{name}', '', '', '2026-10-01 09:00:00', '2026-10-01 09:00:00', '', 0, '', 0, 'ext_product', '', 0);"
         )
     };
     let sql = [
-        post(9910, "boots"),
-        post(9911, "shoes"),
+        post(9910, 1, "boots"),
+        post(9911, 702, "shoes"),
         "INSERT INTO wp_terms (term_id, name, slug, term_group) VALUES (9920, 'Footwear', 'footwear', 0);".into(),
         "INSERT INTO wp_term_taxonomy (term_taxonomy_id, term_id, taxonomy, description, parent, count) VALUES (9920, 9920, 'ext_product_cat', '', 0, 2);".into(),
         "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' WHERE option_name = 'active_plugins';".into(),
@@ -163,6 +174,12 @@ async fn extensions_types_and_the_sitemap_filters() {
     assert!(paged.contains(&category), "{paged:?}");
     let first = answering(one, async { posts(&site, "ext_product", 2).await.unwrap() }).await;
     assert_eq!(first.len(), 1);
+    let query = of_type("ext_product", 3, 20);
+    assert_eq!((query.limit, query.offset), (20, 40));
+    assert_eq!(query.order, [(OrderBy::Id, true)]);
+    let each = |_: &str, _: Value, _: &[Value]| Value::Int(1);
+    let authors = answering(each, async { users_of(&site).await }).await;
+    assert_eq!(authors, [1, 1, 0]);
 
     // An answer outside 1 to 50000, or not an integer, leaves 2000.
     for bad in [
@@ -256,6 +273,38 @@ async fn extensions_types_and_the_sitemap_filters() {
     };
     let kept = answering(other, async { text(index(&site).await.unwrap()) }).await;
     assert!(kept.is_empty(), "{kept:?}");
+
+    // A type or taxonomy has a sitemap when it is public and viewable, and
+    // the attachment has none.
+    let mut site = Arc::into_inner(site).unwrap();
+    let kind = site.rewriter.post_types.iter().find(|kind| kind.public);
+    let kind = kind.unwrap().clone();
+    let taxonomy = site.rewriter.taxonomies.iter().find(|kind| kind.public);
+    let taxonomy = taxonomy.unwrap().clone();
+    let mut mixed = crate::rewrite::Rewriter::default();
+    for (name, public, queryable) in [
+        ("both", true, true),
+        ("unviewable", true, false),
+        ("unlisted", false, true),
+        ("attachment", true, true),
+    ] {
+        mixed.post_types.push(hyscribe_render::types::PostType {
+            name: name.into(),
+            public,
+            queryable,
+            ..kind.clone()
+        });
+        mixed.taxonomies.push(hyscribe_render::types::Taxonomy {
+            name: name.into(),
+            public,
+            queryable,
+            ..taxonomy.clone()
+        });
+    }
+    site.rewriter = Arc::new(mixed);
+    assert_eq!(post_subtypes(&site), ["post", "page", "both"]);
+    let own = taxonomy_subtypes(&site);
+    assert_eq!(own[TAXONOMIES.len()..], ["both", "attachment"]);
 }
 
 /// Users with no published post fill no page of the users sitemap.

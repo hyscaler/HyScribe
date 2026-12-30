@@ -17,7 +17,7 @@ use crate::editor::{Editor, Saved};
 use crate::getid3::{wp_read_audio_metadata, wp_read_video_metadata};
 use crate::header::{ImageType, getimagesize};
 use crate::hooks::Hooks;
-use crate::meta::{Unported, wp_read_image_metadata};
+use crate::meta::{SiteText, Unported, wp_read_image_metadata};
 
 /// Where a cropped size is taken from: `false`, or `true` and the
 /// `array( $x, $y )` positions (`left`, `center`, `right`; `top`,
@@ -491,17 +491,17 @@ impl<'a> Making<'a> {
 /// `wp_generate_attachment_metadata()` of an upload of `mime`: for an
 /// image, the copies and sizes made and the metadata; for any other type
 /// (a TIFF too, which no editor displays) its `filesize` alone. `sizes`
-/// are the registered sizes; `upload_host` is the uploads URL's host, for
-/// `wp_kses_post()`.
+/// are the registered sizes; `text` is the uploads URL's host, for
+/// `wp_kses_post()`, and the locale.
 pub fn wp_generate_attachment_metadata(
     upload: Upload<'_>,
     mime: &str,
     sizes: Vec<SubSize>,
     limits: &Limits,
     hooks: &dyn Hooks,
-    upload_host: &[u8],
+    text: &SiteText,
 ) -> Result<Generated, Unported> {
-    let site = (hooks, upload_host);
+    let site = (hooks, text);
     wp_generate_attachment_metadata_telling(upload, mime, sizes, limits, site, &|_| ())
 }
 
@@ -512,7 +512,7 @@ pub fn wp_generate_attachment_metadata_telling(
     mime: &str,
     sizes: Vec<SubSize>,
     limits: &Limits,
-    (hooks, upload_host): (&dyn Hooks, &[u8]),
+    (hooks, text): (&dyn Hooks, &SiteText),
     first: &dyn Fn(First),
 ) -> Result<Generated, Unported> {
     let size = getimagesize(upload.bytes);
@@ -538,7 +538,7 @@ pub fn wp_generate_attachment_metadata_telling(
             let file_format = format(&read);
             hooks.wp_read_video_metadata(Value::Array(read), file_format.as_deref())
         } else if mime.starts_with("audio/") {
-            let read = wp_read_audio_metadata(upload.bytes, upload_host)?;
+            let read = wp_read_audio_metadata(upload.bytes, &text.upload_host)?;
             let file_format = format(&read);
             hooks.wp_read_audio_metadata(Value::Array(read), file_format.as_deref())
         } else {
@@ -569,7 +569,7 @@ pub fn wp_generate_attachment_metadata_telling(
         file: upload.file.into(),
         filesize: upload.bytes.len(),
         sizes: Vec::new(),
-        image_meta: wp_read_image_metadata(upload.bytes, &size, upload_host)?,
+        image_meta: wp_read_image_metadata(upload.bytes, &size, text)?,
         original_image: None,
     };
     let mut making = Making {

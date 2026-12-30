@@ -377,6 +377,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "image_exif"
+path = "fuzz_targets/image_exif.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "image_iptc"
 path = "fuzz_targets/image_iptc.rs"
 test = false

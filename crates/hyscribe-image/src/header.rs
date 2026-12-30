@@ -212,10 +212,10 @@ fn jpeg<'a>(b: &'a [u8], app13: &mut Option<&'a [u8]>) -> Option<(u32, u32)> {
         if matches!(marker, 0xD9 | 0xDA) {
             return size;
         }
-        let length = be16(b, at)? as usize;
-        if length < 2 {
-            return None;
-        }
+        // A length PHP cannot read or skip ends the scan with the size it has.
+        let Some(length) = be16(b, at).map(|n| n as usize).filter(|&n| n >= 2) else {
+            return size;
+        };
         match marker {
             0xC0..=0xCF if !matches!(marker, 0xC4 | 0xC8 | 0xCC) && size.is_none() => {
                 // A field cut short reads as 0.

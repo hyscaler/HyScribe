@@ -790,3 +790,105 @@ fn the_template_pass_reads_the_metadata_it_would_add_from() {
     let ids: Vec<_> = fired.iter().map(|call| call.2.clone()).collect();
     assert_eq!(ids, vec![vec![Value::Int(10)]; 4]);
 }
+
+/// A numeric `width` or `height` the caller gives is printed in place of
+/// the image's; one that is not a number is not.
+#[test]
+fn a_numeric_width_and_height_of_the_caller_win() {
+    let mut site = site(vec![("medium_size_w", "300"), ("medium_size_h", "300")]);
+    site.posts = vec![attachment(20, "image/jpeg", "")];
+    let stored = r#"{"file":"2020/a.jpg","width":1000,"height":500,"sizes":{"medium":{"file":"a-300x150.jpg","width":300,"height":150,"mime-type":"image/jpeg"}}}"#;
+    site.meta = vec![
+        (20, "_wp_attached_file", b"2020/a.jpg".to_vec()),
+        (20, "_wp_attachment_metadata", meta(stored)),
+    ];
+    let tag = |attr: &[(&str, Vec<u8>)]| {
+        let tag = attachment_image_tag(&site, 20, Size::Named("medium"), attr, false);
+        String::from_utf8(tag).unwrap()
+    };
+    let given = [("width", b"50".to_vec()), ("height", b" 25".to_vec())];
+    let html = tag(&given);
+    assert!(
+        html.starts_with("<img width=\"50\" height=\"25\" src="),
+        "{html}"
+    );
+    assert_eq!(html.matches("width=").count(), 1, "{html}");
+    // One side given, and one that is no number.
+    let mixed = [("width", b"wide".to_vec()), ("height", b"25".to_vec())];
+    let html = tag(&mixed);
+    assert!(
+        html.starts_with("<img width=\"300\" height=\"25\" src="),
+        "{html}"
+    );
+    // The `srcset` is still made for the image's own size.
+    assert!(html.contains("srcset="), "{html}");
+}
+
+/// `image_downsize()` falls back to the old `thumb` of the metadata for the
+/// size `thumbnail`, by its file name within the attached file's folder.
+#[test]
+fn falls_back_to_the_old_thumb() {
+    let mut site = site(vec![
+        ("thumbnail_size_w", "150"),
+        ("thumbnail_size_h", "150"),
+    ]);
+    site.posts = (21..=27)
+        .map(|id| attachment(id, "image/jpeg", ""))
+        .collect();
+    let old = |thumb: &str| {
+        let stored = format!(
+            r#"{{"file":"2020/a.jpg","width":1000,"height":500,"thumb":{thumb},"sizes":{{}}}}"#
+        );
+        meta(&stored)
+    };
+    let uploads = "http://s.test/wp-content/uploads";
+    site.files = vec![
+        ("2020/old.jpg", (120, 60)),
+        ("2020/0", (10, 10)),
+        ("/var/www/wp-content/uploads/2020/old.jpg", (120, 60)),
+    ];
+    let mut kept = |id, attached: &[u8], stored: Vec<u8>| {
+        site.meta.push((id, "_wp_attached_file", attached.to_vec()));
+        site.meta.push((id, "_wp_attachment_metadata", stored));
+    };
+    kept(21, b"2020/a.jpg", old(r#""old.jpg""#));
+    // A path in the name is cut to its file name.
+    kept(22, b"2020/a.jpg", old(r#""elsewhere/old.jpg""#));
+    // A missing file, and names that are empty, not text or not a file.
+    kept(23, b"2020/a.jpg", old(r#""missing.jpg""#));
+    kept(24, b"2020/a.jpg", old(r#""0""#));
+    kept(25, b"2020/a.jpg", old(r#"["old.jpg"]"#));
+    kept(26, b"2020/a.jpg", old(r#""dir/""#));
+    // An attached file outside the uploads is not read.
+    kept(
+        27,
+        b"/var/www/wp-content/uploads/2020/a.jpg",
+        old(r#""old.jpg""#),
+    );
+    let src = |id, size| image_src(&site, id, Size::Named(size));
+    let url = format!("{uploads}/2020/old.jpg").into_bytes();
+    assert_eq!(src(21, "thumbnail"), Some((url.clone(), 120, 60, true)));
+    assert_eq!(src(22, "thumbnail"), Some((url, 120, 60, true)));
+    // Another size does not use it.
+    let own = (
+        format!("{uploads}/2020/a.jpg").into_bytes(),
+        1000,
+        500,
+        false,
+    );
+    assert_eq!(src(21, "medium"), Some(own.clone()));
+    // Without the file, the original comes within the thumbnail's bounds.
+    let bound = (own.0.clone(), 150, 75, false);
+    for id in 23..=26 {
+        assert_eq!(src(id, "thumbnail"), Some(bound.clone()), "{id}");
+    }
+    assert_eq!(src(27, "thumbnail").map(|found| found.3), Some(false));
+}
+
+#[test]
+fn a_site_that_reads_no_uploads_has_no_image_size() {
+    let site = crate::fixture::DefaultInstall {
+        home: b"http://127.0.0.1:8081".to_vec(),
+    };
+    assert_eq!(site.upload_image_size(b"2020/a.jpg"), None);
+}

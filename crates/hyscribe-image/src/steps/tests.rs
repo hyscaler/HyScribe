@@ -9,7 +9,7 @@ use super::*;
 use crate::codec::decode;
 use crate::header::getimagesize;
 use crate::hooks::NoHooks;
-use crate::meta::wp_read_image_metadata;
+use crate::meta::{SiteText, wp_read_image_metadata};
 use crate::pixels::Pixels;
 use crate::tests::{corpus, similarity};
 
@@ -89,7 +89,7 @@ fn the_editor_s_calls_are_made_as_php_makes_them() {
         };
         let read = getimagesize(&edited.bytes).unwrap();
         assert_eq!((read.width, read.height), size, "{case}");
-        let meta = wp_read_image_metadata(&edited.bytes, &read, b"").unwrap();
+        let meta = wp_read_image_metadata(&edited.bytes, &read, &SiteText::default()).unwrap();
         let meta = encode(&Value::Array(meta));
         // Recorded for a JPEG only.
         let meta = if edited.mime == "image/jpeg" {

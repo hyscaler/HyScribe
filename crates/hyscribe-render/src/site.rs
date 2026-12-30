@@ -495,6 +495,14 @@ pub trait Site {
             .any(|part| part.theme().as_bytes() == theme)
     }
 
+    /// `wp_getimagesize()` of `file`, a path inside the uploads folder as an
+    /// attachment's `_wp_attached_file` gives it: its width and height, none
+    /// where it is missing, outside the folder or not an image; none by
+    /// default.
+    fn upload_image_size(&self, _file: &[u8]) -> Option<(u32, u32)> {
+        None
+    }
+
     /// The sizes the active theme and the extensions add with
     /// `add_image_size()`, in the order added; none by default.
     fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {

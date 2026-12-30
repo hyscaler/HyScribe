@@ -631,9 +631,16 @@ pub(crate) struct Fake {
     pub(crate) meta: Vec<(u64, &'static str, Vec<u8>)>,
     pub(crate) sizes: Vec<hyscribe_model::image_sizes::AddedSize>,
     pub(crate) content_width: i64,
+    /// The uploaded image files and their sides.
+    pub(crate) files: Vec<(&'static str, (u32, u32))>,
 }
 
 impl Site for Fake {
+    fn upload_image_size(&self, file: &[u8]) -> Option<(u32, u32)> {
+        let found = self.files.iter().find(|(name, _)| name.as_bytes() == file);
+        found.map(|&(_, sides)| sides)
+    }
+
     fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
         self.sizes.clone()
     }
@@ -697,5 +704,6 @@ pub(crate) fn site(options: Vec<(&'static str, &'static str)>) -> Fake {
         meta: Vec::new(),
         sizes: Vec::new(),
         content_width: 0,
+        files: Vec::new(),
     }
 }

@@ -409,12 +409,19 @@ impl<'a> Parser<'a> {
                     };
                     return Err(self.error(message, start));
                 }
+                if raw.windows(3).any(|w| w == b"]]>") {
+                    return Err(self.error("Sequence ']]>' not allowed in content", start));
+                }
                 return self.text(raw, start).map(Event::Text);
             }
             if rest.starts_with(b"<!--") {
                 let end = self
                     .find(b"-->")
                     .ok_or_else(|| self.error("Comment not terminated", self.at))?;
+                let body = self.input.get(self.at + 4..end).unwrap_or_default();
+                if body.windows(2).any(|w| w == b"--") || body.ends_with(b"-") {
+                    return Err(self.error("Double hyphen within comment", self.at));
+                }
                 self.at = end + 3;
                 continue;
             }
@@ -631,6 +638,21 @@ impl<'a> Parser<'a> {
             .ok_or_else(|| self.error("Namespace prefix is not defined", start))?;
         self.pending_end = empty;
         Ok(Event::Start { name, attributes })
+    }
+
+    /// The namespaces the element just started declares, each with its
+    /// prefix (empty for the default one) and URI, in order.
+    pub fn declared(&self) -> Vec<(Vec<u8>, Vec<u8>)> {
+        let Some((_, bound)) = self.open.last() else {
+            return Vec::new();
+        };
+        bound
+            .iter()
+            .filter_map(|&prefix| {
+                let uri = self.bindings.get(prefix)?.last()?;
+                Some((prefix.to_vec(), uri.clone()))
+            })
+            .collect()
     }
 
     /// `qname` with its prefix bound; unprefixed attributes have none.

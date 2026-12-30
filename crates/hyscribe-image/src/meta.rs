@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! `wp_read_image_metadata()`: the `image_meta` WordPress stores, from the
-//! IPTC (HyScribe's reader), EXIF (`kamadak-exif`, for JPEG) and XMP of an
-//! upload, each value a string after `wp_kses_post_deep()`. What PHP's
-//! `exif_read_data()` would read in a way not ported (Unicode comments,
-//! Windows XP tags, repeated values, unusual field types, an EXIF block
-//! the reader rejects, XMP alternative text) is [`Unported`].
+//! IPTC (HyScribe's reader), EXIF (`php_exif.rs`, which reads as PHP's
+//! `exif_read_data()` does, for JPEG) and XMP of an upload, each value a
+//! string after `wp_kses_post_deep()`. A damaged EXIF block gives the
+//! fields read before the damage. What would end in a PHP `TypeError` (a
+//! text field of several values) is [`Unported`]. XMP alternative text is
+//! read by `xmp.rs`.
 
 use exif::{In, Reader, Value as Exif};
 use hyscribe_phpser::{Key, Value, float_to_string, php_trim};
@@ -15,6 +16,10 @@ use hyscribe_render::kses::wp_kses_post;
 use crate::header::{ImageSize, ImageType};
 use crate::iptc::iptcparse;
 
+mod php_exif;
+mod xmp;
+use php_exif::Pv;
+
 /// What HyScribe does not read as PHP reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Unported;
@@ -22,31 +27,6 @@ pub struct Unported;
 /// PHP's `empty()` of a string.
 fn empty(text: &[u8]) -> bool {
     text.is_empty() || text == b"0"
-}
-
-/// `wp_exif_frac2dec( "$num/$denom" )`, 0 over 0. PHP's whole quotients
-/// are integers, which `(string)` writes as `float_to_string()` does.
-fn fraction(num: u32, denom: u32) -> f64 {
-    match denom {
-        0 => 0.0,
-        _ => f64::from(num) / f64::from(denom),
-    }
-}
-
-/// The fields `wp_read_image_metadata()` reads from `exif_read_data()`.
-#[derive(Default)]
-struct ExifFields {
-    description: Vec<u8>,
-    comment: Vec<u8>,
-    artist: Vec<u8>,
-    copyright: Vec<u8>,
-    model: Vec<u8>,
-    digitized: Vec<u8>,
-    f_number: Option<f64>,
-    focal_length: Option<f64>,
-    exposure: Option<f64>,
-    iso: Option<u32>,
-    orientation: Option<u32>,
 }
 
 /// The first JPEG `APP1` segment holding EXIF, without its `Exif` header.
@@ -75,28 +55,6 @@ fn exif_range(b: &[u8]) -> Option<std::ops::Range<usize>> {
     }
 }
 
-/// What `exif_read_data()` gives of `field`: an ASCII field's text up to
-/// its first NUL, a rational's value, an unsigned number.
-fn ascii(value: &Exif) -> Result<Vec<u8>, Unported> {
-    match value {
-        Exif::Ascii(parts) => match parts.as_slice() {
-            [] | [_] => Ok(parts.first().cloned().unwrap_or_default()),
-            _ => Err(Unported),
-        },
-        _ => Err(Unported),
-    }
-}
-
-fn rational(value: &Exif) -> Result<f64, Unported> {
-    match value {
-        Exif::Rational(r) => match r.as_slice() {
-            [r] => Ok(fraction(r.num, r.denom)),
-            _ => Err(Unported),
-        },
-        _ => Err(Unported),
-    }
-}
-
 fn unsigned(value: &Exif) -> Result<u32, Unported> {
     match value {
         Exif::Short(v) => match v.as_slice() {
@@ -105,53 +63,6 @@ fn unsigned(value: &Exif) -> Result<u32, Unported> {
         },
         _ => Err(Unported),
     }
-}
-
-/// `$exif['COMPUTED']['UserComment']`: an ASCII comment's text, or an
-/// undefined one's with its trailing NULs and spaces dropped.
-fn user_comment(value: &Exif) -> Result<Vec<u8>, Unported> {
-    let Exif::Undefined(bytes, _) = value else {
-        return Err(Unported);
-    };
-    let (code, text) = bytes.split_at_checked(8).ok_or(Unported)?;
-    let text = match code {
-        b"ASCII\0\0\0" => text.split(|&b| b == 0).next().unwrap_or_default(),
-        // Its trailing NULs and spaces go with WordPress's trim().
-        [0, 0, 0, 0, 0, 0, 0, 0] => text,
-        _ => return Err(Unported),
-    };
-    Ok(text.to_vec())
-}
-
-fn read_exif(b: &[u8]) -> Result<ExifFields, Unported> {
-    let mut out = ExifFields::default();
-    let Some(tiff) = exif_segment(b) else {
-        return Ok(out);
-    };
-    let exif = Reader::new()
-        .read_raw(tiff.to_vec())
-        .map_err(|_| Unported)?;
-    for field in exif.fields().filter(|field| field.ifd_num == In::PRIMARY) {
-        let value = &field.value;
-        // By number: PHP names a tag the same in whichever IFD it is.
-        match field.tag.number() {
-            0x010E => out.description = ascii(value)?,
-            0x013B => out.artist = ascii(value)?,
-            0x8298 => out.copyright = ascii(value)?,
-            0x0110 => out.model = ascii(value)?,
-            0x9004 => out.digitized = ascii(value)?,
-            0x9286 => out.comment = user_comment(value)?,
-            0x829D => out.f_number = Some(rational(value)?),
-            0x920A => out.focal_length = Some(rational(value)?),
-            0x829A => out.exposure = Some(rational(value)?),
-            0x8827 => out.iso = Some(unsigned(value)?),
-            0x0112 => out.orientation = Some(unsigned(value)?),
-            // XPComment and XPAuthor, read by PHP as `Comments` and `Author`.
-            0x9C9C | 0x9C9D => return Err(Unported),
-            _ => {}
-        }
-    }
-    Ok(out)
 }
 
 /// What `exif_read_data()` gives as the `Orientation` of the JPEG `b`: the
@@ -234,38 +145,36 @@ fn timestamp(text: &[u8]) -> Result<Option<i64>, Unported> {
                 s2,
             ]
         }
+        // The time zone IPTC writes after the time.
+        [
+            y1,
+            y2,
+            y3,
+            y4,
+            m1,
+            m2,
+            d1,
+            d2,
+            b' ',
+            h1,
+            h2,
+            i1,
+            i2,
+            s1,
+            s2,
+            sign @ (b'+' | b'-'),
+            z1,
+            z2,
+            z3,
+            z4,
+        ] => vec![
+            y1, y2, y3, y4, b'-', m1, m2, b'-', d1, d2, b' ', h1, h2, b':', i1, i2, b':', s1, s2,
+            sign, z1, z2, b':', z3, z4,
+        ],
         _ => text.to_vec(),
     };
     let iso = String::from_utf8(iso).map_err(|_| Unported)?;
     strtotime(&iso).map(Some).ok_or(Unported)
-}
-
-/// What `wp_exif_date2ts()` hands `strtotime()`: `YYYY:MM:DD HH:MM:SS`
-/// with the date's colons made dashes, missing parts empty.
-fn wp_exif_date2ts(text: &[u8]) -> Vec<u8> {
-    let mut parts = php_trim(text).split(|&b| b == b' ');
-    let (date, time) = (
-        parts.next().unwrap_or_default(),
-        parts.next().unwrap_or_default(),
-    );
-    let mut ymd = date.split(|&b| b == b':');
-    let mut part = || ymd.next().unwrap_or_default();
-    [part(), b"-", part(), b"-", part(), b" ", time].concat()
-}
-
-/// `wp_get_image_alttext()`: empty unless the XMP names the alternative
-/// text, which is not ported.
-fn alt_text(b: &[u8]) -> Result<(), Unported> {
-    let find = |needle: &[u8]| b.windows(needle.len()).position(|w| w == needle);
-    match (find(b"<x:xmpmeta"), find(b"</x:xmpmeta>")) {
-        (Some(start), Some(end))
-            if b.get(start..end)
-                .is_some_and(|xmp| xmp.windows(20).any(|w| w == b"AltTextAccessibility")) =>
-        {
-            Err(Unported)
-        }
-        _ => Ok(()),
-    }
 }
 
 /// `utf8_encode()` where the text is not valid UTF-8.
@@ -281,14 +190,202 @@ fn utf8(text: Vec<u8>) -> Vec<u8> {
     }
 }
 
+/// `trim( $value )` of a value PHP reads: a number is its text, and the
+/// array of several values is the `TypeError` WordPress dies of.
+fn trimmed(value: &Pv) -> Result<Vec<u8>, Unported> {
+    let text = match value {
+        Pv::Null => Vec::new(),
+        Pv::Str(text) => text.clone(),
+        Pv::Int(n) => n.to_string().into_bytes(),
+        Pv::Float(f) => float_to_string(*f).into_bytes(),
+        Pv::Arr(_) => return Err(Unported),
+    };
+    Ok(php_trim(&text).to_vec())
+}
+
+/// `(string) $value` of a scalar.
+fn plain(value: &Pv) -> Vec<u8> {
+    match value {
+        Pv::Str(text) => text.clone(),
+        Pv::Int(n) => n.to_string().into_bytes(),
+        Pv::Float(f) => float_to_string(*f).into_bytes(),
+        _ => Vec::new(),
+    }
+}
+
+/// `trim( $exif[ tag ] )` where the field is not empty.
+fn exif_text(exif: &php_exif::Exif<'_>, tag: u16) -> Result<Option<Vec<u8>>, Unported> {
+    exif.get(tag)
+        .filter(|value| !value.is_empty())
+        .map(trimmed)
+        .transpose()
+}
+
+/// `wp_exif_frac2dec()` of a scalar.
+fn frac2dec(value: &Pv) -> f64 {
+    let number = |text: &[u8]| {
+        let value = Value::String(text.to_vec());
+        value.is_numeric().then(|| value.to_float())
+    };
+    match value {
+        Pv::Int(n) => *n as f64,
+        Pv::Float(f) => *f,
+        Pv::Str(text) if text.iter().filter(|&&b| b == b'/').count() != 1 => {
+            number(text).unwrap_or(0.0)
+        }
+        Pv::Str(text) => {
+            let mut parts = text.split(|&b| b == b'/');
+            match (parts.next().and_then(number), parts.next().and_then(number)) {
+                (Some(num), Some(denom)) if denom != 0.0 => num / denom,
+                _ => 0.0,
+            }
+        }
+        _ => 0.0,
+    }
+}
+
+/// `(string) $exif[ tag ]`, as `wp_exif_frac2dec()` makes of a scalar, for
+/// the focal length and the exposure time; `Array` for several values.
+fn fraction_text(value: &Pv) -> String {
+    match value {
+        Pv::Arr(_) => "Array".into(),
+        value => float_to_string(frac2dec(value)),
+    }
+}
+
+/// PHP 8.4's `round( $n, 2 )`, of the shortest decimal the number prints as.
+fn round2(n: f64) -> f64 {
+    if !n.is_finite() || n.abs() >= 1e15 {
+        return n;
+    }
+    let text = format!("{}", n.abs());
+    let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
+    let mut digits: Vec<u8> = whole.bytes().chain(fraction.bytes().take(2)).collect();
+    let fraction_digits = fraction.len().min(2);
+    digits.extend(std::iter::repeat_n(b'0', 2 - fraction_digits));
+    let up = fraction.as_bytes().get(2).is_some_and(|&d| d >= b'5');
+    let cents: u64 = String::from_utf8_lossy(&digits).parse().unwrap_or(0) + u64::from(up);
+    let rounded = cents as f64 / 100.0;
+    if n < 0.0 { -rounded } else { rounded }
+}
+
+/// `strtotime( "$y-$m-$d $time" )` of the parts of an EXIF date, `None`
+/// for `false`, [`Unported`] for a shape not checked against PHP.
+fn exif_timestamp(text: &[u8]) -> Result<Option<i64>, Unported> {
+    let text = php_trim(text);
+    let mut parts = text.split(|&b| b == b' ');
+    let (date, time) = (
+        parts.next().unwrap_or_default(),
+        parts.next().unwrap_or_default(),
+    );
+    let mut ymd = date.split(|&b| b == b':');
+    let mut part = || ymd.next().unwrap_or_default();
+    let (y, m, d) = (part(), part(), part());
+    let digits = |p: &[u8]| p.iter().all(u8::is_ascii_digit);
+    let number = |p: &[u8]| p.iter().fold(0i64, |n, &b| n * 10 + i64::from(b - b'0'));
+    // A date with dashes, slashes or dots has no colon to split on, so the
+    // string PHP reads is `"2024-05-06-- 07:08:09"`, which is no date.
+    if m.is_empty() && d.is_empty() && separated(y) {
+        return Ok(None);
+    }
+    if ![y, m, d].into_iter().all(|p| digits(p) && p.len() <= 4) {
+        return Err(Unported);
+    }
+    if y.is_empty() && m.is_empty() || !y.is_empty() && d.is_empty() {
+        return Ok(None);
+    }
+    if y.is_empty() || m.is_empty() || y.len() == 3 || m.len() > 2 || d.len() > 2 {
+        return Err(Unported);
+    }
+    let (mut year, month, day) = (number(y), number(m), number(d));
+    if matches!(y.len(), 1 | 2) {
+        year += if year < 70 { 2000 } else { 1900 };
+    }
+    if month > 12 || day > 31 {
+        return Ok(None);
+    }
+    let seconds = match time_of_day(time)? {
+        Some(seconds) => seconds,
+        None => return Ok(None),
+    };
+    let months = year * 12 + month - 1;
+    let days = days_from_civil(months.div_euclid(12), months.rem_euclid(12) + 1, 1) + day - 1;
+    Ok(Some(days * 86_400 + seconds))
+}
+
+/// Three numbers of up to four digits with the same `-`, `/` or `.` between.
+fn separated(text: &[u8]) -> bool {
+    let Some(&sep) = text.iter().find(|b| matches!(b, b'-' | b'/' | b'.')) else {
+        return false;
+    };
+    let groups: Vec<&[u8]> = text.split(|&b| b == sep).collect();
+    groups.len() == 3
+        && groups
+            .iter()
+            .all(|g| (1..=4).contains(&g.len()) && g.iter().all(u8::is_ascii_digit))
+}
+
+/// The seconds of `H:M:S` or `H:M` as PHP reads them, `None` for a time
+/// it refuses, midnight for none.
+fn time_of_day(time: &[u8]) -> Result<Option<i64>, Unported> {
+    if time.is_empty() {
+        return Ok(Some(0));
+    }
+    if !time.iter().all(|&b| b.is_ascii_digit() || b == b':') {
+        return Err(Unported);
+    }
+    let fields: Vec<&[u8]> = time.split(|&b| b == b':').collect();
+    let ok = (2..=3).contains(&fields.len()) && fields.iter().all(|f| (1..=2).contains(&f.len()));
+    if !ok {
+        let refused = fields.len() != 1 || time.len() <= 2;
+        return if refused { Ok(None) } else { Err(Unported) };
+    }
+    let n = |f: Option<&&[u8]>| {
+        f.map_or(0, |f| {
+            f.iter().fold(0i64, |n, &b| n * 10 + i64::from(b - b'0'))
+        })
+    };
+    let (h, i, s) = (n(fields.first()), n(fields.get(1)), n(fields.get(2)));
+    Ok((h <= 24 && i <= 59 && s <= 60).then_some(h * 3600 + i * 60 + s))
+}
+
+/// Days from 1970-01-01 to the proleptic Gregorian date.
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = year - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// What the site gives the metadata reader: the host of the uploads URL,
+/// which `wp_kses_post()` checks embedded PDFs against, and `get_locale()`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SiteText {
+    /// The uploads URL's host.
+    pub upload_host: Vec<u8>,
+    /// The site's locale.
+    pub locale: Vec<u8>,
+}
+
+impl Default for SiteText {
+    fn default() -> SiteText {
+        SiteText {
+            upload_host: Vec::new(),
+            locale: b"en_US".to_vec(),
+        }
+    }
+}
+
 /// `wp_read_image_metadata( $file )` of the upload `b`, whose size and
-/// type `wp_getimagesize()` gave; `upload_host` is the host of the uploads
-/// URL, which `wp_kses_post()` checks embedded PDFs against.
+/// type `wp_getimagesize()` gave.
 pub fn wp_read_image_metadata(
     b: &[u8],
     size: &ImageSize<'_>,
-    upload_host: &[u8],
+    site: &SiteText,
 ) -> Result<Vec<(Key, Value)>, Unported> {
+    let upload_host = &site.upload_host[..];
     let mut title = Vec::new();
     let mut caption = Vec::new();
     let mut credit = Vec::new();
@@ -331,19 +428,23 @@ pub fn wp_read_image_metadata(
             keywords = values.iter().map(|v| v.to_vec()).collect();
         }
     }
-    alt_text(b)?;
-    let (mut aperture, mut camera, mut focal, mut iso, mut shutter, mut orientation) = (
+    let alt = xmp::alt_text(b, &site.locale)?;
+    let (mut aperture, mut camera, mut focal, mut iso, mut shutter) = (
         "0".to_string(),
         Vec::new(),
         "0".to_string(),
         b"0".to_vec(),
         "0".to_string(),
-        "0".to_string(),
     );
+    let mut orientation = Value::String(b"0".to_vec());
     if size.kind == ImageType::Jpeg {
-        let exif = read_exif(b)?;
-        let description = php_trim(&exif.description).to_vec();
-        let comment = php_trim(&exif.comment).to_vec();
+        let exif = php_exif::read(b);
+        let description = exif_text(&exif, 0x010E)?.unwrap_or_default();
+        let mut comment = exif_text(&exif, 0x9286)?.unwrap_or_default();
+        // PHP gives a comment shorter than its code as the bare code.
+        if matches!(&comment[..], b"ASCII" | b"UNICODE" | b"JIS") {
+            comment.clear();
+        }
         if !empty(&description) {
             if empty(&title) && description.len() < 80 {
                 title.clone_from(&description);
@@ -365,33 +466,65 @@ pub fn wp_read_image_metadata(
             if empty(&title) && comment.len() < 80 {
                 title.clone_from(&comment);
             }
+        } else if empty(&caption)
+            && let Some(comments) = exif_text(&exif, 0x9C9C)?
+        {
+            caption = comments;
         }
-        if empty(&credit) && !empty(&exif.artist) {
-            credit = php_trim(&exif.artist).to_vec();
+        if empty(&credit) {
+            if let Some(artist) = exif_text(&exif, 0x013B)? {
+                credit = artist;
+            } else if let Some(author) = exif_text(&exif, 0x9C9D)? {
+                credit = author;
+            }
         }
-        if empty(&copyright) && !empty(&exif.copyright) {
-            copyright = php_trim(&exif.copyright).to_vec();
+        if empty(&copyright)
+            && let Some(text) = exif_text(&exif, 0x8298)?
+        {
+            copyright = text;
         }
-        if let Some(f) = exif.f_number {
-            aperture = float_to_string((f * 100.0).round() / 100.0);
+        // An empty or several values read as 0, which is the default.
+        if let Some(f) = exif.get(0x829D) {
+            aperture = float_to_string(round2(frac2dec(f)));
         }
-        if !empty(&exif.model) {
-            camera = php_trim(&exif.model).to_vec();
+        if let Some(model) = exif_text(&exif, 0x0110)? {
+            camera = model;
         }
-        if matches!(created, Some(0) | None) && !empty(&exif.digitized) {
-            created = timestamp(&wp_exif_date2ts(&exif.digitized))?;
+        if matches!(created, Some(0) | None)
+            && let Some(digitized) = exif_text(&exif, 0x9004)?
+        {
+            created = exif_timestamp(&digitized)?;
         }
-        if let Some(n) = exif.focal_length {
-            focal = float_to_string(n);
+        if let Some(n) = exif.get(0x920A).filter(|n| !n.is_empty()) {
+            focal = fraction_text(n);
         }
-        if let Some(n) = exif.iso.filter(|&n| n != 0) {
-            iso = n.to_string().into_bytes();
+        if let Some(n) = exif.get(0x8827).filter(|n| !n.is_empty()) {
+            iso = match n {
+                Pv::Arr(all) => all.first().map(trimmed).transpose()?.unwrap_or_default(),
+                one => trimmed(one)?,
+            };
         }
-        if let Some(n) = exif.exposure {
-            shutter = float_to_string(n);
+        if let Some(n) = exif.get(0x829A).filter(|n| !n.is_empty()) {
+            shutter = fraction_text(n);
         }
-        if let Some(n) = exif.orientation.filter(|&n| n != 0) {
-            orientation = n.to_string();
+        if let Some(n) = exif.get(0x0112).filter(|n| !n.is_empty()) {
+            if exif.count(0x0112) as usize > php_exif::ITEMS {
+                return Err(Unported);
+            }
+            orientation = match n {
+                Pv::Arr(all) => Value::Array(
+                    all.iter()
+                        .enumerate()
+                        .map(|(i, v)| {
+                            (
+                                Key::Int(i as i64),
+                                Value::String(wp_kses_post(&plain(v), upload_host)),
+                            )
+                        })
+                        .collect(),
+                ),
+                one => Value::String(wp_kses_post(&plain(one), upload_host)),
+            };
         }
     }
     let kses = |text: Vec<u8>| Value::String(wp_kses_post(&utf8(text), upload_host));
@@ -413,9 +546,9 @@ pub fn wp_read_image_metadata(
         ("iso", kses(iso)),
         ("shutter_speed", text(shutter)),
         ("title", kses(title)),
-        ("orientation", text(orientation)),
+        ("orientation", orientation),
         ("keywords", Value::Array(keywords)),
-        ("alt", Value::String(Vec::new())),
+        ("alt", kses(alt)),
     ];
     Ok(fields
         .into_iter()

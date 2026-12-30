@@ -85,22 +85,23 @@ struct Read {
 
 /// `wp_read_image_metadata( $file )` of an image upload, and getID3's
 /// reading of audio and video, before the attachment is inserted (a PDF
-/// gets no preview, ADR 0020): 501 for EXIF and XMP PHP would read in ways
-/// not ported, and for audio and video getID3 reads in ways not ported.
+/// gets no preview, ADR 0020): 501 for XMP libxml reads in ways not ported, a date or an
+/// EXIF text field PHP would read in ways not ported, and for audio and
+/// video getID3 reads in ways not ported.
 fn read_upload(site: &Site, handled: &Handled) -> Result<Read, Refused> {
     let kind = handled.mime.as_str();
-    let host = hyscribe_render::link::host(site.raw_option("siteurl"));
+    let text = super::site_text(&|name| site.raw_option(name).to_vec());
     let mut read = Read::default();
     if kind.starts_with("video/") {
         wp_read_video_metadata(&handled.bytes).map_err(|_| Refused::Unported)?;
     } else if kind.starts_with("audio/") {
-        let entries =
-            wp_read_audio_metadata(&handled.bytes, &host).map_err(|_| Refused::Unported)?;
+        let entries = wp_read_audio_metadata(&handled.bytes, &text.upload_host)
+            .map_err(|_| Refused::Unported)?;
         read.audio = Some(entries);
     }
     let size = getimagesize(&handled.bytes).filter(|_| handled.mime.starts_with("image/"));
     read.image = size
-        .map(|size| wp_read_image_metadata(&handled.bytes, &size, &host))
+        .map(|size| wp_read_image_metadata(&handled.bytes, &size, &text))
         .transpose()
         .map_err(|_| Refused::Unported)?;
     Ok(read)

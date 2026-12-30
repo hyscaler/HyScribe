@@ -73,8 +73,9 @@ impl Uploads {
         }
         // Metadata PHP reads in ways not ported would leave the attachment
         // without its own, so nothing is written.
-        let read = getimagesize(&edited.bytes)
-            .is_some_and(|size| wp_read_image_metadata(&edited.bytes, &size, b"").is_ok());
+        let read = getimagesize(&edited.bytes).is_some_and(|size| {
+            wp_read_image_metadata(&edited.bytes, &size, &super::site_text(option)).is_ok()
+        });
         if !read {
             return Err("the picture's metadata is not served by this host yet".into());
         }

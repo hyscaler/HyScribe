@@ -108,6 +108,7 @@ fn no_image_is_no_logo() {
         meta: vec![(7, "_wp_attached_file", b"a.png".to_vec())],
         sizes: Vec::new(),
         content_width: 0,
+        files: Vec::new(),
     };
     let theme = twentytwentyfive();
     let request = Request::default();
@@ -178,6 +179,7 @@ fn only_a_home_link_opens_in_a_new_tab() {
         meta: Vec::new(),
         sizes: Vec::new(),
         content_width: 0,
+        files: Vec::new(),
     };
     let render = |logo: &str| {
         let answers = [(

@@ -57,8 +57,15 @@ fn generated(name: &str) -> Generated {
         file: &format!("2026/11/{name}"),
         attachment: 0,
     };
-    wp_generate_attachment_metadata(upload, mime, sizes(), &Limits::default(), &NoHooks, b"")
-        .unwrap()
+    wp_generate_attachment_metadata(
+        upload,
+        mime,
+        sizes(),
+        &Limits::default(),
+        &NoHooks,
+        &SiteText::default(),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -236,7 +243,8 @@ fn with(name: &str, mime: &str, limits: &Limits, hooks: &dyn Hooks) -> Generated
         file: &format!("2026/11/{name}"),
         attachment: 7,
     };
-    wp_generate_attachment_metadata(upload, mime, sizes(), limits, hooks, b"").unwrap()
+    wp_generate_attachment_metadata(upload, mime, sizes(), limits, hooks, &SiteText::default())
+        .unwrap()
 }
 
 /// The file formats the audio and video hooks are given, and what they
@@ -308,8 +316,14 @@ fn reads_audio_and_video_as_getid3_does() {
         file: "x.mp3",
         attachment: 1,
     };
-    let covered =
-        wp_generate_attachment_metadata(upload, "audio/mpeg", sizes(), &limits, &NoHooks, b"");
+    let covered = wp_generate_attachment_metadata(
+        upload,
+        "audio/mpeg",
+        sizes(),
+        &limits,
+        &NoHooks,
+        &SiteText::default(),
+    );
     let covered = covered.unwrap();
     let cover = covered.cover.unwrap();
     assert_eq!(cover.mime, b"image/png");
@@ -335,8 +349,14 @@ fn reads_audio_and_video_as_getid3_does() {
         file: "x.mp3",
         attachment: 1,
     };
-    let unported =
-        wp_generate_attachment_metadata(upload, "audio/mpeg", sizes(), &limits, &NoHooks, b"");
+    let unported = wp_generate_attachment_metadata(
+        upload,
+        "audio/mpeg",
+        sizes(),
+        &limits,
+        &NoHooks,
+        &SiteText::default(),
+    );
     assert_eq!(unported, Err(crate::meta::Unported));
     let video = corpus("clip.webm");
     let upload = Upload {
@@ -344,8 +364,14 @@ fn reads_audio_and_video_as_getid3_does() {
         file: "x.webm",
         attachment: 1,
     };
-    let unported =
-        wp_generate_attachment_metadata(upload, "video/webm", sizes(), &limits, &NoHooks, b"");
+    let unported = wp_generate_attachment_metadata(
+        upload,
+        "video/webm",
+        sizes(),
+        &limits,
+        &NoHooks,
+        &SiteText::default(),
+    );
     assert_eq!(unported, Err(crate::meta::Unported));
 }
 
@@ -401,7 +427,7 @@ fn applies_the_hooks() {
         Vec::new(),
         &Limits::default(),
         &Moved(2700, false),
-        b"",
+        &SiteText::default(),
     )
     .unwrap();
     assert_eq!(made.attached_file.as_deref(), Some("tall-rotated.jpg"));
@@ -494,7 +520,7 @@ fn keeps_what_no_editor_opens_without_sizes() {
         sizes(),
         &Limits::default(),
         &NoHooks,
-        b"",
+        &SiteText::default(),
     );
     assert_eq!(unported, Err(crate::meta::Unported));
     // Sizes named twice are made once, the last one kept.
@@ -524,7 +550,7 @@ fn keeps_what_no_editor_opens_without_sizes() {
         twice,
         &Limits::default(),
         &NoHooks,
-        b"",
+        &SiteText::default(),
     )
     .unwrap();
     let sizes = made
@@ -952,7 +978,10 @@ fn an_image_s_first_metadata_is_told_before_its_sizes() {
         };
         let first = std::cell::RefCell::new(Vec::new());
         let tell = |told| first.borrow_mut().push(told);
-        let (limits, site) = (Limits::default(), (&NoHooks as &dyn Hooks, &b""[..]));
+        let (limits, site) = (
+            Limits::default(),
+            (&NoHooks as &dyn Hooks, &SiteText::default()),
+        );
         let made =
             wp_generate_attachment_metadata_telling(upload, mime, sizes(), &limits, site, &tell);
         (made.unwrap(), first.into_inner())

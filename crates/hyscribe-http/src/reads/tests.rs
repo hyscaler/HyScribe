@@ -320,3 +320,39 @@ async fn a_page_reads_what_its_request_keeps() {
     let page = crate::run_by(site, &running).await;
     assert_eq!(page.db.post(2).await.unwrap().unwrap().title, kept);
 }
+
+/// The size of an image in the uploads folder is read from its file: none
+/// without uploads, for a missing file or for a name that is not text.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_image_size_is_that_of_its_file() {
+    let db = hyscribe_db::Db::connect(&fixture_config()).await.unwrap();
+    let mut site = Site::load(db, None, None).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let small = format!(
+        "{}/../hyscribe-image/tests/corpus/small.jpg",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::copy(small, dir.path().join("a.jpg")).unwrap();
+    let handle = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let reads = Reads::new(&site, handle.clone());
+        assert_eq!(RenderSite::upload_image_size(&reads, b"a.jpg"), None);
+        assert!(reads.finish().is_ok());
+        let limits = hyscribe_config::ImageLimits::default();
+        site.uploads = Some(Arc::new(crate::Uploads::new(
+            dir.path().into(),
+            1 << 20,
+            limits,
+        )));
+        let reads = Reads::new(&site, handle);
+        assert_eq!(
+            RenderSite::upload_image_size(&reads, b"a.jpg"),
+            Some((120, 90))
+        );
+        assert_eq!(RenderSite::upload_image_size(&reads, b"missing.jpg"), None);
+        assert_eq!(RenderSite::upload_image_size(&reads, b"\xFF.jpg"), None);
+        assert!(reads.finish().is_ok());
+    })
+    .await
+    .unwrap();
+}

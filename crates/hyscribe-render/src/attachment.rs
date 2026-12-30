@@ -74,8 +74,9 @@ pub(crate) struct ImageOptions<'a> {
 
 /// `wp_get_attachment_image( $id, $size, false, $attr )`: `attr` overrides
 /// or adds attributes, in order; a `loading` or `fetchpriority` in it is
-/// read as given, and an empty one left out. A `width`, `height` or
-/// `decoding` in it is not ported, as no caller gives one.
+/// read as given, and an empty one left out. A numeric `width` or `height`
+/// in it is the one printed; a `decoding` in it is not ported, as no caller
+/// gives one.
 pub(crate) fn wp_get_attachment_image(
     site: &dyn Site,
     loading: &Loading,
@@ -130,12 +131,21 @@ pub(crate) fn attachment_image(
     for (name, value) in attr {
         set(&mut attrs, name, value.clone());
     }
+    // A numeric `width` or `height` of the caller's is not overwritten.
+    let own = |attrs: &[(String, Vec<u8>)], name: &str| {
+        get(attrs, name)
+            .map(|value| Value::String(value.to_vec()))
+            .filter(Value::is_numeric)
+            .map(|value| value.to_int())
+    };
     for (name, side) in [("width", width), ("height", height)] {
-        attrs.push((name.into(), side.to_string().into_bytes()));
+        if own(&attrs, name).is_none() {
+            set(&mut attrs, name, side.to_string().into_bytes());
+        }
     }
     let given = Given {
-        width: Some(width),
-        height: Some(height),
+        width: own(&attrs, "width"),
+        height: own(&attrs, "height"),
         loading: get(&attrs, "loading"),
         fetchpriority: get(&attrs, "fetchpriority"),
     };
@@ -554,6 +564,11 @@ pub fn image_src(site: &dyn Site, id: u64, size: Size<'_>) -> Option<(Vec<u8>, i
             {
                 (width, height) = use_size(sized, &mut url, &mut name);
                 intermediate = true;
+            } else if let Some(thumb) = old_thumbnail(site, id, size, &meta) {
+                let (file, sides) = thumb;
+                url = replace(&url, &name, &file);
+                (width, height) = sides;
+                intermediate = true;
             }
         }
         Size::Dimensions {
@@ -574,6 +589,30 @@ pub fn image_src(site: &dyn Site, id: u64, size: Size<'_>) -> Option<(Vec<u8>, i
     }
     let (width, height) = constrain_for_editor(site, (width, height), size, false);
     Some((url, width, height, intermediate))
+}
+
+/// The old `thumb` of the metadata, which `image_downsize()` falls back to
+/// for the size `thumbnail`: its file name, taken within the attached
+/// file's folder as PHP replaces the name, and its width and height where
+/// the file is there and is an image.
+fn old_thumbnail(
+    site: &dyn Site,
+    id: u64,
+    size: &str,
+    meta: &Value,
+) -> Option<(Vec<u8>, (i64, i64))> {
+    let Some(Value::String(thumb)) = meta.get_str("thumb").filter(|_| size == "thumbnail") else {
+        return None;
+    };
+    let attached = site.post_meta(id, "_wp_attached_file")?;
+    let thumb = wp_basename(thumb);
+    // A path outside the uploads is not read; a bare folder is no image.
+    if is_empty_string(&thumb) || attached.first() == Some(&b'/') {
+        return None;
+    }
+    let file = replace(&attached, &wp_basename(&attached), &thumb);
+    let (width, height) = site.upload_image_size(&file)?;
+    Some((thumb, (i64::from(width), i64::from(height))))
 }
 
 /// `image_get_intermediate_size()` for a width and height: the stored size

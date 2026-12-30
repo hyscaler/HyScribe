@@ -8,6 +8,7 @@ use crate::codec::{Error, Limits, decode};
 use crate::editor::Editor;
 use crate::header::{ImageType, image_type};
 use crate::hooks::NoHooks;
+use crate::meta::SiteText;
 use crate::subsizes::{Upload, wp_generate_attachment_metadata};
 use crate::tests::{blank, similarity, sizes};
 
@@ -88,7 +89,7 @@ fn makes_the_sizes_php_makes() {
             sizes(),
             &Limits::default(),
             &NoHooks,
-            b"",
+            &SiteText::default(),
         )
         .unwrap();
         let php = unserialize(&unhex(fields[2])).unwrap();

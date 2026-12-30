@@ -408,6 +408,11 @@ impl RenderSite for Reads<'_> {
         self.site.added_image_sizes()
     }
 
+    fn upload_image_size(&self, file: &[u8]) -> Option<(u32, u32)> {
+        let file = std::str::from_utf8(file).ok()?;
+        self.site.uploads.as_ref()?.image_size(file)
+    }
+
     fn registered_templates(&self) -> Arc<Vec<RegisteredTemplate>> {
         let mut held = self.registered_templates.borrow_mut();
         held.get_or_insert_with(|| {

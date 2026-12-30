@@ -899,6 +899,33 @@ pub(super) fn with_xmp() -> Bytes {
     bytes.into()
 }
 
+/// An image whose XMP gives an alternative text in German and a default.
+fn with_alt_text() -> Bytes {
+    let mut bytes = corpus("small.jpg").to_vec();
+    bytes.extend(
+        br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:Iptc4xmpCore="http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/"><Iptc4xmpCore:AltTextAccessibility><rdf:Alt><rdf:li xml:lang="de_DE">Ein Hund</rdf:li><rdf:li xml:lang="x-default">A <b>dog</b> &amp; <i>cat</i></rdf:li></rdf:Alt></Iptc4xmpCore:AltTextAccessibility></rdf:Description></rdf:RDF></x:xmpmeta>"#,
+    );
+    bytes.into()
+}
+
+/// An image's own alt text is the one of the site's locale, as
+/// `wp_get_image_alttext()` gives it, and kept after `wp_kses_post()`.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_images_alt_text_is_read_for_the_sites_locale() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    let time = ("2026-11-17 00:00:00", WHO);
+    for (options, alt) in [
+        (&[][..], "A dog &amp; cat"),
+        (&[("WPLANG", &b"de_DE"[..])][..], "Ein Hund"),
+    ] {
+        let site = site_with(options).await;
+        let sent = sent("x.jpg", with_alt_text());
+        let prepared = uploads.media_handle_upload(&site, sent, 0, time).unwrap();
+        assert_eq!(prepared.alt, alt.as_bytes(), "{options:?}");
+    }
+}
+
 /// What stops an upload once it is written: metadata not ported deletes it
 /// again and gives none, and a write refused is not ported or failed.
 #[tokio::test(flavor = "multi_thread")]

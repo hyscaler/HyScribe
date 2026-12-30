@@ -83,6 +83,20 @@ fn refuses_what_is_not_well_formed() {
         "Extra content at the end of the document"
     );
     assert_eq!(message(b"<a><!-- x"), "Comment not terminated");
+    assert_eq!(
+        message(b"<a><!-- a -- b --></a>"),
+        "Double hyphen within comment"
+    );
+    assert_eq!(
+        message(b"<a><!-- a ---></a>"),
+        "Double hyphen within comment"
+    );
+    assert!(events(b"<a><!----><!-- a - b --></a>", false).is_ok());
+    assert_eq!(
+        message(b"<a>x ]]> y</a>"),
+        "Sequence ']]>' not allowed in content"
+    );
+    assert!(events(b"<a>]]&gt;<![CDATA[]]]]><![CDATA[>]]></a>", false).is_ok());
     assert_eq!(message(b"<a><![CDATA[x"), "CData section not finished");
     assert_eq!(message(b"<?xml"), "ParsePI: PI xml space expected");
     assert_eq!(message(b"<!DOCTYPE a"), "DOCTYPE improperly terminated");
@@ -133,6 +147,28 @@ fn refuses_what_is_not_well_formed() {
         message(&deeper),
         "Excessive depth in document: 256 use XML_PARSE_HUGE option"
     );
+}
+
+#[test]
+fn gives_the_namespaces_an_element_declares() {
+    let mut parser = Parser::new(
+        b"<a xmlns=\"u:a\" xmlns:p=\"u:p\"><b/><c xmlns:q=\"u:q\"/></a>",
+        false,
+    );
+    assert!(parser.declared().is_empty());
+    parser.read().unwrap();
+    assert_eq!(
+        parser.declared(),
+        [
+            (b"".to_vec(), b"u:a".to_vec()),
+            (b"p".to_vec(), b"u:p".to_vec())
+        ]
+    );
+    parser.read().unwrap();
+    assert!(parser.declared().is_empty());
+    parser.read().unwrap();
+    parser.read().unwrap();
+    assert_eq!(parser.declared(), [(b"q".to_vec(), b"u:q".to_vec())]);
 }
 
 #[test]

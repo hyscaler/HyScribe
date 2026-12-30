@@ -13,6 +13,7 @@ use hyscribe_image::codec::{Limits, decode};
 use hyscribe_image::edit::edit;
 use hyscribe_image::header::{getimagesize, image_type};
 use hyscribe_image::hooks::NoHooks;
+use hyscribe_image::meta::SiteText;
 use hyscribe_image::modifiers::Modifier;
 use hyscribe_image::steps::{Step, run};
 use hyscribe_image::subsizes::{Crop, SubSize, Upload, wp_generate_attachment_metadata};
@@ -82,7 +83,7 @@ fuzz_target!(|data: &[u8]| {
         attachment: 1,
     };
     let Ok(made) =
-        wp_generate_attachment_metadata(upload, kind.mime(), sizes, &limits, &NoHooks, b"")
+        wp_generate_attachment_metadata(upload, kind.mime(), sizes, &limits, &NoHooks, &SiteText::default())
     else {
         return;
     };

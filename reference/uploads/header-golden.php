@@ -7,6 +7,9 @@
 // what exif_imagetype() and getimagesize( $file, $info ) say: the type's
 // MIME type, width, height, type, and the MD5 of $info['APP13'].
 // Recipes: `cut:N` keeps the first N bytes, `set:AT:BYTE` sets one byte.
+// With a case name prefix as its argument it prints only those cases,
+// without the heading, to add them to the file:
+//   php reference/uploads/header-golden.php hex:jpeg-after-sof >> crates/hyscribe-image/tests/golden/header.tsv
 
 $dir = dirname(__DIR__, 2) . '/crates/hyscribe-image/tests/corpus';
 $cases = [];
@@ -87,6 +90,11 @@ foreach ($heif as $name => $bytes) {
 foreach ($hex as $name => $bytes) {
 	$cases[] = ["hex:$name", $bytes];
 }
+// A segment whose length PHP cannot read or skip, after the size is read.
+$sof = "\xFF\xD8\xFF\xC0\x00\x11\x08\x00\x05\x00\x06\x03" . str_repeat("\0", 9);
+foreach (['one' => "\xFF\xE2\x00\x01", 'zero' => "\xFF\xE2\x00\x00", 'cut' => "\xFF\xE2\x00", 'beyond' => "\xFF\xE2\xFF\xFF", 'marker-only' => "\xFF\xE2"] as $name => $segment) {
+	$cases[] = ["hex:jpeg-after-sof-$name", bin2hex($sof . $segment . "\xFF\xDA")];
+}
 // Every prefix of the hand made ISO base media files, as the box and
 // property readers meet them. (HyScribe checks fewer of libavifinfo's
 // rules on a whole file: a malformed AVIF it reads may be one PHP refuses.)
@@ -97,7 +105,11 @@ foreach ($heif as $name => $bytes) {
 }
 
 $tmp = tempnam(sys_get_temp_dir(), 'hs-header');
-echo "# case\trecipe\tmime\twidth\theight\ttype\tapp13 md5\n";
+if (isset($argv[1])) {
+	$cases = array_filter($cases, fn($case) => str_starts_with($case[0], $argv[1]));
+} else {
+	echo "# case\trecipe\tmime\twidth\theight\ttype\tapp13 md5\n";
+}
 foreach ($cases as [$name, $recipe]) {
 	if (str_starts_with($name, 'hex:')) {
 		$bytes = hex2bin($recipe);

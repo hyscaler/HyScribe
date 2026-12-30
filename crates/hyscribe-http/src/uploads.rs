@@ -17,6 +17,7 @@ use std::sync::{Arc, OnceLock};
 use axum::body::Bytes;
 use hyscribe_image::codec::{Error, Limits};
 use hyscribe_image::hooks::Hooks;
+use hyscribe_image::meta::SiteText;
 use hyscribe_image::pool::Pool;
 use hyscribe_image::subsizes::{
     First, Generated, SubSize, Upload, wp_generate_attachment_metadata_telling,
@@ -1101,7 +1102,7 @@ impl Uploads {
     /// registered sizes and the uploads URL's host, as [`sized`] reads them.
     pub(crate) fn generate_with(
         &self,
-        sizes_of_site: (Vec<SubSize>, Vec<u8>),
+        sizes_of_site: (Vec<SubSize>, SiteText),
         handled: &Handled,
         id: u64,
     ) -> Result<Generated, Refused> {
@@ -1113,7 +1114,7 @@ impl Uploads {
     /// PHP had saved by then.
     pub(crate) fn generate_kept(
         &self,
-        (sizes, host): (Vec<SubSize>, Vec<u8>),
+        (sizes, text): (Vec<SubSize>, SiteText),
         handled: &Handled,
         id: u64,
     ) -> Result<Generated, (Refused, Option<Box<First>>)> {
@@ -1131,7 +1132,7 @@ impl Uploads {
                 file: &file,
                 attachment: id,
             };
-            let site: (&dyn Hooks, &[u8]) = (&*hooks, &host);
+            let site: (&dyn Hooks, &SiteText) = (&*hooks, &text);
             let tell = |first| told.set(first).unwrap_or_default();
             wp_generate_attachment_metadata_telling(upload, &mime, sizes, &limits, site, &tell)
         });
@@ -1289,13 +1290,23 @@ impl Uploads {
 }
 
 /// The registered image sizes, with the `added` ones, and the uploads URL's
-/// host, from the options `option` reads.
+/// host and the locale, from the options `option` reads.
 pub(crate) fn sized(
     option: &dyn Fn(&str) -> Vec<u8>,
     added: &[hyscribe_model::image_sizes::AddedSize],
-) -> (Vec<SubSize>, Vec<u8>) {
+) -> (Vec<SubSize>, SiteText) {
     let sizes = hyscribe_image::subsizes::registered_image_subsizes(option, added);
-    (sizes, hyscribe_render::link::host(&option("siteurl")))
+    (sizes, site_text(option))
+}
+
+/// What the metadata reader takes of the site, from the options `option`
+/// reads: `get_locale()` is `WPLANG`, else `en_US`.
+pub(crate) fn site_text(option: &dyn Fn(&str) -> Vec<u8>) -> SiteText {
+    let locale = Some(option("WPLANG")).filter(|locale| !locale.is_empty());
+    SiteText {
+        upload_host: hyscribe_render::link::host(&option("siteurl")),
+        locale: locale.unwrap_or_else(|| b"en_US".to_vec()),
+    }
 }
 
 /// `meta` of a copy that was not written as that of the original it was made

@@ -21,6 +21,8 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An extension's SQL over the posts table never reads, writes or makes a privacy request's post (type `user_request`), whatever its `[database]` grant. The Permissions screen now says that writing `posts` or `comments` changes any of them without markup filtering
 - Transient grants of SDK 0.10 follow the options rules: a prefix needs at least 4 characters before its `*`, no name or prefix may reach a transient of WordPress or HyScribe, and an install whose transient prefix covers another extension's transients is refused. Calls never reach a core transient, whatever the SDK
 - An extension serves a download from an admin page only after checking a nonce the request itself sent. A nonce it made and checked itself no longer counts
+- The REST API writes classic menu items: `wp/v2/menu-items` creates, updates and deletes (forced only, as in WordPress) through the same `wp_update_nav_menu_item()` rows as the Menus screen, with the controller's validation and error codes. An item may not link to a post its user cannot read
+- Fixed: the REST API's menu item of a post type archive whose type is no longer registered answered `title.raw` as null; WordPress gives an empty string
 
 ## 2026-12-31: v0.2.15
 

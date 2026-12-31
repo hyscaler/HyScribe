@@ -18,7 +18,7 @@ fn batches_are_checked_as_php_checks_them() {
         failures.len(),
         failures.join("\n")
     );
-    assert_eq!((rest_cases(golden).len(), not_served), (6 * 28, 46));
+    assert_eq!((rest_cases(golden).len(), not_served), (6 * 28, 40));
 }
 
 /// `who`'s batch of `requests`, JSON, over `content`.

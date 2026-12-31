@@ -17,6 +17,7 @@ use hyscribe_render::date::{Zone, format_unix, stored_unix};
 use hyscribe_render::link::item_route;
 use hyscribe_render::rest::Rendering;
 
+use super::menu_write::{self, MenuSave};
 use super::meta::MetaWrite;
 use super::{Kind, get_post, is_sticky, prepare, render_request, set};
 use crate::hooks::pre_insert;
@@ -220,6 +221,9 @@ pub enum Write {
     /// The edit `POST /wp/v2/media/<id>/edit` asks for, its file written
     /// first, by `hyscribe-http`.
     Edit(Box<Edit>),
+    /// `wp_update_nav_menu_item()` of a classic menu's item, then
+    /// `wp_after_insert_post()`.
+    MenuItem(Box<MenuSave>),
     /// `wp_trash_post( $id )`.
     Trash(u64),
     /// `wp_delete_post( $id, true )`.
@@ -304,6 +308,7 @@ impl Plan {
     /// read with no post to create.
     pub(crate) fn writes_nothing(&self) -> bool {
         matches!(&self.write, Write::Settings(save) if save.options.is_empty())
+            || matches!(&self.write, Write::MenuItem(save) if save.refused.is_some())
             || matches!(
                 self.write,
                 Write::StylesPost(None) | Write::NavigationFallback(None) | Write::Widget(None)
@@ -396,11 +401,14 @@ pub(crate) fn writing(regex: &str, index: usize) -> Option<Writing> {
     if regex == "/wp/v2/media/(?P<id>[\\d]+)/edit" {
         return Some(Writing::plain(plan_edit, finish));
     }
-    if !kind.writes() || regex != collection && regex != item {
+    // The menu items' saves are the Menus screen's, with arguments of their own.
+    let menu = kind == Kind::MenuItem;
+    if !(kind.writes() || menu) || regex != collection && regex != item {
         return None;
     }
     // Only writes ask: the second endpoint saves, an item's third deletes.
     Some(match index {
+        1 if menu => Writing::plain(menu_write::plan, finish),
         1 => save,
         _ => Writing::plain(plan_delete, finish),
     })
@@ -1191,6 +1199,11 @@ fn plan_delete(context: &Context, params: &Params) -> Result<Plan, RestError> {
     // The permission check found the post.
     let post = get_post(context, params, kind).unwrap_or_default();
     let force = params.get("force").is_some_and(|force| !force.is_empty());
+    // The menu items' controller has no Trash of its own.
+    if kind == Kind::MenuItem && !force {
+        let message = "Menu items do not support trashing. Set 'force=true' to delete.";
+        return Err(RestError::status("rest_trash_not_supported", message, 501));
+    }
     let media = kind == Kind::Attachment;
     let trashes = if media {
         context.site.uses_media_trash()
@@ -1199,7 +1212,13 @@ fn plan_delete(context: &Context, params: &Params) -> Result<Plan, RestError> {
     };
     let (write, previous) = if force {
         let mut edit = params.clone();
-        edit.set("context", text("edit"));
+        // The menu items' `delete_item()` prepares what it deletes as asked,
+        // in the `view` context unless the request names one.
+        match kind {
+            Kind::MenuItem if edit.has("context") => {}
+            Kind::MenuItem => edit.set("context", text("view")),
+            _ => edit.set("context", text("edit")),
+        }
         let write = if media {
             Write::DeleteAttachment(post.id)
         } else {
@@ -1252,6 +1271,12 @@ fn finish(
     plan: Plan,
     outcome: Outcome,
 ) -> Result<Response, RestError> {
+    // What `prepare_item_for_database()` refused, answered as it is.
+    if let Write::MenuItem(save) = &plan.write
+        && let Some(refused) = &save.refused
+    {
+        return Ok(refused.clone());
+    }
     let id = match outcome {
         Outcome::Written(id) => id,
         Outcome::Refused("empty_content") => {
@@ -1263,8 +1288,13 @@ fn finish(
         }
         // `WP_Error::add_data()` keeps wpdb's error as additional data.
         Outcome::InvalidText(last_error) => {
+            let inserting = match &plan.write {
+                Write::Save(save) => save.id == 0,
+                Write::MenuItem(save) => save.id == 0,
+                _ => false,
+            };
             let (code, message, status): (_, _, u16) = match &plan.write {
-                Write::Save(save) if save.id == 0 => (
+                _ if inserting => (
                     "db_insert_error",
                     "Could not insert post into the database.",
                     500,
@@ -1318,9 +1348,14 @@ fn finish(
     let post = context.site.post(id).unwrap_or_default();
     let created = match &plan.write {
         Write::Save(save) => save.id == 0,
+        Write::MenuItem(save) => save.id == 0,
         Write::Upload(_) | Write::Edit(_) => true,
         _ => false,
     };
+    if let Write::MenuItem(_) = &plan.write {
+        action("rest_insert", &[&post, params, &created]);
+        action("rest_after_insert", &[&post, params, &created]);
+    }
     let saved = match &plan.write {
         Write::Upload(upload) => Some(&upload.save),
         Write::Save(save) => Some(&**save),

@@ -1195,11 +1195,12 @@ fn navigation_and_patterns_save_their_fields() {
             .any(|arg| arg.name == "meta");
         assert_eq!(ours, php, "{base}");
     }
-    // Menu items are not written, and a format is checked against its
-    // schema.
+    // A menu item's delete is for a menu item only, and a format is checked
+    // against its schema.
     let target = "/wp/v2/menu-items/1&force=1";
     let served = answered("administrator", "DELETE", target, "");
-    assert_eq!(served.status, 501, "{target}");
+    assert_eq!(served.status, 404, "{target}");
+    assert!(text_of(&served).contains("rest_post_invalid_id"));
     let format = answered("administrator", "POST", "/wp/v2/posts", r#"{"format":"x"}"#);
     assert!(text_of(&format).contains("rest_invalid_param"));
 }
@@ -1684,18 +1685,356 @@ fn checks_refuse_as_php_refuses() {
     assert_ne!(served.status, 501);
 }
 
-/// Only the ported types' deletes are planned: a menu item's is checked,
-/// then not ported.
+/// A menu item has no Trash: a delete without `force` answers 501 with the
+/// controller's code and message, a forced one is planned and answers the
+/// item as it was, in the `view` context.
 #[test]
-fn other_types_plan_no_delete() {
-    let pattern = Post {
+fn a_menu_item_is_deleted_only_forced() {
+    let item = Post {
         post_type: "nav_menu_item".into(),
         ..oracle("", &[]).post(1).unwrap()
     };
-    let site = changed(Vec::new(), vec![pattern]);
+    let site = changed(Vec::new(), vec![item]);
     let asked = Asked::new("administrator", "DELETE", "/wp/v2/menu-items/1", "");
     let (plan, served) = on(&site, &asked, Outcome::Written(1));
     assert_eq!((plan, served.status), (None, 501));
+    let text = text_of(&served);
+    assert!(text.contains("rest_trash_not_supported"), "{text}");
+    assert!(
+        text.contains("Menu items do not support trashing."),
+        "{text}"
+    );
+    let asked = Asked::new("administrator", "DELETE", "/wp/v2/menu-items/1&force=1", "");
+    let (plan, served) = on(&site, &asked, Outcome::Written(1));
+    assert!(matches!(
+        plan.map(|plan| plan.write),
+        Some(Write::Delete(1))
+    ));
+    let text = text_of(&served);
+    assert_eq!(served.status, 200, "{text}");
+    assert!(
+        text.starts_with(r#"{"deleted":true,"previous":{"#),
+        "{text}"
+    );
+    assert!(!text.contains(r#""raw""#), "{text}");
+    // The context is the request's own, and `force` is a boolean: the text
+    // `false` is not a force.
+    let asked = Asked::new(
+        "administrator",
+        "DELETE",
+        "/wp/v2/menu-items/1&force=1&context=edit",
+        "",
+    );
+    let text = text_of(&on(&site, &asked, Outcome::Written(1)).1);
+    assert!(text.contains(r#""raw""#), "{text}");
+    let asked = Asked::new(
+        "administrator",
+        "DELETE",
+        "/wp/v2/menu-items/1&force=false",
+        "",
+    );
+    let (plan, served) = on(&site, &asked, Outcome::Written(1));
+    assert_eq!((plan, served.status), (None, 501));
+}
+
+/// The menu item `id` of the stored fields a test names.
+fn menu_item(id: u64, title: &[u8], status: &str, order: i64) -> Post {
+    Post {
+        id,
+        post_type: "nav_menu_item".into(),
+        title: title.to_vec(),
+        status: status.into(),
+        menu_order: order,
+        content: Vec::new(),
+        excerpt: Vec::new(),
+        ..oracle("", &[]).post(1).unwrap()
+    }
+}
+
+/// What a menu item write of `who` is planned as, or its answer.
+fn menu_plan(who: &'static str, method: &'static str, target: &str, body: &str) -> MenuSave {
+    let site = oracle(who, &[]);
+    let (plan, served) = on(
+        &site,
+        &Asked::new(who, method, target, body),
+        Outcome::Written(1),
+    );
+    match plan.map(|plan| plan.write) {
+        Some(Write::MenuItem(save)) => *save,
+        other => panic!("{other:?} {}", text_of(&served)),
+    }
+}
+
+/// A create gives `wp_update_nav_menu_item()` the defaults of the schema and
+/// what the request names, the texts as sanitized, answers 201 with the
+/// item's `Location`, and the answer is in the `edit` context.
+#[test]
+fn a_menu_item_create_plans_its_fields() {
+    let body = r#"{"title":"Home","url":"http://example.org/","menus":3,"attr_title":"<b>T</b>","classes":["a","b"],"xfn":["friend"],"status":"pending","menu_order":4,"target":"_blank"}"#;
+    let save = menu_plan("administrator", "POST", "/wp/v2/menu-items", body);
+    let expected = MenuSave {
+        menu: 3,
+        kind: b"custom".to_vec(),
+        title: b"Home".to_vec(),
+        url: b"http://example.org/".to_vec(),
+        attr_title: b"T".to_vec(),
+        classes: b"a b".to_vec(),
+        xfn: b"friend".to_vec(),
+        position: 4,
+        target: b"_blank".to_vec(),
+        publish: false,
+        ..MenuSave::default()
+    };
+    assert_eq!(save, expected);
+    // The item as written is post 1 of the fixture, which the permission
+    // checks of the oracle know.
+    let site = changed(Vec::new(), vec![menu_item(1, b"Home", "draft", 4)]);
+    let asked = Asked::new("administrator", "POST", "/wp/v2/menu-items", body);
+    let (_, served) = on(&site, &asked, Outcome::Written(1));
+    let text = text_of(&served);
+    assert_eq!(served.status, 201, "{text}");
+    assert!(
+        text.contains(r#""title":{"raw":"Home","rendered":"Home"}"#),
+        "{text}"
+    );
+    let location = served.headers.iter().find(|(name, _)| name == "Location");
+    assert!(location.is_some_and(|(_, url)| url.ends_with("/wp/v2/menu-items/1")));
+    // A title given as an object is its raw text; the defaults are those of
+    // a custom link in the first position.
+    let body = r#"{"title":{"raw":"Raw"},"url":"/x"}"#;
+    let save = menu_plan("administrator", "POST", "/wp/v2/menu-items", body);
+    assert_eq!(
+        (save.title, save.position, save.publish),
+        (b"Raw".to_vec(), 1, true)
+    );
+}
+
+/// The checks of `prepare_item_for_database()`: each refusal is its code and
+/// 400, several together name the others in `additional_errors`, and nothing
+/// is written.
+#[test]
+fn a_menu_item_create_is_checked() {
+    let refused = |body: &str| {
+        let site = oracle("administrator", &[]);
+        let asked = Asked::new("administrator", "POST", "/wp/v2/menu-items", body);
+        let (plan, served) = on(&site, &asked, Outcome::Written(1));
+        // Nothing is planned for a write that is refused.
+        assert!(plan.is_none(), "{body}");
+        assert_eq!(served.status, 400, "{body}");
+        text_of(&served)
+    };
+    let text = refused(r#"{}"#);
+    assert!(text.contains("rest_title_required"), "{text}");
+    assert!(
+        text.contains("The title is required when using a custom menu item type."),
+        "{text}"
+    );
+    assert!(text.contains("additional_errors"), "{text}");
+    assert!(text.contains("rest_url_required"), "{text}");
+    let text = refused(r#"{"type":"post_type_archive","object":"nothing"}"#);
+    assert!(text.contains("rest_post_invalid_type"), "{text}");
+    let text = refused(r#"{"type":"post_type","object_id":987654}"#);
+    assert!(text.contains("rest_post_invalid_id"), "{text}");
+    let text = refused(r#"{"type":"taxonomy","object_id":987654}"#);
+    assert!(text.contains("rest_term_invalid_id"), "{text}");
+    let text = refused(r#"{"title":"x","url":"javascript:"}"#);
+    assert!(text.contains("rest_invalid_param"), "{text}");
+    assert!(text.contains("Invalid URL."), "{text}");
+    // An object that exists gives its type to an item that names none.
+    let save = menu_plan(
+        "administrator",
+        "POST",
+        "/wp/v2/menu-items",
+        r#"{"type":"post_type","object_id":1}"#,
+    );
+    assert_eq!((save.object, save.object_id), (b"post".to_vec(), 1));
+    // So does the one taxonomy that has the term (the default category).
+    let body = r#"{"type":"taxonomy","object_id":1}"#;
+    let save = menu_plan("administrator", "POST", "/wp/v2/menu-items", body);
+    assert_eq!((save.object, save.object_id), (b"category".to_vec(), 1));
+    // An object that is named is kept, as is an archive of a type that is
+    // registered.
+    let body = r#"{"type":"post_type","object_id":1,"object":"page"}"#;
+    let save = menu_plan("administrator", "POST", "/wp/v2/menu-items", body);
+    assert_eq!(save.object, b"page".to_vec());
+    let body = r#"{"type":"post_type_archive","object":"post"}"#;
+    let save = menu_plan("administrator", "POST", "/wp/v2/menu-items", body);
+    let archive = (b"post_type_archive".to_vec(), b"post".to_vec());
+    assert_eq!((save.kind, save.object), archive);
+}
+
+/// A registered meta of menu items, written or refused, is not ported.
+#[test]
+fn a_menu_item_with_a_registered_meta_is_not_ported() {
+    let status = |args: &str, given: &str| {
+        let site = super::Oracle {
+            metas: vec![RegisteredMeta {
+                subtype: "nav_menu_item".into(),
+                key: "ext_note".into(),
+                args: hyscribe_phpser::json_decode(args.as_bytes()).unwrap(),
+            }],
+            ..super::Oracle::over(super::content::default_install(), false)
+        };
+        let body = format!(r#"{{"title":"x","url":"/x","meta":{{"ext_note":{given}}}}}"#);
+        let asked = Asked::new("administrator", "POST", "/wp/v2/menu-items", &body);
+        let (plan, served) = on(&site, &asked, Outcome::Written(1));
+        (plan.is_some(), served.status)
+    };
+    let text = r#"{"type":"string","single":true,"show_in_rest":true}"#;
+    let number = r#"{"type":"integer","single":true,"show_in_rest":true}"#;
+    // A value to write, and one the schema refuses.
+    assert_eq!(status(text, r#""a""#), (false, 501));
+    assert_eq!(status(number, r#""a""#), (false, 501));
+    // A meta that is not given leaves the item to be planned.
+    let body = r#"{"title":"x","url":"/x"}"#;
+    let save = menu_plan("administrator", "POST", "/wp/v2/menu-items", body);
+    assert_eq!(save.title, b"x".to_vec());
+}
+
+/// A menu item wpdb refuses is the error of an insert or of an update.
+#[test]
+fn a_menu_item_wpdb_refuses_is_the_posts_error() {
+    let site = changed(Vec::new(), vec![menu_item(1, b"Old", "publish", 3)]);
+    let refused = |target: &str| {
+        let body = r#"{"title":"x","url":"/x"}"#;
+        let asked = Asked::new("administrator", "POST", target, body);
+        let (plan, served) = on(&site, &asked, Outcome::InvalidText("wpdb's".into()));
+        assert!(plan.is_some(), "{target}");
+        (served.status, text_of(&served))
+    };
+    let (status, text) = refused("/wp/v2/menu-items");
+    assert_eq!(status, 500, "{text}");
+    assert!(text.contains("db_insert_error"), "{text}");
+    let message = "Could not insert post into the database.";
+    assert!(text.contains(message), "{text}");
+    let (status, text) = refused("/wp/v2/menu-items/1");
+    assert_eq!(status, 500, "{text}");
+    assert!(text.contains("db_update_error"), "{text}");
+    let message = "Could not update post in the database.";
+    assert!(text.contains(message), "{text}");
+}
+
+/// A write whose menu is refused by `wp_update_nav_menu_item()` answers its
+/// error with 400.
+#[test]
+fn a_menu_item_write_answers_the_errors_of_the_menu() {
+    let body = r#"{"title":"x","url":"/x","menus":999}"#;
+    let site = oracle("administrator", &[]);
+    let asked = Asked::new("administrator", "POST", "/wp/v2/menu-items", body);
+    let failed = Outcome::Failed("invalid_menu_id", "Invalid menu ID.".into(), 400);
+    let (plan, served) = on(&site, &asked, failed);
+    assert!(plan.is_some());
+    let text = text_of(&served);
+    assert_eq!(served.status, 400, "{text}");
+    assert!(text.contains("invalid_menu_id"), "{text}");
+}
+
+/// An update starts from the item as stored and changes only what it is
+/// given; an item that is none is 404.
+#[test]
+fn a_menu_item_update_keeps_what_it_is_not_given() {
+    // Post 1 of the fixture stands for the item: the oracle's checks know it.
+    let mut site = changed(Vec::new(), vec![menu_item(1, b"Old", "publish", 3)]);
+    site.meta = vec![
+        (1, "_menu_item_type", b"custom"),
+        (1, "_menu_item_object", b"custom"),
+        (1, "_menu_item_object_id", b"700"),
+        (1, "_menu_item_url", b"http://example.org/old"),
+        (1, "_menu_item_menu_item_parent", b"5"),
+        (1, "_menu_item_target", b"_blank"),
+    ];
+    let asked = Asked::new(
+        "administrator",
+        "POST",
+        "/wp/v2/menu-items/1",
+        r#"{"title":"New"}"#,
+    );
+    let (plan, served) = on(&site, &asked, Outcome::Written(1));
+    assert_eq!(served.status, 200, "{}", text_of(&served));
+    let Some(Write::MenuItem(save)) = plan.map(|plan| plan.write) else {
+        panic!("not planned");
+    };
+    let expected = MenuSave {
+        id: 1,
+        object_id: 700,
+        object: b"custom".to_vec(),
+        parent: 5,
+        position: 3,
+        kind: b"custom".to_vec(),
+        title: b"New".to_vec(),
+        url: b"http://example.org/old".to_vec(),
+        target: b"_blank".to_vec(),
+        publish: true,
+        ..MenuSave::default()
+    };
+    assert_eq!(*save, expected);
+    let missing = Asked::new(
+        "administrator",
+        "POST",
+        "/wp/v2/menu-items/701",
+        r#"{"title":"x"}"#,
+    );
+    let (plan, served) = on(&site, &missing, Outcome::Written(701));
+    assert_eq!((plan, served.status), (None, 404));
+}
+
+/// Who may write: not a visitor, nor one without `edit_theme_options`, nor
+/// one who may not read the post an item would link to, which WordPress
+/// leaves unchecked; an update that does not change the link is not asked.
+#[test]
+fn a_menu_item_write_needs_its_permissions() {
+    let body = r#"{"title":"x","type":"post_type","object_id":98}"#;
+    let who = |role, deny: &'static [&'static str]| {
+        let site = oracle(role, deny);
+        let asked = Asked::new(role, "POST", "/wp/v2/menu-items", body);
+        on(&site, &asked, Outcome::Written(701)).1
+    };
+    assert_eq!(who("visitor", &[]).status, 401);
+    assert_eq!(who("subscriber", &[]).status, 403);
+    let refused = who("administrator", &["read_post"]);
+    let text = text_of(&refused);
+    assert_eq!(refused.status, 403, "{text}");
+    assert!(text.contains("rest_cannot_read_object"), "{text}");
+    assert!(
+        text.contains("Sorry, you are not allowed to link to this item."),
+        "{text}"
+    );
+    assert_eq!(who("administrator", &[]).status, 201);
+    // A published post is linked by anyone who may write menus.
+    let body = r#"{"title":"x","type":"post_type","object_id":1}"#;
+    let site = oracle("administrator", &["read_post"]);
+    let asked = Asked::new("administrator", "POST", "/wp/v2/menu-items", body);
+    assert_eq!(on(&site, &asked, Outcome::Written(701)).1.status, 201);
+    // An update that leaves the link alone is not asked.
+    let mut site = changed(Vec::new(), vec![menu_item(1, b"Old", "publish", 3)]);
+    site.oracle = oracle("administrator", &["read_post"]);
+    let asked = Asked::new(
+        "administrator",
+        "POST",
+        "/wp/v2/menu-items/1",
+        r#"{"title":"New"}"#,
+    );
+    assert_eq!(on(&site, &asked, Outcome::Written(1)).1.status, 200);
+    // An item that links to a post the user may not read keeps the link only
+    // while the update leaves it alone; a change of the object or of the type
+    // asks again.
+    site.meta = vec![
+        (1, "_menu_item_type", b"post_type"),
+        (1, "_menu_item_object", b"post"),
+        (1, "_menu_item_object_id", b"98"),
+    ];
+    let update = |body: &str| {
+        let asked = Asked::new("administrator", "POST", "/wp/v2/menu-items/1", body);
+        let served = on(&site, &asked, Outcome::Written(1)).1;
+        (served.status, text_of(&served))
+    };
+    assert_eq!(update(r#"{"title":"New"}"#).0, 200);
+    assert_eq!(update(r#"{"object_id":1}"#).0, 200);
+    for body in [r#"{"object_id":98}"#, r#"{"type":"post_type"}"#] {
+        let (status, text) = update(body);
+        assert_eq!(status, 403, "{body} {text}");
+        assert!(text.contains("rest_cannot_read_object"), "{text}");
+    }
 }
 
 /// An upload to the media collection plans its fields, refuses a parent

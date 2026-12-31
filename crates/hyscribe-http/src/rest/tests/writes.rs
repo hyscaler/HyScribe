@@ -1068,6 +1068,110 @@ async fn posts_with(id: u64) -> i64 {
     count.fetch_one(&mut saves_conn().await).await.unwrap()
 }
 
+/// The rows of the menu item `id` in `wordpress_saves`: its post's title,
+/// status, order and title attribute, its `_menu_item_*` meta and its menus.
+async fn item_rows(id: u64) -> (String, Vec<(String, String)>, Vec<u64>) {
+    let mut conn = saves_conn().await;
+    let post = concat!(
+        "SELECT CONCAT_WS('|', post_title, post_status, menu_order, post_excerpt, ",
+        "post_content) FROM wp_posts WHERE ID = ?"
+    );
+    let post = sqlx::query_scalar::<_, Vec<u8>>(post).bind(id);
+    let post = String::from_utf8(post.fetch_one(&mut conn).await.unwrap()).unwrap();
+    let meta = concat!(
+        "SELECT meta_key, CAST(meta_value AS BINARY) FROM wp_postmeta ",
+        "WHERE post_id = ? ORDER BY meta_key"
+    );
+    let meta = sqlx::query_as::<_, (String, Vec<u8>)>(meta).bind(id);
+    let meta = meta.fetch_all(&mut conn).await.unwrap();
+    let meta = meta
+        .into_iter()
+        .map(|(key, value)| (key, String::from_utf8(value).unwrap()))
+        .collect();
+    let terms = "SELECT term_taxonomy_id FROM wp_term_relationships WHERE object_id = ?";
+    let terms = sqlx::query_scalar::<_, u64>(terms).bind(id);
+    (post, meta, terms.fetch_all(&mut conn).await.unwrap())
+}
+
+/// A classic menu's item is written as the Menus screen writes it: the same
+/// rows a custom link has there, a menu that is none refused, an update
+/// keeping what it is not given, and a delete only forced, which removes
+/// the item with its meta.
+#[tokio::test(flavor = "multi_thread")]
+async fn menu_items_are_written_as_the_menus_screen_writes_them() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    fresh_with(concat!(
+        "INSERT INTO `wp_terms` VALUES (870,'Plain','plain',0);\n",
+        "INSERT INTO `wp_term_taxonomy` VALUES (870,870,'nav_menu','',0,0);\n",
+    ))
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = saves_site(dir.path()).await;
+    let items_left = || async {
+        let sql = "SELECT COUNT(*) FROM wp_posts WHERE post_type = 'nav_menu_item'";
+        let left = sqlx::query_scalar::<_, i64>(sql);
+        left.fetch_one(&mut saves_conn().await).await.unwrap()
+    };
+    // A menu that is none is `invalid_menu_id`, before anything is written.
+    let base = "/?rest_route=/wp/v2/menu-items&title=Home&url=http://example.org/";
+    let (status, text) = as_administrator(&site, "POST", &format!("{base}&menus=999")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
+    assert!(text.contains("invalid_menu_id"), "{text}");
+    assert_eq!(items_left().await, 0);
+    let create = format!("{base}&menus=870&target=_blank&attr_title=Tip");
+    let (status, text) = as_administrator(&site, "POST", &create).await;
+    assert_eq!(status, StatusCode::CREATED, "{text}");
+    let id = "SELECT ID FROM wp_posts WHERE post_type = 'nav_menu_item'";
+    let id = sqlx::query_scalar::<_, u64>(id);
+    let id = id.fetch_one(&mut saves_conn().await).await.unwrap();
+    let (post, meta, menus) = item_rows(id).await;
+    assert_eq!(post, "Home|publish|1|Tip|");
+    let meta: Vec<_> = meta.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let object_id = id.to_string();
+    assert_eq!(
+        meta,
+        [
+            ("_menu_item_classes", r#"a:1:{i:0;s:0:"";}"#),
+            ("_menu_item_menu_item_parent", "0"),
+            ("_menu_item_object", "custom"),
+            ("_menu_item_object_id", object_id.as_str()),
+            ("_menu_item_target", "_blank"),
+            ("_menu_item_type", "custom"),
+            ("_menu_item_url", "http://example.org/"),
+            ("_menu_item_xfn", ""),
+        ]
+    );
+    assert_eq!(menus, [870]);
+    let title = r#""title":{"raw":"Home","rendered":"Home"}"#;
+    assert!(text.contains(title), "{text}");
+    // An update changes only what it is given, and keeps the menu.
+    let update = format!("/?rest_route=/wp/v2/menu-items/{id}&title=Renamed");
+    let (status, text) = as_administrator(&site, "POST", &update).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let (post, meta, menus) = item_rows(id).await;
+    assert_eq!(post, "Renamed|publish|1|Tip|");
+    assert_eq!(menus, [870]);
+    assert!(meta.contains(&("_menu_item_target".into(), "_blank".into())));
+    assert!(meta.contains(&("_menu_item_url".into(), "http://example.org/".into())));
+    // Menu items have no Trash.
+    let delete = format!("/?rest_route=/wp/v2/menu-items/{id}");
+    let (status, text) = as_administrator(&site, "DELETE", &delete).await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{text}");
+    assert!(text.contains("rest_trash_not_supported"), "{text}");
+    assert_eq!(items_left().await, 1);
+    let forced = format!("{delete}&force=true");
+    let (status, text) = as_administrator(&site, "DELETE", &forced).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(
+        text.starts_with(r#"{"deleted":true,"previous":{"#),
+        "{text}"
+    );
+    assert_eq!(items_left().await, 0);
+    let left = "SELECT COUNT(*) FROM wp_postmeta WHERE post_id = ?";
+    let left = sqlx::query_scalar::<_, i64>(left).bind(id);
+    assert_eq!(left.fetch_one(&mut saves_conn().await).await.unwrap(), 0);
+}
+
 /// A media delete's files go once its rows are committed, those of the
 /// attachment and not a link out of its folder or another file; without an
 /// uploads folder it is not ported and writes nothing; and with MEDIA_TRASH
@@ -1147,10 +1251,10 @@ async fn batches_match_php() {
         .lines()
         .filter(|line| who.iter().any(|who| line.starts_with(who)))
         .collect();
-    assert_eq!(
-        writes_match_php(&golden.join("\n"), "", &[]).await,
-        (3 * 28, 3)
-    );
+    // The menu items' create the golden marks `refused` is ported now: it
+    // is answered as PHP answers it.
+    let golden = golden.join("\n").replace("refused", "ported");
+    assert_eq!(writes_match_php(&golden, "", &[]).await, (3 * 28, 0));
 }
 
 /// The default install's sidebars and widgets, which PHP stores as it reads

@@ -46,15 +46,15 @@ const TITLE: &Properties = &[("raw", &["edit"]), ("rendered", ALL)];
 
 /// A menu item set up: what it links to and how it shows.
 #[derive(Default)]
-struct Item {
-    kind: Vec<u8>,
-    object: Vec<u8>,
-    object_id: Vec<u8>,
+pub(super) struct Item {
+    pub(super) kind: Vec<u8>,
+    pub(super) object: Vec<u8>,
+    pub(super) object_id: Vec<u8>,
     type_label: Vec<u8>,
-    /// Not set where an archive's post type is not registered.
-    title: Option<Vec<u8>>,
+    /// Empty where an archive's post type is not registered.
+    pub(super) title: Option<Vec<u8>>,
     /// `false` where there is no link.
-    url: Option<Vec<u8>>,
+    pub(super) url: Option<Vec<u8>>,
     invalid: bool,
 }
 
@@ -109,6 +109,11 @@ fn type_labels(context: &Context, name: &str) -> Option<Labels> {
     })
 }
 
+/// Whether `get_post_type_object( $name )` finds a type.
+pub(super) fn type_exists(context: &Context, name: &str) -> bool {
+    type_labels(context, name).is_some()
+}
+
 /// `get_taxonomy( $name )->labels->singular_name`, none for a taxonomy not
 /// registered.
 fn taxonomy_label(context: &Context, name: &str) -> Option<Vec<u8>> {
@@ -127,13 +132,24 @@ fn taxonomy_label(context: &Context, name: &str) -> Option<Vec<u8>> {
 }
 
 /// A post meta value as text, `''` when not stored.
-fn stored(context: &Context, post: &Post, key: &str) -> Vec<u8> {
+pub(super) fn stored(context: &Context, post: &Post, key: &str) -> Vec<u8> {
     context.site.post_meta(post.id, key).unwrap_or_default()
+}
+
+/// What the filters of an item's description and title attribute leave of
+/// `text`.
+pub(super) fn filtered(text: &[u8]) -> Vec<u8> {
+    strip_tags(&wptexturize(text, &CORE_SHORTCODE_TAGS))
+}
+
+/// The item's `description`: its content trimmed and filtered.
+pub(super) fn description(post: &Post) -> Vec<u8> {
+    filtered(&wp_trim_words(&post.content, 200, b"&hellip;"))
 }
 
 /// `wp_setup_nav_menu_item()` of a `nav_menu_item` post, without the post
 /// states only the admin loads.
-fn setup(context: &Context, post: &Post) -> Item {
+pub(super) fn setup(context: &Context, post: &Post) -> Item {
     let mut item = Item {
         kind: stored(context, post, "_menu_item_type"),
         object: stored(context, post, "_menu_item_object"),
@@ -181,6 +197,9 @@ fn setup(context: &Context, post: &Post) -> Item {
         b"post_type_archive" => {
             item.type_label = b"Post Type Archive".to_vec();
             item.url = hyscribe_render::post_type_archive_url(context.site.reads(), &object);
+            // Where the type is gone `wp_setup_nav_menu_item()` leaves `title`
+            // unset, which the post reads as the empty meta value `''`.
+            item.title = Some(Vec::new());
             match type_labels(context, &object) {
                 Some(labels) => {
                     let own = &post.title;
@@ -238,7 +257,6 @@ pub(super) fn prepare(context: &Context, params: &Params, post: &Post) -> Respon
         let parts = crate::fields::filter_by_context(parts.collect(), TITLE, &shown);
         Value::Array(parts)
     };
-    let filtered = |text: &[u8]| strip_tags(&wptexturize(text, &CORE_SHORTCODE_TAGS));
     let classes = || match meta(context, post.id, "_menu_item_classes") {
         Some(Value::Array(classes)) => Value::Array(classes),
         found => list(vec![found.unwrap_or_else(|| text(""))]),
@@ -260,9 +278,7 @@ pub(super) fn prepare(context: &Context, params: &Params, post: &Post) -> Respon
         ("status", &|| text(post.status.clone())),
         ("url", &|| item.url.clone().map_or(Value::Bool(false), text)),
         ("attr_title", &|| text(filtered(&post.excerpt))),
-        ("description", &|| {
-            text(filtered(&wp_trim_words(&post.content, 200, b"&hellip;")))
-        }),
+        ("description", &|| text(description(post))),
         ("type", &|| text(item.kind.clone())),
         ("type_label", &|| text(item.type_label.clone())),
         ("object", &|| text(item.object.clone())),

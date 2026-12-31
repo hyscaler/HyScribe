@@ -15,14 +15,15 @@ use hyscribe_phpser::{addslashes, wp_slash};
 use hyscribe_render::date::Zone;
 use hyscribe_rest::MetaWrite;
 use hyscribe_rest::{
-    Answer, CommentSave, Outcome, Pending, Plan, Preferences, Request, Save, Served, Setting,
-    SettingsSave, TermSave, UserSave,
+    Answer, CommentSave, MenuSave, Outcome, Pending, Plan, Preferences, Request, Save, Served,
+    Setting, SettingsSave, TermSave, UserSave,
 };
 use hyscribe_write::Error;
 use hyscribe_write::comments::{
     CommentEdit, Commenter, Moderation, NewComment, allow_and_insert_comment, delete_comment,
     insert_note, moderate, spam_comment, trash_comment, update_comment,
 };
+use hyscribe_write::menus::{MenuError, MenuItem, wp_update_nav_menu_item};
 use hyscribe_write::options::{
     add_metadata, add_option, delete_metadata, delete_option, get_option, sanitize_update,
     update_metadata, update_option,
@@ -310,6 +311,7 @@ async fn written(
                 _ => autosaved(write, save, slug, (ctx, own)).await,
             }
         }
+        hyscribe_rest::Write::MenuItem(save) => menu_item_saved(write, save, ctx).await,
         hyscribe_rest::Write::Trash(id) => {
             let trashed = removed(write, acting, (*id, Removal::Trash)).await?;
             Ok(done(trashed, *id))
@@ -367,6 +369,57 @@ async fn written(
                 insert_navigation(write, ctx, fields).await?,
             ))
         }
+    }
+}
+
+/// A classic menu's item from `wp_update_nav_menu_item()` on, without its
+/// after hooks, which the controller fires at the end with
+/// `wp_after_insert_post()`; PHP's errors of the item and the menu are
+/// answered.
+async fn menu_item_saved(
+    write: &mut Write<'_>,
+    save: &MenuSave,
+    ctx: &Context,
+) -> Result<Outcome, Error> {
+    let number = |number: i64| Value::Int(number);
+    let item = MenuItem {
+        db_id: number(save.id.cast_signed()),
+        object_id: number(save.object_id),
+        object: save.object.clone(),
+        parent_id: number(save.parent),
+        position: number(save.position),
+        kind: save.kind.clone(),
+        title: save.title.clone(),
+        url: save.url.clone(),
+        description: save.description.clone(),
+        attr_title: save.attr_title.clone(),
+        target: save.target.clone(),
+        classes: save.classes.clone(),
+        xfn: save.xfn.clone(),
+        publish: save.publish,
+        draft: !save.publish,
+    };
+    let before = match save.id {
+        0 => None,
+        id => write.post(id).await?,
+    };
+    let at = (save.menu, save.id.cast_signed());
+    let failed = |code, message: &str| Ok(Outcome::Failed(code, message.into(), 400));
+    match wp_update_nav_menu_item(write, ctx, at, &item).await {
+        Ok(id) => {
+            wp_after_insert_post(write, ctx, (id, before.as_ref()), None).await?;
+            Ok(Outcome::Written(id))
+        }
+        Err(MenuError::NotAnItem) => failed(
+            "update_nav_menu_item_failed",
+            "The given object ID is not that of a menu item.",
+        ),
+        Err(MenuError::InvalidMenu) => failed("invalid_menu_id", "Invalid menu ID."),
+        Err(MenuError::Write(Error::InvalidText(last_error))) => {
+            Ok(Outcome::InvalidText(last_error))
+        }
+        Err(MenuError::Write(err)) => Err(err),
+        Err(_) => Err(Error::Unported("an error of the menu's term")),
     }
 }
 

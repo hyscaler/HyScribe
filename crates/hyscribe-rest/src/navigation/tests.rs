@@ -155,9 +155,10 @@ fn menu_items_of_archives_and_hidden_objects() {
     let item = item_json(content, 883, fields);
     assert_eq!(text(&item, &["title", "raw"]), "Own");
     let item = item_json(content, 884, fields);
+    // `title` is never set on the item, and the post reads it as `''`.
     assert_eq!(
         item.get_path(&["title", "raw"]),
-        Some(&hyscribe_phpser::Value::Null)
+        Some(&hyscribe_phpser::Value::String(Vec::new()))
     );
     assert_eq!(text(&item, &["title", "rendered"]), "");
     assert_eq!(

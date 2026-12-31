@@ -148,8 +148,13 @@ impl Site for Oracle {
         let denied = |cap: &str| self.deny.contains(&cap);
         user != 0 && !denied(cap) && User::load(self, "wp_", user).has_cap(self, cap, args)
     }
-    fn terms(&self, _: &TermQuery) -> Vec<Term> {
-        Vec::new()
+    /// The terms a query names by `include` that the fixture's posts have in
+    /// its taxonomy; no other query is answered.
+    fn terms(&self, query: &TermQuery) -> Vec<Term> {
+        let named = query.include.iter();
+        named
+            .filter_map(|id| self.fixture.term(*id, &query.taxonomy))
+            .collect()
     }
     fn count_terms(&self, _: &TermQuery) -> u64 {
         0
@@ -390,11 +395,6 @@ fn writes_and_unported_arguments_answer_501() {
     let requests = [
         ("administrator", "POST", "/?rest_route=/wp/v2/posts"),
         ("administrator", "PUT", "/?rest_route=/wp/v2/posts/1"),
-        (
-            "visitor",
-            "DELETE",
-            "/?rest_route=/wp/v2/menu-items/1&force=1",
-        ),
         ("visitor", "POST", "/?rest_route=/wp/v2/categories&meta=x"),
     ];
     for (who, method, target) in requests {

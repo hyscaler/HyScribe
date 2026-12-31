@@ -71,6 +71,7 @@ pub use comments::supports_notes;
 pub use comments::write::CommentSave;
 pub use editor::patterns::{is_core_pattern, is_core_pattern_category};
 pub use plugins::{PluginRoute, settable};
+pub use posts::menu_write::MenuSave;
 pub use posts::meta::MetaWrite;
 pub use posts::write::{Edit, Modifier, Outcome, Plan, Save, Upload, Write};
 pub use request::is_json_media_type;

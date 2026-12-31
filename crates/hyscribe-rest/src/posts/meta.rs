@@ -87,10 +87,10 @@ fn filtered(context: &Context, footnotes: &[u8]) -> Result<Vec<u8>, RestError> {
 /// The errors `update_value()` gathers, by code as `WP_Error` keeps them:
 /// each with its messages and every data it was given.
 #[derive(Default)]
-struct Errors(Vec<(&'static str, Vec<String>, Vec<Value>)>);
+pub(super) struct Errors(Vec<(&'static str, Vec<String>, Vec<Value>)>);
 
 impl Errors {
-    fn add(&mut self, code: &'static str, message: String, data: Vec<Value>) {
+    pub(super) fn add(&mut self, code: &'static str, message: String, data: Vec<Value>) {
         match self.0.iter_mut().find(|(known, ..)| *known == code) {
             Some((_, messages, all)) => {
                 messages.push(message);
@@ -101,7 +101,7 @@ impl Errors {
     }
 
     /// `rest_convert_error_to_response()`, where there is an error.
-    fn into_response(self) -> Option<Response> {
+    pub(super) fn into_response(self) -> Option<Response> {
         let first = self.0.first().map(|(.., data)| &data[..]);
         let statuses = first.unwrap_or_default().iter();
         let status = statuses

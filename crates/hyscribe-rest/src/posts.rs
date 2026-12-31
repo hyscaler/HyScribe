@@ -8,6 +8,7 @@
 
 pub(crate) mod args;
 mod menu_items;
+pub(crate) mod menu_write;
 pub(crate) mod meta;
 pub(crate) mod prepare;
 mod tax;
@@ -598,6 +599,11 @@ pub(crate) fn own_route(regex: &str) -> Option<(Kind, bool)> {
 /// The endpoints of a type's collection, or of its single items; each
 /// finds its type from the route.
 pub(crate) fn type_endpoints(kind: Kind, single: bool) -> Vec<Endpoint> {
+    // A menu item's save has arguments of its own, which differ for a create.
+    let saves = |creating| match kind {
+        Kind::MenuItem => menu_write::save_args(creating),
+        _ => args::save(kind),
+    };
     if !single {
         return vec![
             Endpoint {
@@ -606,7 +612,7 @@ pub(crate) fn type_endpoints(kind: Kind, single: bool) -> Vec<Endpoint> {
                 callback: Some(|c, p| items(c, p, Kind::of(p.route)?)),
             },
             Endpoint {
-                args: args::save(kind),
+                args: saves(true),
                 permission: |c, p| create_permission(c, p, Kind::of(p.route)?),
                 callback: None,
             },
@@ -617,7 +623,7 @@ pub(crate) fn type_endpoints(kind: Kind, single: bool) -> Vec<Endpoint> {
         permission,
         callback: None,
     };
-    let delete = if kind.writes() {
+    let delete = if kind.writes() || kind == Kind::MenuItem {
         args::delete()
     } else {
         vec![args::id()]
@@ -628,7 +634,7 @@ pub(crate) fn type_endpoints(kind: Kind, single: bool) -> Vec<Endpoint> {
             permission: |c, p| item_permission(c, p, Kind::of(p.route)?),
             callback: Some(|c, p| item(c, p, Kind::of(p.route)?)),
         },
-        write([vec![args::id()], args::save(kind)].concat(), |c, p| {
+        write([vec![args::id()], saves(false)].concat(), |c, p| {
             update_permission(c, p, Kind::of(p.route)?)
         }),
         write(delete, |c, p| delete_permission(c, p, Kind::of(p.route)?)),
@@ -720,6 +726,9 @@ fn create_permission(context: &Context, params: &Params, kind: Kind) -> Result<(
     }
     if kind == Kind::Attachment {
         crate::media::create_permission(context, params)?;
+    }
+    if kind == Kind::MenuItem {
+        menu_write::may_link(context, params, None)?;
     }
     Ok(())
 }
@@ -817,6 +826,9 @@ pub(crate) fn update_permission(
     if !can_assign_terms(context, params, kind) {
         let message = "Sorry, you are not allowed to assign the provided terms.";
         return Err(context.forbidden("rest_cannot_assign_term", message));
+    }
+    if kind == Kind::MenuItem {
+        menu_write::may_link(context, params, Some(&post))?;
     }
     Ok(())
 }

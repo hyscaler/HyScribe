@@ -16,6 +16,8 @@ Last updated: 2026-12-31
 
 **Bounds on what a request hands to an extension (2026-12-26).** A form, a query, a file or a callback's arguments larger than an extension's memory and time limits leave room for is an error it can handle, and no fault. A fault in a visitor's request ends the extension's part of it, is counted on the Plugins screen and never disables the extension (ADR 0022, proposed).
 
+**v0.2.15 (2026-12-31).** Settings, General opens on a site with a Site Icon, and an attachment without a stored file size no longer refuses its edit screen and the media lists. Nothing else changed since v0.2.14.
+
 **v0.2.14 (2026-12-31).** The block editor works while a theme package is active, the Navigation Menu widget prints its menu, blocks under a classic theme take the theme's layout and their own styles, and a plugin's block types are in REST, the block renderer and the editors. Nothing else changed since v0.2.13.
 
 **v0.2.13 (2026-12-29).** A security release: the lists of one REST read hold at most 5,000 items together and are read in linear time. Nothing else changed since v0.2.12.
@@ -388,7 +390,7 @@ Done 2026-12-05: the Edit link of `core/comment-edit-link` for those who may edi
 
 Done 2026-12-02 and 2026-12-03 (ADR 0025 amendment): extensions' SQL reads and writes of the options, meta tables and users as row scoped tables limited to their grants, secrets in no scope, the scopes filtering before an extension's expressions, writes to core tables as granted; checked on the fixture over MariaDB and MySQL.
 
-Done 2026-12-02: v0.2.0 and v0.2.1 released; 2026-12-04: v0.2.2; 2026-12-05: v0.2.3; 2026-12-08: v0.2.4; 2026-12-10: v0.2.5; 2026-12-14: v0.2.6; 2026-12-17: v0.2.7; 2026-12-18: v0.2.8; 2026-12-25: v0.2.9 and v0.2.10; 2026-12-27: v0.2.11; 2026-12-29: v0.2.12 and v0.2.13; 2026-12-31: v0.2.14 (see Current phase).
+Done 2026-12-02: v0.2.0 and v0.2.1 released; 2026-12-04: v0.2.2; 2026-12-05: v0.2.3; 2026-12-08: v0.2.4; 2026-12-10: v0.2.5; 2026-12-14: v0.2.6; 2026-12-17: v0.2.7; 2026-12-18: v0.2.8; 2026-12-25: v0.2.9 and v0.2.10; 2026-12-27: v0.2.11; 2026-12-29: v0.2.12 and v0.2.13; 2026-12-31: v0.2.14 and v0.2.15 (see Current phase).
 
 Done 2026-12-02: MySQL 8.4 tested as MariaDB's equal. `HYSCRIBE_DB_ENGINE=mysql` makes `db.sh` start MySQL 8.4 with the same fixtures; CI runs the whole suite over each engine in parallel. Fixed on the way: integer columns decoded by the server's own type with range checks (the posts list failed on MySQL), TLS when the server offers it (a fresh MySQL 8.4 refused the login), with `DB_SSL_MODE` and `DB_SSL_CA` to require it or check the certificate, the extension statements' kill on MySQL, the `dbDelta()` golden recorded over MySQL too. Next: PHP goldens over MySQL for the tests whose answers depend on how the engine breaks ties.
 

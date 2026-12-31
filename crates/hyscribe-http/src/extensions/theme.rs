@@ -627,6 +627,11 @@ const MOST_BLOCK_STYLES: usize = 256;
 /// theme but for the last.
 const STYLED: [&str; 3] = ["inline_style", "style_handle", "style_data"];
 
+/// The most of the theme's editor styles the block editor is given, and
+/// their most bytes together.
+const EDITOR_STYLES: usize = 256;
+const EDITOR_STYLE_BYTES: usize = 4 << 20;
+
 /// The most patterns, and the most pattern categories, a request's theme
 /// registers.
 const MOST_PATTERNS: usize = 256;
@@ -1009,7 +1014,8 @@ impl Theme {
     /// named, where the theme supports `editor-styles`: each file of the
     /// theme or its parent that exists, with its contents and its address
     /// under `site_url`. An address of another site is not fetched, so it
-    /// adds none.
+    /// adds none. The first that would take them past
+    /// [`EDITOR_STYLE_BYTES`] and those after it are left out.
     pub(crate) fn editor_styles(&self, site_url: &str) -> Vec<(Vec<u8>, String)> {
         let state = lock(&self.0);
         let Some(root) = state.folder.as_ref() else {
@@ -1017,17 +1023,24 @@ impl Theme {
         };
         let supported = state.supports.iter().any(|known| known == "editor-styles");
         let styles = state.editor_styles.iter().filter(|_| supported);
-        let found = styles.filter_map(|style| {
+        let mut room = EDITOR_STYLE_BYTES;
+        let mut found = Vec::new();
+        for style in styles {
             let (folder, slug) = asset_place(&state, &state.themes[0], style);
             let at = root.join(slug).join("public").join(style);
-            let limit = hyscribe_ext::MAX_PUBLIC_FILE as u64;
-            let css = hyscribe_ext::installed::read_at_most(&at, limit).ok()?;
-            Some((
+            let Ok(css) = hyscribe_ext::installed::read_at_most(&at, room as u64) else {
+                continue;
+            };
+            let Some(left) = room.checked_sub(css.len()) else {
+                break;
+            };
+            room = left;
+            found.push((
                 css,
                 format!("{site_url}/wp-content/{folder}/{slug}/{style}"),
-            ))
-        });
-        found.collect()
+            ));
+        }
+        found
     }
 
     /// `register_block_style( $block, $properties )`: a style of a name
@@ -1379,12 +1392,34 @@ impl Theme {
             if post_status(reading, &post) != "publish" || !post.password.is_empty() {
                 return Err(Unread::Hidden(format!("a visitor does not see post {id}")));
             }
-            let request = Request::default();
-            let theme = crate::ThemeNow::new(site, reading);
-            let mut rendering = Rendering::new(theme.theme(), reading, &request);
-            let rendered = kept(|| rendering.the_content(&post));
-            Ok(Some(rendered))
+            Ok(Some(self.render_more((site, reading), |rendering| {
+                rendering.the_content(&post)
+            })))
         })
+    }
+
+    /// What `render` prints for an extension's call, `$post` kept; on a
+    /// classic theme's page it is one more of the page's contents.
+    fn render_more<T>(
+        &self,
+        (site, reading): (&Site, &Reads<'_>),
+        render: impl FnOnce(&mut Rendering<'_>) -> T,
+    ) -> T {
+        let page = lock(&self.0).page.clone();
+        let of = page
+            .as_deref()
+            .and_then(|page| Some((page, page.head.as_ref()?)));
+        let request = Request::default();
+        let theme = crate::ThemeNow::new(site, reading);
+        let mut rendering = Rendering::new(theme.theme(), reading, &request);
+        if let Some((page, (global, _))) = of {
+            lock(&page.progress).classic.resume(&mut rendering, global);
+        }
+        let printed = kept(|| render(&mut rendering));
+        if let Some((page, _)) = of {
+            lock(&page.progress).classic.keep(&rendering);
+        }
+        printed
     }
 
     /// `do_shortcode( $content )` as a REST request renders it, for a
@@ -1396,10 +1431,9 @@ impl Theme {
             until: Instant::now() + left,
         };
         self.reading(|site, reading| {
-            let request = Request::default();
-            let theme = crate::ThemeNow::new(site, reading);
-            let mut rendering = Rendering::new(theme.theme(), reading, &request);
-            let expanded = kept(|| rendering.do_shortcode(content, bounds));
+            let expanded = self.render_more((site, reading), |rendering| {
+                rendering.do_shortcode(content, bounds)
+            });
             expanded.map_err(str::to_owned).map_err(Unread::Failed)
         })
     }
@@ -1411,10 +1445,9 @@ impl Theme {
             until: Instant::now() + left,
         };
         self.reading(|site, reading| {
-            let request = Request::default();
-            let theme = crate::ThemeNow::new(site, reading);
-            let mut rendering = Rendering::new(theme.theme(), reading, &request);
-            let html = kept(|| rendering.do_blocks(content, bounds));
+            let html = self.render_more((site, reading), |rendering| {
+                rendering.do_blocks(content, bounds)
+            });
             html.map_err(str::to_owned).map_err(Unread::Failed)
         })
     }
@@ -1801,7 +1834,9 @@ impl Theme {
             }
             ThemeCall::EditorStyle(files) => {
                 self.support("editor-style");
-                lock(&self.0).editor_styles.extend(files.iter().cloned());
+                let named = &mut lock(&self.0).editor_styles;
+                let room = EDITOR_STYLES.saturating_sub(named.len());
+                named.extend(files.iter().take(room).cloned());
                 Ok(Value::Null)
             }
             ThemeCall::BlockStyle(block, properties) => {
@@ -2146,7 +2181,6 @@ impl Theme {
                 supports: &supported,
                 menus: &menus,
                 sidebars: &sidebars,
-                theme_json: shared.head.as_ref().is_some_and(|(g, _)| !g.base_layout()),
                 global: shared.head.as_ref().map(|(global, _)| &**global),
                 has_template: &has_template,
                 custom_background: &background,

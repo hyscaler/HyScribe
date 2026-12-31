@@ -72,7 +72,6 @@ fn on_page<R>(
         supports: &|feature| html5 && feature == "html5/comment-list",
         menus: &[],
         sidebars: &[],
-        theme_json: true,
         global: None,
         has_template: &|_| false,
         custom_background: &|| Ok(false),

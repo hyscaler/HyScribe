@@ -610,18 +610,44 @@ async fn the_widgets_are_read_and_written_as_php() {
     assert_eq!(response.status(), 501);
 }
 
-/// A page template without `Template Post Type` is for pages.
+/// A template file is a page template once it names itself one, for pages
+/// unless it says otherwise.
 #[test]
-fn a_page_template_is_for_pages_unless_it_says() {
-    let of = |types: &[&str]| {
-        crate::template_types(&hyscribe_ext::TemplateFile {
+fn a_template_file_is_for_pages_unless_it_says_otherwise() {
+    let template = |name: Option<&str>, types: &[&str]| {
+        crate::page_template(&hyscribe_ext::TemplateFile {
             file: "wide.php".into(),
-            name: Some("Wide".into()),
-            post_types: types.iter().map(|name| (*name).into()).collect(),
+            name: name.map(Into::into),
+            post_types: types.iter().map(|name| name.to_string()).collect(),
         })
     };
-    assert_eq!(of(&[]), ["page"]);
-    assert_eq!(of(&["post", "ext_item"]), ["post", "ext_item"]);
+    let wide = |types: &[&str]| {
+        let types = types.iter().map(|name| name.to_string()).collect();
+        Some(("wide.php".to_string(), "Wide".to_string(), types))
+    };
+    assert_eq!(template(None, &["post"]), None);
+    assert_eq!(template(Some("Wide"), &[]), wide(&["page"]));
+    assert_eq!(
+        template(Some("Wide"), &["post", "own"]),
+        wide(&["post", "own"])
+    );
+}
+
+/// A theme's post formats are the known ones of its first `post-formats`
+/// argument: none without that support or without an argument.
+#[test]
+fn a_theme_s_post_formats_are_the_known_ones_it_lists() {
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let feature = |args: Vec<(Key, Value)>| vec![("post-formats".to_string(), Value::Array(args))];
+    let listed = Value::Array(vec![
+        (Key::Int(0), text("aside")),
+        (Key::Int(1), text("own")),
+        (Key::Int(2), text("link")),
+    ]);
+    let features = feature(vec![(Key::Int(0), listed)]);
+    assert_eq!(crate::supported_formats(&features), ["aside", "link"]);
+    assert!(crate::supported_formats(&feature(Vec::new())).is_empty());
+    assert!(crate::supported_formats(&[]).is_empty());
 }
 
 /// The style variations are the JSON files of `styles` and its folders, by
@@ -820,6 +846,100 @@ async fn the_site_editor_redirects_and_refuses_as_php() {
     assert_eq!(seen, 6 * 19);
 }
 
+/// `site` with its sessions in `dir`, writing to `wordpress_saves`.
+async fn writing(dir: &std::path::Path, site: Site) -> Arc<Site> {
+    let writer = hyscribe_db::Writer::open(&saves(), hyscribe_config::Mode::Primary).await;
+    let site = crate::admin::tests::salted(site)
+        .with_sessions(hyscribe_auth::sessions::Sessions::new(dir))
+        .with_writer(writer.unwrap());
+    Arc::new(site)
+}
+
+/// The editor's screens for a post of the author's and for a page, and the
+/// route they preload.
+const SCREENS: [&str; 4] = [
+    "/hs-admin/post-new",
+    "/hs-admin/post?post=951&action=edit",
+    "/hs-admin/post-new?post_type=page",
+    "/?rest_route=/wp/v2/themes&context=edit&status=active",
+];
+
+/// A post of the author's, 951.
+const AUTHOR_S: &str = "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, \
+    post_content, post_title, post_excerpt, post_status, post_name, to_ping, pinged, \
+    post_modified, post_modified_gmt, post_content_filtered, guid, post_type) VALUES \
+    (951, 702, '2026-11-02 10:00:00', '2026-11-02 10:00:00', 'x', 'Own', '', 'publish', 'own', \
+    '', '', '2026-11-02 10:00:00', '2026-11-02 10:00:00', '', '', 'post');\n";
+
+/// The statuses of [`SCREENS`] for the role `role`, the last one's lock of
+/// the post gone.
+async fn statuses(site: &Arc<Site>, role: &str) -> [u16; 4] {
+    let unlock = "DELETE FROM wp_postmeta WHERE post_id = 951 AND meta_key = '_edit_lock'";
+    let unlocked = sqlx::query(unlock).execute(&mut saves_conn().await).await;
+    unlocked.unwrap();
+    let cookies = crate::tests::comment_form::cookies(site, role).await;
+    let mut found = [0; 4];
+    let mut nonce = String::new();
+    for (status, uri) in found.iter_mut().zip(SCREENS) {
+        let uri = match uri.starts_with("/?") {
+            true => format!("{uri}&_wpnonce={nonce}"),
+            false => uri.to_string(),
+        };
+        let (answered, page) = asked(site, &uri, &cookies, None).await;
+        let made = page.split_once("createNonceMiddleware( \"");
+        if let Some((_, made)) = made {
+            nonce = made.split('"').next().unwrap().to_string();
+        }
+        *status = answered;
+    }
+    found
+}
+
+/// A theme without a `theme.json` and no plugins: the editor opens for each
+/// role that may write, a new page only for one that may make pages.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_block_editor_opens_for_each_role() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = installed(dir.path(), "hs-plain", AUTHOR_S).await;
+    let site = writing(dir.path(), site).await;
+    assert_eq!(statuses(&site, "administrator").await, [200; 4]);
+    assert_eq!(statuses(&site, "editor").await, [200; 4]);
+    assert_eq!(statuses(&site, "author").await, [200, 200, 403, 200]);
+}
+
+/// A package whose parent is an embedded theme does not run, so its site is
+/// one whose theme is missing, whose editor opens with the default theme's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_package_child_of_an_embedded_theme_is_a_missing_theme() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path());
+    let themes = dir.path().join("themes");
+    let kid = themes.join("kid");
+    std::fs::create_dir_all(kid.join("public")).unwrap();
+    let style = "/*\nTheme Name: Kid\nTemplate: twentytwentyfive\n*/";
+    std::fs::write(kid.join("public/style.css"), style).unwrap();
+    let manifest = std::fs::read_to_string(themes.join("hs-plain/hyscribe.ext.toml")).unwrap();
+    let manifest = manifest.replace("\"hs-plain\"", "\"kid\"");
+    std::fs::write(kid.join(hyscribe_ext::manifest::FILE), manifest).unwrap();
+    let component = hyscribe_ext::hyx::COMPONENT;
+    std::fs::copy(themes.join("hs-plain").join(component), kid.join(component)).unwrap();
+    assert!(hyscribe_ext::installed::theme(&themes, "kid", "twentytwentyfive").is_none());
+    for slug in ["kid", "gone"] {
+        fresh_with(&format!(
+            "UPDATE wp_options SET option_value = '{slug}' WHERE option_name = 'stylesheet';\n{AUTHOR_S}"
+        ))
+        .await;
+        let db = hyscribe_db::Db::connect(&saves()).await.unwrap();
+        let home = Some("http://127.0.0.1:8081".to_string());
+        let site = Site::load(db, home.clone(), home).await.unwrap();
+        let site = site.with_extensions(&dir.path().join("plugins"), &themes);
+        let site = writing(dir.path(), site).await;
+        assert_eq!(statuses(&site, "administrator").await, [200; 4], "{slug}");
+    }
+}
+
 /// Over HTTP with each package active: both screens of the block editor and
 /// the route they preload, a post saved with a page template of the theme,
 /// a page autosaved and previewed, and the site editor, whose first view
@@ -829,12 +949,7 @@ async fn the_block_editor_opens_and_saves_under_a_package() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     for theme in ["hs-plain", "hs-json", "hs-json-child"] {
         let dir = tempfile::tempdir().unwrap();
-        let site = installed(dir.path(), theme, "").await;
-        let writer = hyscribe_db::Writer::open(&saves(), hyscribe_config::Mode::Primary).await;
-        let site = crate::admin::tests::salted(site)
-            .with_sessions(hyscribe_auth::sessions::Sessions::new(dir.path()))
-            .with_writer(writer.unwrap());
-        let site = Arc::new(site);
+        let site = writing(dir.path(), installed(dir.path(), theme, "").await).await;
         let cookies = crate::admin::tests::administrator_s(&site).await;
         let posts =
             format!("SELECT COUNT(*) FROM wp_posts WHERE post_name = 'wp-global-styles-{theme}'");

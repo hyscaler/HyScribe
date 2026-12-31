@@ -22,15 +22,15 @@ use crate::widgets::Placed;
 
 /// The rendering of one REST request.
 pub struct Rendering<'a> {
-    renderer: Renderer<'a>,
+    pub(crate) renderer: Renderer<'a>,
 }
 
 impl<'a> Rendering<'a> {
     /// A request's rendering; `request` gives its URI and query.
     pub fn new(theme: &'a Theme, site: &'a dyn Site, request: &'a Request) -> Rendering<'a> {
-        let mut renderer = Renderer::new(theme, site, request);
-        renderer.without_theme_json = !theme.has_theme_json();
-        Rendering { renderer }
+        Rendering {
+            renderer: Renderer::new(theme, site, request),
+        }
     }
 
     /// Asks for the passwords `passwords` says from here on.

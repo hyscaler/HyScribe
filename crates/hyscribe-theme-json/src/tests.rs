@@ -233,6 +233,8 @@ fn a_theme_disables_the_layout_styles() {
         assert!(css.contains(":where(body) { margin: 0; }"));
         assert!(css.contains(".wp-site-blocks > .alignleft"));
     }
+    // A caller tells the themes apart by these features.
+    assert!(resolver::THEME_SUPPORTS.contains(&"disable-layout-styles"));
 }
 
 /// The admin's stylesheet of a theme without a `theme.json` has no

@@ -26,7 +26,6 @@ fn view<R>(
         supports: &|_| false,
         menus: &[],
         sidebars: &[],
-        theme_json: false,
         global: None,
         has_template: &|_| false,
         custom_background: &|| Ok(false),

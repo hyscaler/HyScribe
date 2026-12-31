@@ -243,6 +243,7 @@ For the Twenty Twenty-One port, with no change to the WIT:
 - The REST API and hs-admin read the active package as they read a built-in theme: its headers from `public/style.css`, its features from the calls its setup made in the request, its page templates from the template files it lists, its style variations from `public/styles/` (at most 200 files of 1 MiB each, links not followed) and its global styles from its `theme.json` or its supports. Its block styles are those its `register_block_style()` calls registered in the request, in place of the built-in theme's. It has no templates
 - `wp/v2/themes` lists the packages of `hyscribe/themes/` in the order of their folders, a child whose parent is missing left out. An inactive package is read from its files alone: its component does not run
 - An administrator's first view of the editor stores the theme's `wp_global_styles` post, as PHP 7.2 does for a classic theme too
+- The files `add_editor_style()` named reach the editor where the theme supports `editor-styles`, at most 256 files and 4 MiB together; its menu locations are on `wp/v2/menu-locations`
 - Hybrid classic themes, with block template files of their own, are outside this decision
 
 ## Amendment: the block widgets editor (2026-12-27, accepted 2026-12-30)

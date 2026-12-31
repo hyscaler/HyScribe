@@ -135,8 +135,9 @@ fn inject(mut data: Value, variations: &[Value]) -> Value {
 
 /// The features `get_theme_support()` is asked for a classic theme's
 /// settings (`get_classic_theme_supports_block_editor_settings()` and
-/// `get_theme_data()`).
-pub const THEME_SUPPORTS: [&str; 17] = [
+/// `get_theme_data()`) and its stylesheet.
+pub const THEME_SUPPORTS: [&str; 18] = [
+    "disable-layout-styles",
     "disable-custom-colors",
     "disable-custom-font-sizes",
     "disable-custom-gradients",

@@ -294,7 +294,8 @@ pub(crate) async fn respond(
             asked.begin_blocks((&rendering, &feed));
         }
         let title = title.get();
-        let (theme, title) = (&rendering.theme, &title[..]);
+        let theme = crate::active_theme(&rendering, &reads);
+        let title = &title[..];
         // `rss2_site_icon()` and `atom_site_icon()`, which only the posts feeds have.
         let (icon, icon_read) = if matches!(
             (feed.format, &feed.comments),

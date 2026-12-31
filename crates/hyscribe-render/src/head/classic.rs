@@ -22,6 +22,7 @@ use super::{
     AUTO_SIZES_CSS, Assets, COMMON_CSS, COMMON_SRC, DocumentTitle, EMOJI_CSS, Head, Style,
     block_style, inline_styles, normalize_relative_css_links, of_block, style_text, toolbar_styles,
 };
+use crate::classic::BlockSupports;
 use crate::site::{ClassicBar, Request, Site};
 use crate::template::Renderer;
 use crate::theme::{Theme, core_style_handles};
@@ -168,8 +169,8 @@ pub struct ClassicPage<'a> {
     pub body_opened: bool,
     /// The core blocks' styles the posts' content enqueued, in order.
     pub content_styles: &'a [String],
-    /// The compiled `core-block-supports` stylesheet, empty for none.
-    pub block_supports: &'a str,
+    /// What the block supports of the posts' content left.
+    pub block_supports: &'a BlockSupports,
     /// `_custom_background_cb()`'s style element, empty for none.
     pub background: &'a [u8],
     /// Whether the active theme has a file of its own at a path, which a
@@ -322,9 +323,14 @@ impl ClassicPage<'_> {
                 ..Style::inline("classic-theme-styles", CLASSIC_CSS)
             }
             .print(""),
-            Queued::Core("core-block-supports") => {
-                Style::inline("core-block-supports", self.block_supports).print("")
+            Queued::Core(handle @ "core-block-supports") => {
+                Style::inline(handle, &self.block_supports.rules).print("")
             }
+            Queued::Core(handle @ "core-block-supports-duotone") => Style {
+                after: self.block_supports.duotone.clone(),
+                ..Style::inline(handle, "")
+            }
+            .print(""),
             // Taken out by the buffer, its line left.
             Queued::Core("wp-block-styles-placeholder") => b"\n".to_vec(),
             // `wp-global-styles-placeholder`, which the buffer replaces.
@@ -337,16 +343,23 @@ impl ClassicPage<'_> {
     /// enqueued after the head for [`hoist`].
     pub fn wp_footer(&self) -> Vec<u8> {
         let siteurl = siteurl(self.site);
-        let assets = Assets::default();
+        let assets = Assets {
+            footer: self.block_supports.svgs.clone(),
+            ..Assets::default()
+        };
         let mut core = vec![
             // `wp_enqueue_stored_styles()`.
             Core::at(1, || {
-                if !self.block_supports.is_empty() {
+                if !self.block_supports.rules.is_empty() {
                     held(self.enqueued).style(Queued::Core("core-block-supports"));
                 }
                 Vec::new()
             }),
-            Core::at(10, || footer_actions(self.site, &siteurl, &assets, true)),
+            // `WP_Duotone::output_footer_assets()` among them.
+            Core::at(10, || {
+                held(self.enqueued).style(Queued::Core("core-block-supports-duotone"));
+                footer_actions(self.site, &siteurl, &assets, true)
+            }),
             Core::at(20, || {
                 [
                     wp_print_footer_scripts(|| {

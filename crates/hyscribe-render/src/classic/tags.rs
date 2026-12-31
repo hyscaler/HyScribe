@@ -96,14 +96,22 @@ impl Classic {
         let mut renderer = Renderer::new(scope.theme.theme(), scope.site, scope.request);
         renderer.context.post_id = Some(post.id);
         renderer.context.loading = self.loop_loading();
+        self.carry(&mut renderer);
+        if let Some(global) = scope.global {
+            renderer.style_as(global);
+        }
+        renderer.attachment_template = has_attachment_template(scope);
+        renderer
+    }
+
+    /// Hands `renderer` the page's state that [`Classic::kept`] keeps.
+    pub(super) fn carry(&self, renderer: &mut Renderer<'_>) {
         renderer.autop_restored = self.autop_restored;
         renderer.unique_id = self.unique_id;
         renderer.gallery_instances = self.gallery_instances;
         renderer.nav_printed = self.printed.clone();
-        renderer.without_theme_json = !scope.theme_json;
-        renderer.classic_global = scope.global;
-        renderer.attachment_template = has_attachment_template(scope);
-        renderer
+        renderer.elements_id = self.elements_id;
+        renderer.duotone = self.duotone.clone();
     }
 
     /// `get_avatar( $id_or_email, $size, $default, $alt, $args )` of a user
@@ -144,6 +152,9 @@ impl Classic {
         self.unique_id = renderer.unique_id;
         self.gallery_instances = renderer.gallery_instances;
         self.printed = renderer.nav_printed.clone();
+        self.elements_id = renderer.elements_id;
+        self.duotone = renderer.duotone.clone();
+        self.block_rules.extend_from_slice(&renderer.assets.rules);
         // Only the core blocks' own: the loaded block theme's `-theme`
         // handles and its blocks' stylesheets are not a classic theme's.
         let core = crate::theme::core_style_handles();
@@ -152,9 +163,6 @@ impl Classic {
                 self.block_styles.push(handle.clone());
             }
         }
-        self.block_rules
-            .extend(renderer.assets.rules.iter().cloned());
-        self.block_rules.extend(renderer.duotone.rules());
         // The extensions' blocks enqueue their own as they render.
         let assets = &renderer.assets;
         let styles: Vec<String> = (assets.styles.iter())

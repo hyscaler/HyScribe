@@ -396,7 +396,7 @@ impl<'a> Renderer<'a> {
             shortcode_depth: 0,
             shortcode_bounds: None,
             autop_restored: false,
-            without_theme_json: false,
+            without_theme_json: theme.global.base_layout(),
             classic_global: None,
             attachment_template: false,
             lightbox: false,
@@ -444,6 +444,12 @@ impl<'a> Renderer<'a> {
         }
         html.extend_from_slice(b"</div>");
         html
+    }
+
+    /// Renders under `global`, a classic theme's own global styles.
+    pub(crate) fn style_as(&mut self, global: &'a GlobalStyles) {
+        self.without_theme_json = global.base_layout();
+        self.classic_global = Some(global);
     }
 
     /// The global styles of the active theme: a classic one's own, else the

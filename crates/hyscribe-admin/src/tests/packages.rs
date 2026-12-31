@@ -221,7 +221,7 @@ fn own_parts() -> Vec<(String, Vec<u8>)> {
 }
 
 /// The fixture `slug`, built once.
-pub(super) fn theme(slug: &str) -> &'static Theme {
+pub(crate) fn theme(slug: &str) -> &'static Theme {
     static THEMES: [OnceLock<Theme>; 7] = [const { OnceLock::new() }; 7];
     let at = [
         "hs-plain",

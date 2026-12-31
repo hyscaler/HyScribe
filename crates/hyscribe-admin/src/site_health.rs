@@ -6,16 +6,21 @@
 //! tab, [`status()`], with HyScribe's own checks.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url, strip_tags};
-use hyscribe_phpser::{Value, is_empty_string};
+use hyscribe_phpser::{Value, is_empty_string, strnatcasecmp};
+use hyscribe_render::formatting::sanitize_text_field;
+use hyscribe_render::kses::wp_kses_no_tags;
+use hyscribe_render::number_format;
 use hyscribe_render::theme::Theme;
 use hyscribe_render::theme::headers::Headers;
 
 use crate::admin_bar::BarSite;
+use crate::appearance::{InstalledTheme, Listed, listed_themes};
 use crate::assets::Urls;
 use crate::dashboard::{DashboardSite, site_health_data};
 use crate::list_table::fill;
 use crate::media::{max_upload, size_format};
 use crate::page::{HelpTab, Request, VERSION};
+use crate::plugins::{Plugin, Update, active_plugins};
 use crate::text;
 use crate::tools::{Tool, tool_page};
 
@@ -100,6 +105,8 @@ pub trait HealthSite: DashboardSite {
     fn page_cache(&self) -> Option<PageCache>;
     /// The object cache's settings and use.
     fn object_cache(&self) -> ObjectCache;
+    /// The extensions the Plugins screen lists.
+    fn installed_plugins(&self) -> Vec<Plugin>;
     /// The folder of the theme package `slug`, none for an embedded theme.
     fn theme_folder(&self, slug: &str) -> Option<String>;
 }
@@ -126,18 +133,18 @@ enum Debug {
 /// A field of a section: its ID, label and value, and whether the copied
 /// text leaves it out.
 struct Field {
-    name: &'static str,
-    label: &'static str,
+    name: String,
+    label: String,
     value: String,
     debug: Option<Debug>,
     private: bool,
 }
 
 impl Field {
-    fn new(name: &'static str, label: &'static str, value: impl Into<String>) -> Field {
+    fn new(name: impl Into<String>, label: impl Into<String>, value: impl Into<String>) -> Field {
         Field {
-            name,
-            label,
+            name: name.into(),
+            label: label.into(),
             value: value.into(),
             debug: None,
             private: false,
@@ -164,6 +171,7 @@ struct Section {
     id: &'static str,
     label: &'static str,
     description: &'static str,
+    show_count: bool,
     fields: Vec<Field>,
 }
 
@@ -173,14 +181,25 @@ impl Section {
             id,
             label,
             description: "",
+            show_count: false,
             fields,
         }
     }
 
-    /// A counted list of what HyScribe has none of, drop-ins, plugins or
-    /// other themes, which prints nothing, so no count.
-    fn none(id: &'static str, label: &'static str) -> Section {
-        Section::new(id, label, Vec::new())
+    fn counted(id: &'static str, label: &'static str) -> Section {
+        Section {
+            show_count: true,
+            ..Section::new(id, label, Vec::new())
+        }
+    }
+
+    /// PHP keys rows by sanitized name. Replacing a row keeps its position.
+    fn insert(&mut self, field: Field) {
+        if let Some(row) = self.fields.iter_mut().find(|row| row.name == field.name) {
+            *row = field;
+        } else {
+            self.fields.push(field);
+        }
     }
 }
 
@@ -283,7 +302,7 @@ fn core(site: &dyn HealthSite) -> Section {
 
 /// `get_wp_active_theme()`: an embedded theme's fields are those the REST
 /// themes route gives, a package's are its headers.
-fn active_theme(site: &dyn HealthSite) -> Section {
+fn active_theme(site: &dyn HealthSite, parent: Option<&Headers>) -> Section {
     let theme = site.active_theme();
     let (slug, template) = (theme.slug(), theme.template_slug());
     let mut fields = if theme.is_block_theme() {
@@ -291,8 +310,7 @@ fn active_theme(site: &dyn HealthSite) -> Section {
     } else {
         described(slug, &Headers::read(slug, theme.style_css().as_bytes()))
     };
-    let parent = (slug != template).then(|| parent_headers(site, template));
-    let parent = parent.map(|parent| Field::new("parent_theme", PARENT, title(&parent, template)));
+    let parent = parent.map(|h| Field::new("parent_theme", PARENT, title(h, template)));
     let none = || Field::new("parent_theme", PARENT, "None").debug(Debug::Text("none".into()));
     let features = theme.registered("theme_features").iter();
     let features = features.map(|(_, feature)| lossy(&feature.to_php_string()));
@@ -306,22 +324,18 @@ fn active_theme(site: &dyn HealthSite) -> Section {
 const PARENT: &str = "Parent theme";
 
 /// `get_wp_parent_theme()`: no fields for a theme that is no child.
-fn parent_theme(site: &dyn HealthSite) -> Section {
-    let (slug, template) = (
-        site.active_theme().slug(),
-        site.active_theme().template_slug(),
-    );
+fn parent_theme(site: &dyn HealthSite, parent: Option<&Headers>) -> Section {
     let mut fields = Vec::new();
-    if slug != template {
-        fields = described(template, &parent_headers(site, template));
+    if let Some(headers) = parent {
+        let template = site.active_theme().template_slug();
+        fields = described(template, headers);
         fields.extend(folder(site, template));
     }
     Section::new("wp-parent-theme", "Parent Theme", fields)
 }
 
 /// The headers of `template`, the active child theme's parent.
-fn parent_headers(site: &dyn HealthSite, template: &str) -> Headers {
-    let themes = site.installed_themes();
+fn parent_headers(themes: &[InstalledTheme], template: &str) -> Headers {
     let style = themes.iter().find(|theme| theme.slug == template);
     let packaged = style.map(|theme| Headers::read(template, &theme.style));
     packaged.unwrap_or_else(|| {
@@ -390,6 +404,97 @@ fn embedded(theme: &Theme) -> Vec<Field> {
         Field::new("author", "Author", raw("author")),
         Field::new("author_website", "Author website", raw("author_uri")),
     ]
+}
+
+/// `get_wp_themes_inactive()` follows `search_theme_directories()`, which
+/// sorts the paths including `/style.css`.
+fn inactive_themes(active: &Theme, mut themes: Vec<Listed<'_>>) -> Section {
+    let mut section = Section::counted("wp-themes-inactive", "Inactive Themes");
+    themes.sort_by_cached_key(|theme| format!("{}/style.css", theme.slug));
+    for theme in themes {
+        if theme.slug == active.slug() || theme.slug == active.template_slug() {
+            continue;
+        }
+        let author = text(&wp_kses_no_tags(theme.author_and_uri.as_bytes()));
+        section.insert(package_field(
+            &theme.name,
+            Some(&theme.slug),
+            &theme.version,
+            &author,
+            None,
+        ));
+    }
+    section
+}
+
+/// `get_wp_plugins_raw_data()` in `get_plugins()` order.
+fn plugin_sections(mut plugins: Vec<Plugin>, active: &[String]) -> (Section, Section) {
+    let mut enabled = Section::counted("wp-plugins-active", "Active Plugins");
+    let mut disabled = Section::counted("wp-plugins-inactive", "Inactive Plugins");
+    plugins.sort_by(|a, b| strnatcasecmp(a.name.as_bytes(), b.name.as_bytes()));
+    for plugin in plugins {
+        let section = if active.contains(&plugin.file) {
+            &mut enabled
+        } else {
+            &mut disabled
+        };
+        section.insert(package_field(
+            &plugin.name,
+            None,
+            &plugin.version,
+            &plugin.author,
+            plugin.update.as_ref(),
+        ));
+    }
+    (enabled, disabled)
+}
+
+/// Only themes include a slug in the label. With automatic updates unavailable,
+/// PHP omits their status from both strings.
+fn package_field(
+    name: &str,
+    slug: Option<&str>,
+    version: &str,
+    author: &str,
+    update: Option<&Update>,
+) -> Field {
+    let label = match slug {
+        Some(slug) => format!("{name} ({slug})"),
+        None => name.to_string(),
+    };
+    let (mut value, mut debug) = match (
+        is_empty_string(version.as_bytes()),
+        is_empty_string(author.as_bytes()),
+    ) {
+        (false, false) => (
+            format!("Version {version} by {author}"),
+            format!("version: {version}, author: {author}"),
+        ),
+        (true, false) => (
+            format!("By {author}"),
+            format!("author: {author}, version: (undefined)"),
+        ),
+        (false, true) => (
+            format!("Version {version}"),
+            format!("author: (undefined), version: {version}"),
+        ),
+        (true, true) => {
+            let debug = match slug {
+                Some(_) => "undefined",
+                None => "author: (undefined), version: (undefined)",
+            };
+            (
+                "No version or author information is available.".into(),
+                debug.into(),
+            )
+        }
+    };
+    if let Some(Update::Offer(latest)) = update {
+        value.push_str(&format!(" (Latest version: {latest})"));
+        debug.push_str(&format!(" (latest version: {latest})"));
+    }
+    let key = text(&sanitize_text_field(name.as_bytes()));
+    Field::new(key, label, value).debug(Debug::Text(debug))
 }
 
 /// HyScribe's own section, in place of `get_wp_server()`.
@@ -542,6 +647,12 @@ fn database(site: &dyn HealthSite, install: Install) -> Section {
 /// `WP_Debug_Data::debug_data()` as it holds for HyScribe.
 fn debug_data(site: &dyn HealthSite) -> Vec<Section> {
     let install = site.install();
+    let theme = site.active_theme();
+    let installed = site.installed_themes();
+    let template = theme.template_slug();
+    let parent = (theme.slug() != template).then(|| parent_headers(&installed, template));
+    let active = active_plugins(site.option("active_plugins")).unwrap_or_default();
+    let (active_plugins, inactive_plugins) = plugin_sections(site.installed_plugins(), &active);
     let media = vec![Field::new(
         "max_effective_size",
         "Max effective file size",
@@ -549,13 +660,13 @@ fn debug_data(site: &dyn HealthSite) -> Vec<Section> {
     )];
     vec![
         core(site),
-        Section::none("wp-dropins", "Drop-ins"),
-        active_theme(site),
-        parent_theme(site),
-        Section::none("wp-themes-inactive", "Inactive Themes"),
-        Section::none("wp-mu-plugins", "Must Use Plugins"),
-        Section::none("wp-plugins-active", "Active Plugins"),
-        Section::none("wp-plugins-inactive", "Inactive Plugins"),
+        Section::counted("wp-dropins", "Drop-ins"),
+        active_theme(site, parent.as_ref()),
+        parent_theme(site, parent.as_ref()),
+        inactive_themes(theme, listed_themes(&installed)),
+        Section::counted("wp-mu-plugins", "Must Use Plugins"),
+        active_plugins,
+        inactive_plugins,
         Section::new("wp-media", "Media Handling", media),
         hyscribe(site, &install),
         database(site, install),
@@ -567,7 +678,12 @@ fn debug_data(site: &dyn HealthSite) -> Vec<Section> {
 fn format(sections: &[Section]) -> String {
     let mut out = String::from("`\n");
     for section in sections.iter().filter(|section| !section.fields.is_empty()) {
-        out.push_str(&format!("### {} ###\n\n", section.id));
+        let count = if section.show_count {
+            format!(" ({})", section.fields.len())
+        } else {
+            String::new()
+        };
+        out.push_str(&format!("### {}{count} ###\n\n", section.id));
         for field in section.fields.iter().filter(|field| !field.private) {
             let value = match &field.debug {
                 Some(Debug::Bool(true)) => "true",
@@ -589,6 +705,11 @@ fn accordion(sections: &[Section]) -> String {
     let mut out = String::new();
     for section in sections.iter().filter(|section| !section.fields.is_empty()) {
         let id = esc_attr(section.id.as_bytes());
+        let count = if section.show_count {
+            format!("({})", number_format(section.fields.len() as u64))
+        } else {
+            String::new()
+        };
         let description = if section.description.is_empty() {
             String::new()
         } else {
@@ -606,7 +727,7 @@ fn accordion(sections: &[Section]) -> String {
             })
             .collect();
         out.push_str(&format!(
-            "\t\t\t\t\t<h3 class=\"health-check-accordion-heading\">\n\t\t\t\t<button id=\"health-check-section-{id}\" aria-expanded=\"false\" class=\"health-check-accordion-trigger\" aria-controls=\"health-check-accordion-block-{id}\" type=\"button\">\n\t\t\t\t\t<span class=\"title\">\n\t\t\t\t\t\t{}\t\t\t\t\t\t\t\t\t\t\t</span>\n\t\t\t\t\t\t\t\t\t\t<span class=\"icon\"></span>\n\t\t\t\t</button>\n\t\t\t</h3>\n\n\t\t\t<div id=\"health-check-accordion-block-{id}\" class=\"health-check-accordion-panel\" hidden=\"hidden\">\n\t\t\t\t{description}\t\t\t\t<table class=\"widefat striped health-check-table\">\n\t\t\t\t\t<tbody>\n\t\t\t\t\t{rows}\t\t\t\t\t</tbody>\n\t\t\t\t</table>\n\t\t\t</div>\n",
+            "\t\t\t\t\t<h3 class=\"health-check-accordion-heading\">\n\t\t\t\t<button id=\"health-check-section-{id}\" aria-expanded=\"false\" class=\"health-check-accordion-trigger\" aria-controls=\"health-check-accordion-block-{id}\" type=\"button\">\n\t\t\t\t\t<span class=\"title\">\n\t\t\t\t\t\t{}\t\t\t\t\t\t{count}\t\t\t\t\t</span>\n\t\t\t\t\t\t\t\t\t\t<span class=\"icon\"></span>\n\t\t\t\t</button>\n\t\t\t</h3>\n\n\t\t\t<div id=\"health-check-accordion-block-{id}\" class=\"health-check-accordion-panel\" hidden=\"hidden\">\n\t\t\t\t{description}\t\t\t\t<table class=\"widefat striped health-check-table\">\n\t\t\t\t\t<tbody>\n\t\t\t\t\t{rows}\t\t\t\t\t</tbody>\n\t\t\t\t</table>\n\t\t\t</div>\n",
             esc_html(section.label.as_bytes())
         ));
     }

@@ -1903,6 +1903,9 @@ impl MediaSite for Admin<'_> {
 }
 
 impl HealthSite for Admin<'_> {
+    fn installed_plugins(&self) -> Vec<Plugin> {
+        self.site.installed_plugins(self.reads.now).0
+    }
     fn install(&self) -> Install {
         Install::clone(&self.site.install)
     }

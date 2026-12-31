@@ -20,6 +20,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-30: Request lists, export dates and image filters
 
+- Site Health Info lists inactive themes and active and inactive plugins on screen and in the copied text.
 - A package is compiled once while its bytes stay the same: a changed permission or a recorded fault loads it again without compiling it anew, with every check of a load still made
 - REST menu items: an archive's item takes its title from the labels of its type and its link from the type's archive, and an item of a type or taxonomy WordPress or an extension registers without showing it in REST names its labels, where each answered 501; an item of an unregistered type is invalid and still listed, and a custom link keeps its own empty title
 - REST term lists build the hierarchy of a taxonomy from its terms where `{taxonomy}_children` is not stored or not an array, as `_get_term_hierarchy()` does, in the one function the post filters by terms use as well; the option is not written

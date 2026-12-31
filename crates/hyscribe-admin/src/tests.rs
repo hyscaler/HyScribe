@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 mod notices;
-mod packages;
+pub(crate) mod packages;
 
 use hyscribe_auth::caps::{CapPost, CapabilityData, User as Capabilities};
 use hyscribe_phpser::{Key, Value};
@@ -3045,6 +3045,13 @@ impl crate::posts::PostsSite for Role {
 /// The oracle's database, and in the `o35` variants an installation in
 /// primary mode over HTTPS with limits of its own.
 impl crate::site_health::HealthSite for Role {
+    fn installed_plugins(&self) -> Vec<crate::plugins::Plugin> {
+        if self.variant().starts_with("x13") {
+            vec![crate::plugins::tests::installed()]
+        } else {
+            Vec::new()
+        }
+    }
     fn theme_folder(&self, slug: &str) -> Option<String> {
         let packaged = slug.starts_with("hs-");
         packaged.then(|| format!("/var/www/html/wp-content/themes/{slug}"))

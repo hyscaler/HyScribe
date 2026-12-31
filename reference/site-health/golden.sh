@@ -8,7 +8,8 @@
 # (a role after a variant, as tt4:administrator, is that variant: tt4 and tt3 are another embedded
 # theme active, kid5 the fixture child of one (reference/themes/fixtures), and pkplain, pkjson and
 # pkchild the themes of reference/package-themes, put in the container for the run,
-# reference/admin-menu/as-role.php). A refusal is kept as 403<TAB>page. Masks as reference/profile/golden.sh.
+# reference/admin-menu/as-role.php; lists and listsoff keep the lists of themes and plugins PHP
+# makes, with reference/plugins/hyscribe-test active or not). A refusal is kept as 403<TAB>page. Masks as reference/profile/golden.sh.
 # The update checks the tab runs write their transients: start from a fresh
 # db.sh up, then php.sh up, and take both down after.
 set -euo pipefail
@@ -19,11 +20,12 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/crates/hyscribe-admin/tests/golden/site-health.tsv"
 MU=/var/www/html/wp-content/mu-plugins
 THEMES=/var/www/html/wp-content/themes
+PLUGIN=/var/www/html/wp-content/plugins/hyscribe-test
 TMP=$(mktemp)
 NONCES=$(mktemp)
 cleanup() {
   rm -f "$TMP" "$TMP.403" "$NONCES"
-  "$DOCKER" exec "$NAME" rm -rf "$THEMES/hs-plain" "$THEMES/hs-json" "$THEMES/hs-json-child"
+  "$DOCKER" exec "$NAME" rm -rf "$THEMES/hs-plain" "$THEMES/hs-json" "$THEMES/hs-json-child" "$THEMES/hs-widgets" "$PLUGIN"
   "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-as-role.php" "$MU/hyscribe-variants.php"
   "$ROOT/reference/admin-look/look.sh" remove || true
 }
@@ -65,6 +67,11 @@ for variant in tt4 tt3 ip7; do
   record 'site-health.php' "$variant:administrator"
 done
 for variant in kid5 pkplain pkjson pkchild; do
+  record 'site-health.php?tab=debug' "$variant:administrator"
+done
+# The lists of inactive themes and of plugins, last, as the plugin's folder is there from here on.
+tar -C "$ROOT/reference/plugins" -cf - hyscribe-test | "$DOCKER" exec -i "$NAME" tar -C "$(dirname "$PLUGIN")" --no-same-owner -xf -
+for variant in lists listsoff; do
   record 'site-health.php?tab=debug' "$variant:administrator"
 done
 # The Status tab as the Info tab links it, with an empty tab.

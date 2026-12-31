@@ -145,6 +145,7 @@ fn info_tab_is_php_s(role: &'static str) {
         "wp-core",
         "wp-active-theme",
         "wp-parent-theme",
+        "wp-themes-inactive",
         "wp-media",
         "hyscribe",
         "wp-database",
@@ -209,13 +210,201 @@ fn info_tab_is_php_s(role: &'static str) {
     }
     assert!(clipboard.starts_with("`\n### wp-core ###\n\nversion: 7.2\n"));
     assert!(clipboard.ends_with("server_version: 11.8.10-MariaDB-ubu2404\n\n`"));
-    // The database's own row and the drop-ins, plugins and other themes,
-    // of which HyScribe has none.
+    // The database driver is HyScribe's own.
     assert!(
         section(&sections, "wp-database")
             .contains("<tr><th scope=\"row\">Database Extension</th><td>sqlx-mysql</td></tr>")
     );
     assert!(!clipboard.contains("private") && !clipboard.contains("wordpress\n"));
+}
+
+#[test]
+fn inactive_themes_follow_the_stylesheet_paths() {
+    let (_, clipboard, sections) = parts(&ours("x36:administrator").unwrap());
+    let themes = &sections
+        .iter()
+        .find(|(id, _)| id == "wp-themes-inactive")
+        .unwrap()
+        .1;
+    assert!(themes.contains("Inactive Themes\t\t\t\t\t\t(7)\t\t\t\t\t</span>"));
+    assert!(themes.contains(concat!(
+        "<tr><th scope=\"row\">HyScribe Classic Fixture Child (hyscribe-classic-fixture-child)</th><td>Version 1.0 by HyScaler</td></tr>",
+        "<tr><th scope=\"row\">HyScribe &lt;em&gt;Classic&lt;/em&gt; Fixture (hyscribe-classic-fixture)</th><td>Version 1.0 by HyScaler QA</td></tr>",
+        "<tr><th scope=\"row\">HyScribe Fixture Child (hyscribe-fixture-child)</th><td>Version 1.0 by HyScaler</td></tr>"
+    )));
+    assert_eq!(
+        copied(&clipboard, "wp-themes-inactive (7)", |_| true),
+        concat!(
+            "HyScribe Classic Fixture Child: version: 1.0, author: HyScaler\n",
+            "HyScribe Classic Fixture: version: 1.0, author: HyScaler QA\n",
+            "HyScribe Fixture Child: version: 1.0, author: HyScaler\n",
+            "Ipsum: version: 1.0, author: the WordPress team\n",
+            "Twenty Twenty-Four: version: 1.7, author: the WordPress team\n",
+            "Twenty Twenty-Three: version: 1.8, author: the WordPress team\n",
+            "Twenty Twenty-Two: version: 2.2, author: the WordPress team"
+        )
+    );
+}
+
+/// The lists of `reference/site-health/golden.sh`'s `lists` variants: the
+/// embedded themes and four packages, and a plugin active or not. WordPress's
+/// image does not come with Twenty Twenty-Two.
+#[test]
+fn the_lists_of_themes_and_plugins_are_php_s() {
+    let packages = ["hs-widgets", "hs-plain", "hs-json", "hs-json-child"];
+    let installed = packages.map(|slug| InstalledTheme {
+        slug: slug.into(),
+        style: crate::tests::packages::theme(slug).style_css().into(),
+        screenshot: None,
+        package: Plugin::default(),
+    });
+    let theme = hyscribe_render::theme::load("twentytwentyfive", None);
+    for (role, active) in [
+        (
+            "lists:administrator",
+            vec!["hyscribe-test/hyscribe-test.php".to_string()],
+        ),
+        ("listsoff:administrator", Vec::new()),
+    ] {
+        let php_page = golden(role);
+        let (_, _, php_sections) = parts(&php_page);
+        let plugins = vec![crate::plugins::tests::installed()];
+        let (enabled, disabled) = plugin_sections(plugins, &active);
+        let mut themes = listed_themes(&installed);
+        themes.retain(|theme| theme.slug != "twentytwentytwo");
+        let lists = [inactive_themes(&theme, themes), enabled, disabled];
+        for list in &lists {
+            let list = std::slice::from_ref(list);
+            let php = php_sections.iter().find(|(id, _)| id == list[0].id);
+            let php = php.map(|(_, section)| section.as_str()).unwrap_or_default();
+            assert_eq!(accordion(list), php, "{role}");
+            let copied = format(list);
+            let copied = copied.trim_start_matches("`\n").trim_end_matches('`');
+            let copied = esc_attr(copied.as_bytes());
+            assert!(php_page.contains(&copied), "{role}: {copied}");
+        }
+    }
+}
+
+#[test]
+fn neither_a_child_nor_its_parent_is_inactive() {
+    let (_, clipboard, _) = parts(&ours("kid5:administrator").unwrap());
+    let other = copied(&clipboard, "wp-themes-inactive (4)", |_| true);
+    assert!(!other.contains("Child") && !other.contains("Twenty Twenty-Five"));
+    let (_, clipboard, _) = parts(&ours("e5pkchild:administrator").unwrap());
+    let all = copied(&clipboard, "wp-themes-inactive (6)", |_| true);
+    assert!(all.starts_with("HyScribe Fixture Child: version: 1.0, author: HyScaler\n"));
+    assert!(all.contains("Twenty Twenty-Five: version: 1.6, author: the WordPress team\n"));
+    assert!(all.ends_with(other.split_once('\n').unwrap().1));
+}
+
+#[test]
+fn a_theme_list_can_have_one_or_no_other_theme() {
+    let child = hyscribe_render::theme::load("hyscribe-fixture-child", None);
+    let mut themes = listed_themes(&[]);
+    themes.retain(|t| t.slug == child.slug() || t.slug == child.template_slug());
+    let empty = [inactive_themes(&child, themes)];
+    assert_eq!(format(&empty), "`\n`");
+    assert!(accordion(&empty).is_empty());
+
+    let installed = [InstalledTheme {
+        slug: "blank".into(),
+        style: b"Theme Name: Blank\nAuthor URI: https://example.org/".to_vec(),
+        screenshot: None,
+        package: Plugin::default(),
+    }];
+    let mut themes = listed_themes(&installed);
+    themes.retain(|t| t.slug == "blank");
+    let one = [inactive_themes(&child, themes)];
+    assert_eq!(
+        format(&one),
+        "`\n### wp-themes-inactive (1) ###\n\nBlank: undefined\n\n`"
+    );
+    assert!(accordion(&one).contains(
+        "<th scope=\"row\">Blank (blank)</th><td>No version or author information is available.</td>"
+    ));
+}
+
+#[test]
+fn plugins_on_the_info_tab_follow_active_plugins() {
+    let page = ours("administrator").unwrap();
+    assert!(!page.contains("wp-plugins-active") && !page.contains("wp-plugins-inactive"));
+    for (role, listed, absent) in [
+        ("x13missing:administrator", "active", "inactive"),
+        ("x13recent:administrator", "inactive", "active"),
+    ] {
+        let page = ours(role).unwrap();
+        let (_, clipboard, sections) = parts(&page);
+        let id = format!("wp-plugins-{listed}");
+        assert!(!page.contains(&format!("wp-plugins-{absent}")));
+        assert_eq!(
+            copied(&clipboard, &format!("{id} (1)"), |_| true),
+            "HyScribe Test: version: 0.1.0, author: HyScribe"
+        );
+        let plugins = &sections.iter().find(|(key, _)| *key == id).unwrap().1;
+        let row = "<th scope=\"row\">HyScribe Test</th><td>Version 0.1.0 by HyScribe</td>";
+        assert!(plugins.contains(row));
+        assert!(!clipboard.contains("database_user:"));
+    }
+}
+
+#[test]
+fn plugin_fields_keep_php_s_order_keys_and_missing_headers() {
+    let plugin = |file: &str, name: &str, version: &str, author: &str, update| Plugin {
+        file: file.into(),
+        name: name.into(),
+        version: version.into(),
+        author: author.into(),
+        update,
+        ..Plugin::default()
+    };
+    let revoked = Update::Revoked("private".into());
+    let installed = vec![
+        plugin("ten", "Item 10", "0", "Lee", None),
+        plugin("old", "<em>Same</em>", "old", "", None),
+        plugin("bare", "Bare", "", "0", Some(revoked)),
+        plugin("two", "item 2", "2", "", Some(Update::Offer("3".into()))),
+        plugin("new", "Same", "1", "A", None),
+        plugin("tags", "<b>Tags</b> & More", "<1>", "\"B\"", None),
+    ];
+    let (active, inactive) = plugin_sections(installed, &["ten".into(), "two".into()]);
+    let sections = [active, inactive];
+    assert_eq!(
+        format(&sections),
+        concat!(
+            "`\n### wp-plugins-active (2) ###\n\n",
+            "item 2: author: (undefined), version: 2 (latest version: 3)\n",
+            "Item 10: author: Lee, version: (undefined)\n\n",
+            "### wp-plugins-inactive (3) ###\n\n",
+            "Tags & More: version: <1>, author: \"B\"\n",
+            "Same: version: 1, author: A\n",
+            "Bare: author: (undefined), version: (undefined)\n\n`"
+        )
+    );
+    let html = accordion(&sections);
+    for text in [
+        "Active Plugins\t\t\t\t\t\t(2)\t\t\t\t\t</span>",
+        "Inactive Plugins\t\t\t\t\t\t(3)\t\t\t\t\t</span>",
+        "item 2</th><td>Version 2 (Latest version: 3)</td>",
+        "Item 10</th><td>By Lee</td>",
+        "&lt;b&gt;Tags&lt;/b&gt; &amp; More</th><td>Version &lt;1&gt; by &quot;B&quot;</td>",
+        "Same</th><td>Version 1 by A</td>",
+        "Bare</th><td>No version or author information is available.</td>",
+    ] {
+        assert!(html.contains(text), "{text}");
+    }
+    assert!(!html.contains("private") && !html.contains("old"));
+}
+
+#[test]
+fn only_the_visible_count_groups_thousands() {
+    let mut section = Section::counted("wp-plugins-active", "Active Plugins");
+    section.fields = (0..1000)
+        .map(|n| Field::new(n.to_string(), "Plugin", "Version 1"))
+        .collect();
+    let sections = [section];
+    assert!(accordion(&sections).contains("Active Plugins\t\t\t\t\t\t(1,000)\t\t\t\t\t</span>"));
+    assert!(format(&sections).starts_with("`\n### wp-plugins-active (1000) ###\n\n"));
 }
 
 /// PHP refuses who may not view the checks; so does HyScribe.
@@ -300,7 +489,7 @@ fn sections_print_as_php_s() {
                 Field::new("f", "F", "secret").private(),
             ],
         ),
-        Section::none("wp-dropins", "Drop-ins"),
+        Section::counted("wp-dropins", "Drop-ins"),
     ];
     assert_eq!(
         format(&sections),

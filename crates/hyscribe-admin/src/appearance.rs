@@ -62,13 +62,13 @@ pub fn auto_update_message(cron: &[u8], now: i64) -> String {
 }
 
 /// A theme as the Themes screen lists it.
-struct Listed<'a> {
-    slug: String,
-    name: String,
-    version: String,
+pub(crate) struct Listed<'a> {
+    pub(crate) slug: String,
+    pub(crate) name: String,
+    pub(crate) version: String,
     description: String,
     author: String,
-    author_and_uri: String,
+    pub(crate) author_and_uri: String,
     tags: String,
     /// The name of the theme this one is a child of.
     parent: Option<String>,
@@ -340,6 +340,13 @@ pub fn theme_name(theme: &InstalledTheme) -> String {
     installed::shown(&theme.slug, &theme.style).name
 }
 
+/// The embedded and installed themes shared by Themes and Site Health.
+pub(crate) fn listed_themes(installed: &[InstalledTheme]) -> Vec<Listed<'_>> {
+    let mut themes: Vec<Listed> = theme::slugs().map(Listed::of).collect();
+    themes.extend(listed_installed(installed));
+    themes
+}
+
 /// The installed themes the screen lists: each one whose parent is
 /// installed too, named by its parent's name.
 fn listed_installed(installed: &[InstalledTheme]) -> Vec<Listed<'_>> {
@@ -437,9 +444,8 @@ pub fn themes(site: &dyn PostsSite, request: &Request, asked: Notice) -> Answer 
     let stylesheet = site.option("stylesheet").unwrap_or_default();
     let template = site.option("template").unwrap_or_default();
     let installed = site.installed_themes();
-    let mut themes: Vec<Listed> = theme::slugs().map(Listed::of).collect();
-    themes.extend(listed_installed(&installed));
-    // `wp_get_themes()` sorts by name, and the active theme comes first.
+    let mut themes = listed_themes(&installed);
+    // The Themes screen sorts by name, with the active theme first.
     themes.sort_by(|a, b| strnatcasecmp(a.name.as_bytes(), b.name.as_bytes()));
     let current = themes.iter().position(|t| t.slug.as_bytes() == stylesheet);
     let active = current.is_some();

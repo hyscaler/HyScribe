@@ -436,7 +436,7 @@ pub fn wp_kses_user_description(content: &[u8]) -> Vec<u8> {
 }
 
 /// `wp_kses( $content, array() )`: no tags at all.
-pub(crate) fn wp_kses_no_tags(content: &[u8]) -> Vec<u8> {
+pub fn wp_kses_no_tags(content: &[u8]) -> Vec<u8> {
     wp_kses(content, &AllowedHtml(BTreeMap::new()), b"")
 }
 

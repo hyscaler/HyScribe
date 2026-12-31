@@ -3901,6 +3901,30 @@ async fn the_site_health_info_tab() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn site_health_lists_installed_extensions() {
+    use crate::extensions::tests::{MANIFEST, install_as};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in("wordpress", dir.path()).await;
+    let plugins = dir.path().join("plugins");
+    let manifest = MANIFEST
+        .replace("HyScribe Test", "<em>Local</em> & Test")
+        .replace("author = \"HyScribe\"", "author = \"A <B>\"");
+    install_as(&plugins, &manifest);
+    let site = Arc::into_inner(site).unwrap();
+    let site = Arc::new(site.with_extensions(&plugins, &dir.path().join("themes")));
+    let path = "/hs-admin/site-health?tab=debug";
+    let page = page_of(get(&site, path, "127.0.0.1:8081", &cookies).await).await;
+    let copied = "Local &amp; Test: version: 0.1.0, author: A &lt;B&gt;";
+    assert!(page.contains(&format!("### wp-plugins-inactive (1) ###\n\n{copied}\n\n")));
+    let section = health_section(&page, "wp-plugins-inactive");
+    let label = "&lt;em&gt;Local&lt;/em&gt; &amp; Test";
+    assert!(section.contains(&format!(
+        "{label}</th><td>Version 0.1.0 by A &lt;B&gt;</td>"
+    )));
+}
+
 /// The info tab's HyScribe section shows the page cache the site runs.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_site_health_info_tab_shows_the_page_cache() {

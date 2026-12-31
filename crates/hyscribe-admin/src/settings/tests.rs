@@ -55,7 +55,7 @@ fn pages_are_php_s() {
         let canonical = text(&canonical);
         let request = request(&canonical, &path, &browser);
         let screen = match f[2] {
-            "general" => general(&site, &request),
+            "general" => Some(general(&site, &request)),
             "writing" => Some(writing(&site, &request)),
             _ => reading(&site, &request),
         };
@@ -82,7 +82,7 @@ fn pages_are_php_s() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// What PHP would save before showing, and the Site Icon, are not ported.
+/// What PHP would save before showing is not ported.
 #[test]
 fn unported_states_have_no_page() {
     let browser = Browser::default();
@@ -93,9 +93,31 @@ fn unported_states_have_no_page() {
     };
     assert!(!show("s1unset:administrator") && !show("s1hidden:administrator"));
     assert!(show("s1static:administrator") && show("s1nopages:administrator"));
-    let site = Role("s1icon:administrator");
-    let path = "/hs-admin/options-general";
-    assert!(general(&site, &request(SITE, path, &browser)).is_none());
+}
+
+/// The General screen with each Site Icon of `reference/settings/icon-golden.sh`:
+/// the classes and alternative texts follow whether an icon is found and
+/// `site_icon`, which an icon not found leaves set.
+#[test]
+fn site_icons_are_php_s() {
+    let golden = include_str!("../../tests/golden/settings-icon.tsv");
+    let browser = Browser::default();
+    let mut failures = Vec::new();
+    for line in golden.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let role: &'static str = Box::leak(format!("{}:{}", f[0], f[1]).into_boxed_str());
+        let path = format!("/hs-admin/options-{}", f[2]);
+        let canonical = format!("{SITE}{path}");
+        let Answer::Page(ours) = general(&Role(role), &request(&canonical, &path, &browser)) else {
+            panic!("{role}: no page");
+        };
+        let php = hs_admin_page(&String::from_utf8(unhex(f[3])).unwrap());
+        if ours != php {
+            failures.push(format!("{role}: {}", first_difference(&php, &ours)));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert_eq!(golden.lines().count(), 7);
 }
 
 /// Without `WP_HOME` and `WP_SITEURL` the addresses can be changed, and
@@ -105,7 +127,7 @@ fn addresses_without_constants_can_change() {
     let site = Role("s1undefined:administrator");
     let path = "/hs-admin/options-general";
     let browser = Browser::default();
-    let Some(Answer::Page(page)) = general(&site, &request(SITE, path, &browser)) else {
+    let Answer::Page(page) = general(&site, &request(SITE, path, &browser)) else {
         panic!("no page");
     };
     assert!(!page.contains("disabled='disabled'") && !page.contains("code disabled"));
@@ -245,7 +267,7 @@ fn pages_after_saves_are_php_s() {
         let request = request(&canonical, &path, &BROWSER);
         let site = Role(role);
         let ours = match screen {
-            "general" => general(&site, &request),
+            "general" => Some(general(&site, &request)),
             "writing" => Some(writing(&site, &request)),
             "reading" => reading(&site, &request),
             "discussion" => Some(crate::settings_more::discussion(&site, &request)),

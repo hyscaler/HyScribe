@@ -1340,6 +1340,9 @@ impl MediaSite for Admin<'_> {
             .reads
             .wait(self.site.db.post_name_taken(&slug, id))
     }
+    fn attached_file_size(&self, file: &[u8]) -> Option<u64> {
+        self.site.uploads.as_ref()?.file_size(file)?
+    }
 }
 
 impl HealthSite for Admin<'_> {
@@ -2351,7 +2354,7 @@ fn screen(
         "/hs-admin/options-general" | "/hs-admin/options-writing" | "/hs-admin/options-reading" => {
             settings()?;
             match path {
-                "/hs-admin/options-general" => general(admin, &request)?,
+                "/hs-admin/options-general" => general(admin, &request),
                 "/hs-admin/options-writing" => writing(admin, &request),
                 _ => reading(admin, &request)?,
             }

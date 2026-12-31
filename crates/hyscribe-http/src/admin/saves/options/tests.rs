@@ -207,6 +207,25 @@ async fn saves_write_php_s_rows() {
     let golden = "admin-options-general-errors";
     check(golden, migrating, options, &[], &post, &back("general")).await;
     assert!(mailed().is_empty());
+    // A Site Icon is saved as the absolute integer of what is posted.
+    let post = page_form(
+        "general",
+        &[
+            ("blogname", "HyScribe Default Install"),
+            ("siteurl", "http://default-install.test"),
+            ("home", "http://default-install.test"),
+            ("new_admin_email", "admin@default-install.test"),
+            ("timezone_string", "UTC"),
+            ("date_format", "F j, Y"),
+            ("time_format", "g:i a"),
+            ("start_of_week", "1"),
+            ("default_role", "subscriber"),
+            ("site_icon", "00961"),
+        ],
+    );
+    let golden = "admin-options-general-icon";
+    check(golden, none, options, &[], &post, &back("general")).await;
+    assert!(mailed().is_empty());
     // The mail server's fields are posted and ignored: `check_writes`
     // compares every changed row with the oracle's, which has none of them.
     let post = page_form(

@@ -502,6 +502,13 @@ impl Role {
             ("h9iconnone", "site_icon") => b"954",
             ("h9iconbig", "site_icon") => b"955",
             ("h9iconpage", "site_icon") => b"956",
+            ("i1alt", "site_icon") => b"961",
+            ("i1plain", "site_icon") => b"962",
+            ("i1zero", "site_icon") => b"963",
+            ("i1odd", "site_icon") => b"964",
+            ("i1pdf", "site_icon") => b"965",
+            ("i1gone", "site_icon") => b"969",
+            ("i1noup", "site_icon") => b"961",
             ("c1on", "active_plugins") => b"a:1:{i:0;s:19:\"akismet/akismet.php\";}",
             ("c1on", "wordpress_api_key") => b"abc123",
             ("o36bad", "active_plugins") => b"s:3:\"abc\";",
@@ -842,6 +849,7 @@ impl Role {
         if self.a8() {
             posts.extend(crate::media::attachment::content::posts());
             posts.extend(crate::media::attachment::content::unported());
+            posts.extend(crate::media::attachment::content::sized());
         }
         match self.variant() {
             "s1nopages" | "s1hidden" => posts.retain(|post| post.post_type != "page"),
@@ -854,6 +862,23 @@ impl Role {
                     ..hyscribe_model::Post::default()
                 },
             )),
+            // `reference/settings/icon.sql`.
+            variant if variant.starts_with("i1") => posts.extend((961..=965).map(|id| {
+                hyscribe_model::Post {
+                    id,
+                    author: 1,
+                    post_type: "attachment".into(),
+                    status: "inherit".into(),
+                    mime_type: if id == 965 {
+                        "application/pdf"
+                    } else {
+                        "image/png"
+                    }
+                    .into(),
+                    date: "2026-11-01 10:00:00".into(),
+                    ..hyscribe_model::Post::default()
+                }
+            })),
             "a5zero" => posts.push(hyscribe_model::Post {
                 post_type: "attachment".into(),
                 status: "inherit".into(),
@@ -1130,6 +1155,10 @@ impl MenuUser for Role {
         .collect()
     }
     fn can(&self, cap: &str) -> bool {
+        // The variant takes the right to upload files from everyone.
+        if self.variant() == "i1noup" && cap == "upload_files" {
+            return false;
+        }
         Capabilities::load(self, "wp_", 1).has_cap(self, cap, &[])
     }
     fn classic_widgets(&self) -> bool {
@@ -1733,6 +1762,9 @@ impl crate::media::MediaSite for Role {
     fn slug_taken(&self, slug: &[u8], id: u64) -> bool {
         let posts = self.posts();
         posts.iter().any(|post| post.id != id && post.name == slug)
+    }
+    fn attached_file_size(&self, file: &[u8]) -> Option<u64> {
+        crate::media::attachment::content::file_size(file)
     }
 }
 
@@ -2411,6 +2443,9 @@ impl crate::posts::PostsSite for Role {
         if self.variant().starts_with("h9icon") {
             return icon_meta(post.id, key);
         }
+        if self.variant().starts_with("i1") {
+            return settings_icon_meta(post.id, key);
+        }
         if let Some(lock) = self.a8_lock(key) {
             return Some(lock.as_bytes().to_vec());
         }
@@ -2720,6 +2755,25 @@ fn icon_meta(id: u64, key: &str) -> Option<Vec<u8>> {
         (955, "_wp_attachment_metadata") => {
             b"a:4:{s:5:\"width\";i:1024;s:6:\"height\";i:1024;s:4:\"file\";s:15:\"2026/11/big.png\";s:5:\"sizes\";a:1:{s:13:\"site_icon-512\";a:3:{s:4:\"file\";s:15:\"big-512x512.png\";s:5:\"width\";i:512;s:6:\"height\";i:512;}}}"
         }
+        _ => return None,
+    };
+    Some(value.to_vec())
+}
+
+/// The post meta of `reference/settings/icon.sql`.
+fn settings_icon_meta(id: u64, key: &str) -> Option<Vec<u8>> {
+    let image: &[u8] = b"a:4:{s:5:\"width\";i:512;s:6:\"height\";i:512;s:5:\"sizes\";a:0:{}s:10:\"image_meta\";a:0:{}}";
+    let value: &[u8] = match (id, key) {
+        (961, "_wp_attached_file") => b"2026/11/icon-alt.png",
+        (962, "_wp_attached_file") => b"2026/11/icon-plain.png",
+        (963, "_wp_attached_file") => b"2026/11/icon-zero.png",
+        (964, "_wp_attached_file") => "2026/11/caf\u{e9} icon & co's \"q\".png".as_bytes(),
+        (965, "_wp_attached_file") => b"2026/11/doc.pdf",
+        (961..=964, "_wp_attachment_metadata") => image,
+        (965, "_wp_attachment_metadata") => b"a:1:{s:8:\"filesize\";i:5000;}",
+        (961, "_wp_attachment_image_alt") => b"Our \"logo\" & <b>mark</b>",
+        (963, "_wp_attachment_image_alt") => b"0",
+        (965, "_wp_attachment_image_alt") => b"Doc alt",
         _ => return None,
     };
     Some(value.to_vec())

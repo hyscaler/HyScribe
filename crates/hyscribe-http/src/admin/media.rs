@@ -264,17 +264,16 @@ fn media_states(admin: &Admin, post: &Post) -> Vec<&'static str> {
 }
 
 /// The size in bytes of the attachment's metadata, else of its file when
-/// it can be read; `None` for a file outside the uploads folder.
-fn file_size(admin: &Admin, meta: &Value, file: &[u8]) -> Option<i64> {
+/// it can be read; 0 for a file that cannot be, outside the uploads folder
+/// or without them.
+fn file_size(admin: &Admin, meta: &Value, file: &[u8]) -> i64 {
     let stored = meta.get_str("filesize").filter(|size| size.is_numeric());
     if let Some(size) = stored.map(Value::to_int).filter(|size| *size > 0) {
-        return Some(size);
+        return size;
     }
-    if file.is_empty() {
-        return Some(0);
-    }
-    let size = admin.site.uploads.as_ref()?.file_size(file)?;
-    Some(size.map_or(0, |size| i64::try_from(size).unwrap_or(i64::MAX)))
+    let size = hyscribe_admin::media::MediaSite::attached_file_size(admin, file)
+        .filter(|_| !file.is_empty());
+    size.map_or(0, |size| i64::try_from(size).unwrap_or(i64::MAX))
 }
 
 /// `wp_get_attachment_image_src( $id, $size )` of a song's or a video's
@@ -387,7 +386,7 @@ pub(super) fn prepare_for_js(admin: &Admin, post: &Post) -> Option<Value> {
         data.push(("uploadedToLink", edit_link(admin, &parent)?));
     }
     let empty = Value::Null;
-    let bytes = file_size(admin, meta.as_ref().unwrap_or(&empty), &file)?;
+    let bytes = file_size(admin, meta.as_ref().unwrap_or(&empty), &file);
     if bytes != 0 {
         data.push(("filesizeInBytes", Value::Int(bytes)));
         data.push(("filesizeHumanReadable", text(size_format(bytes))));

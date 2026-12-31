@@ -1709,8 +1709,50 @@ async fn dashboard_arguments_and_folding() {
     assert!(shown);
 }
 
-/// A Site Icon and a static homepage with neither page chosen, which PHP
-/// saves as the latest posts first, are not ported.
+/// `wp_filesize()` of an attachment's file: its size, none for a file that
+/// is not there, and none, never read, for a name outside the uploads, one
+/// that is not text, or a site without them.
+#[tokio::test(flavor = "multi_thread")]
+async fn attached_file_sizes_are_read_from_the_uploads() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("uploads/2026/07")).unwrap();
+    std::fs::write(dir.path().join("uploads/2026/07/a.png"), b"12345").unwrap();
+    let load = async || {
+        let db = hyscribe_db::Db::connect(&hyscribe_testkit::fixture_database())
+            .await
+            .unwrap();
+        Site::load(db, None, None).await.unwrap()
+    };
+    let uploads = crate::uploads::Uploads::new(
+        dir.path().join("uploads"),
+        1 << 20,
+        hyscribe_config::ImageLimits::default(),
+    );
+    let bare = Arc::new(load().await);
+    let site = Arc::new(load().await.with_uploads(uploads));
+    let handle = Handle::current();
+    let sizes = tokio::task::spawn_blocking(move || {
+        let size = |site: &Arc<Site>, file: &[u8]| {
+            let reads = LoginReads::new(site, handle.clone(), now());
+            let admin = Admin::new(&reads, site, hyscribe_model::User::default());
+            MediaSite::attached_file_size(&admin, file)
+        };
+        [
+            size(&site, b"2026/07/a.png"),
+            size(&site, b"2026/07/none.png"),
+            size(&site, b"/etc/passwd"),
+            size(&site, b"2026/07/\xff.png"),
+            size(&bare, b"2026/07/a.png"),
+        ]
+    })
+    .await
+    .unwrap();
+    assert_eq!(sizes, [Some(5), None, None, None, None]);
+}
+
+/// A static homepage with neither page chosen, which PHP saves as the
+/// latest posts first, is not ported; a Site Icon whose attachment is gone
+/// is, as the General screen answers it (`reference/settings/icon-golden.sh`).
 #[tokio::test(flavor = "multi_thread")]
 async fn settings_not_ported() {
     let db = hyscribe_db::Db::connect(&hyscribe_testkit::fixture_database())
@@ -1720,7 +1762,10 @@ async fn settings_not_ported() {
     Arc::make_mut(&mut site.options).insert("site_icon".into(), b"5".to_vec());
     Arc::make_mut(&mut site.options).insert("show_on_front".into(), b"page".to_vec());
     let site = Arc::new(site);
-    for path in ["/hs-admin/options-general", "/hs-admin/options-reading"] {
+    for (path, ported) in [
+        ("/hs-admin/options-general", true),
+        ("/hs-admin/options-reading", false),
+    ] {
         let site = Arc::clone(&site);
         let handle = Handle::current();
         let response = tokio::task::spawn_blocking(move || {
@@ -1732,7 +1777,7 @@ async fn settings_not_ported() {
         })
         .await
         .unwrap();
-        assert!(response.is_none(), "{path}");
+        assert_eq!(response.is_some(), ported, "{path}");
     }
     // Without `WP_HOME` and `WP_SITEURL` configured, neither is defined.
     let handle = Handle::current();

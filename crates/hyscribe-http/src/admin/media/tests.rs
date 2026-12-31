@@ -289,7 +289,13 @@ async fn states_and_file_sizes() {
     assert!(logo.ends_with("\"mediaStates\":\"Logo\"}}"), "{logo}");
     let (_, report) = answer(802).await;
     assert!(report.contains("\"filesizeInBytes\":3,"), "{report}");
-    assert_eq!(answer(803).await.0, 501);
+    // A stored size is the size, whatever the file.
+    let (_, data) = answer(808).await;
+    assert!(data.contains("\"filesizeInBytes\":100,"), "{data}");
+    // A file outside the uploads has no size, and does not fail the answer.
+    let (status, outside) = answer(803).await;
+    assert_eq!(status, 200);
+    assert!(!outside.contains("filesizeInBytes"), "{outside}");
     assert_eq!(answer(805).await.0, 501);
     assert!(!logo.contains("filesizeInBytes"), "{logo}");
     let (_, song) = answer(817).await;
@@ -303,19 +309,27 @@ async fn states_and_file_sizes() {
     }
     // What cannot be shown is not ported, in a query and a save too, as is
     // a query PHP's own arguments make of it.
-    let query = "action=query-attachments&query[post__in][]=803&query[posts_per_page]=5";
-    assert_eq!(sent(&site, &cookies, query).await.status().as_u16(), 501);
+    // A list holds an attachment whose file is outside the uploads beside a
+    // good one.
+    let query = "action=query-attachments&query[post__in][]=803&query[post__in][]=802&query[posts_per_page]=5";
+    let (status, listed) = {
+        let response = sent(&site, &cookies, query).await;
+        (response.status().as_u16(), page_of(response).await)
+    };
+    assert_eq!(status, 200, "{listed}");
+    assert!(listed.contains("\"id\":803,") && listed.contains("\"filesizeInBytes\":3,"));
     let odd = "action=query-attachments&query[author][]=1";
     assert_eq!(sent(&site, &cookies, odd).await.status().as_u16(), 501);
-    let nonce = "nonce=%nonce:update-post_803%";
-    let save = format!("action=save-attachment-compat&id=803&{nonce}&attachments[803][a]=b");
+    let nonce = "nonce=%nonce:update-post_805%";
+    let save = format!("action=save-attachment-compat&id=805&{nonce}&attachments[805][a]=b");
     assert_eq!(sent(&site, &cookies, &save).await.status().as_u16(), 501);
-    let scalar = format!("action=save-attachment-compat&id=803&{nonce}&attachments=x");
+    let scalar = format!("action=save-attachment-compat&id=805&{nonce}&attachments=x");
     assert_eq!(sent(&site, &cookies, &scalar).await.status().as_u16(), 501);
-    // Without an uploads folder a file's size is not known.
+    // Without an uploads folder a file's size is left out.
     let (bare, bare_cookies) = logged_in(hyscribe_testkit::saves::name(), dir.path()).await;
     let read = sent(&bare, &bare_cookies, "action=get-attachment&id=802").await;
-    assert_eq!(read.status().as_u16(), 501);
+    assert_eq!(read.status().as_u16(), 200);
+    assert!(!page_of(read).await.contains("filesizeInBytes"));
 }
 
 /// `upload.php`'s bulk actions in list mode: checked as PHP checks them,

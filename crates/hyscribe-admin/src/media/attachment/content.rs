@@ -269,6 +269,47 @@ pub(crate) fn unported() -> Vec<Post> {
     .collect()
 }
 
+/// The attachments of `reference/attachment-edit/size.sql`, whose metadata
+/// holds no usable `filesize`: their IDs, titles and names.
+const SIZED: [(u64, &str, &str); 8] = [
+    (841, "Size there", "size-there"),
+    (842, "Size gone", "size-gone"),
+    (843, "Size empty", "size-empty"),
+    (844, "Size text", "size-text"),
+    (845, "Size negative", "size-negative"),
+    (846, "Size string", "size-string"),
+    (847, "Size junk", "size-junk"),
+    (848, "Size zero", "size-zero"),
+];
+
+/// The attachments of `reference/attachment-edit/size.sql`, and 849, whose
+/// file is outside the uploads, which no golden records.
+pub(crate) fn sized() -> Vec<Post> {
+    let outside = Post {
+        name: b"size-outside".to_vec(),
+        ..media(849, b"Size outside", "image/png")
+    };
+    let sized = SIZED.iter().map(|(id, title, name)| Post {
+        name: name.as_bytes().to_vec(),
+        ..media(*id, title.as_bytes(), "image/png")
+    });
+    sized.chain([outside]).collect()
+}
+
+/// `wp_filesize()` of a file of `size.sql`, as its golden script made it:
+/// `None` where it is not there or outside the uploads.
+pub(crate) fn file_size(file: &[u8]) -> Option<u64> {
+    match file {
+        b"2026/07/size-there.png" => Some(2048),
+        b"2026/07/size-empty.png" => Some(0),
+        b"2026/07/size-text.png" => Some(1536),
+        b"2026/07/size-negative.png" => Some(3072),
+        b"2026/07/size-junk.png" => Some(1000),
+        b"2026/07/size-zero.png" => Some(2048),
+        _ => None,
+    }
+}
+
 /// The post meta the content adds, and the unported attachments'.
 pub(crate) fn meta(id: u64, key: &str) -> Option<Vec<u8>> {
     let value: &[u8] = match (id, key) {
@@ -331,6 +372,16 @@ pub(crate) fn meta(id: u64, key: &str) -> Option<Vec<u8>> {
         (825, "_wp_attachment_metadata") => b"a:2:{s:8:\"filesize\";i:700;s:5:\"width\";i:400;}",
         (823, "_wp_attached_file") => b"2026/06/cafe.png",
         (823, "_wp_attachment_metadata") => b"a:6:{s:5:\"width\";i:10;s:6:\"height\";i:10;s:4:\"file\";s:16:\"2026/06/cafe.png\";s:8:\"filesize\";i:100;s:5:\"sizes\";a:0:{}s:10:\"image_meta\";a:0:{}}",
+        (849, "_wp_attached_file") => b"/etc/passwd",
+        (841..=848, "_wp_attached_file") => {
+            let (_, _, name) = SIZED[usize::try_from(id - 841).unwrap_or_default()];
+            return Some(format!("2026/07/{name}.png").into_bytes());
+        }
+        (844, "_wp_attachment_metadata") => b"a:1:{s:8:\"filesize\";s:3:\"abc\";}",
+        (845, "_wp_attachment_metadata") => b"a:1:{s:8:\"filesize\";i:-5;}",
+        (846, "_wp_attachment_metadata") => b"a:1:{s:8:\"filesize\";s:4:\"4096\";}",
+        (847, "_wp_attachment_metadata") => b"junk",
+        (848, "_wp_attachment_metadata") => b"a:1:{s:8:\"filesize\";i:0;}",
         _ => return None,
     };
     Some(value.to_vec())

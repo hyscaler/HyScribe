@@ -981,15 +981,10 @@ fn navigation_and_patterns_save_their_fields() {
             .any(|arg| arg.name == "meta");
         assert_eq!(ours, php, "{base}");
     }
-    // Media and menu items are not written, and a format is checked
-    // against its schema.
-    for (method, target, body) in [
-        ("POST", "/wp/v2/media", ""),
-        ("DELETE", "/wp/v2/menu-items/1&force=1", ""),
-    ] {
-        let served = answered("administrator", method, target, body);
-        assert_eq!(served.status, 501, "{target}");
-    }
+    // Menu items are not written, and a format is checked against its
+    // schema.
+    let served = answered("administrator", "DELETE", "/wp/v2/menu-items/1&force=1", "");
+    assert_eq!(served.status, 501);
     let format = answered("administrator", "POST", "/wp/v2/posts", r#"{"format":"x"}"#);
     assert!(text_of(&format).contains("rest_invalid_param"));
 }
@@ -1449,8 +1444,8 @@ fn other_types_plan_no_delete() {
 }
 
 /// An upload to the media collection plans its fields, refuses a parent
-/// that is a revision or an attachment and answers 501 for the fields not
-/// ported; once written it answers the attachment with `201`, or the
+/// that is a revision or an attachment and answers 501 for a `url` and for
+/// texts that are no text; once written it answers the attachment with `201`, or the
 /// upload's refusal.
 #[test]
 fn uploads_plan_their_fields() {
@@ -1499,18 +1494,6 @@ fn uploads_plan_their_fields() {
         );
     }
     for body in [
-        r#"{"date":"2026-01-02T03:04:05"}"#,
-        r#"{"date_gmt":"2026-01-02T03:04:05"}"#,
-        r#"{"slug":"a"}"#,
-        r#"{"status":"private"}"#,
-        r#"{"author":1}"#,
-        r#"{"comment_status":"closed"}"#,
-        r#"{"ping_status":"closed"}"#,
-        r#"{"meta":{}}"#,
-        r#"{"template":""}"#,
-        r#"{"featured_media":0}"#,
-        r#"{"generate_sub_sizes":false}"#,
-        r#"{"convert_format":false}"#,
         r#"{"url":"http://example.test/a.jpg"}"#,
         r#"{"title":{"raw":5}}"#,
         r#"{"caption":{"raw":5}}"#,
@@ -1519,8 +1502,6 @@ fn uploads_plan_their_fields() {
         let served = answered("administrator", "POST", "/wp/v2/media", body);
         assert_eq!(served.status, 501, "{body}");
     }
-    let asked = Asked::new("administrator", "POST", "/wp/v2/media&slug=a", "");
-    assert_eq!(on(&site, &asked, Outcome::Written(95)).1.status, 501);
 }
 
 /// A role given twice is added once, as `add_role()` skips a role the user
@@ -1629,10 +1610,39 @@ fn what_a_media_update_does_not_port_is_refused_before_it_writes() {
     let (plan, served) = sent(r#"{"post":9132}"#);
     assert!(plan.is_none() && served.status == 400, "{served:?}");
     assert!(text_of(&served).contains("Invalid parent type."));
-    // An answer the file's metadata would make unported: 9152 has no file size.
+    // An attachment with no file size is answered with the size of its file.
     let asked = Asked::new(who, "POST", "/wp/v2/media/9152", r#"{"title":"T"}"#);
     let (plan, served) = on(&media(who), &asked, Outcome::Written(9152));
-    assert!(plan.is_none() && served.status == 501 && served.body.is_empty());
+    assert!(plan.is_some() && served.status == 200, "{served:?}");
+}
+
+/// An attachment whose answer needs its original image's size, which a
+/// site that does not read its uploads cannot give or an original outside
+/// its folder has none, is refused before the update writes anything.
+#[test]
+fn an_attachment_whose_answer_is_not_ported_is_not_updated() {
+    let who = "administrator";
+    let over = |deny| Oracle {
+        role: who,
+        fixture: site::Fixture {
+            ttd: false,
+            pretty: false,
+            extra: false,
+            state: Some(site::with_sizes()),
+        },
+        deny,
+    };
+    let update = |site: &Oracle, id: u32| {
+        let target = format!("/wp/v2/media/{id}");
+        let asked = Asked::new(who, "POST", &target, r#"{"title":"T"}"#);
+        on(site, &asked, Outcome::Written(u64::from(id)))
+    };
+    for (deny, id) in [(&["no_uploads"][..], 9205), (&[], 9211)] {
+        let (plan, served) = update(&over(deny), id);
+        assert!(plan.is_none() && served.status == 501, "{id} {served:?}");
+    }
+    let (plan, served) = update(&over(&[]), 9205);
+    assert!(plan.is_some() && served.status == 200, "{served:?}");
 }
 
 /// A media delete is forced, or refused as `MEDIA_TRASH` is off; with it on,

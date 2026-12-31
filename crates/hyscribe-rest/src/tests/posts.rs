@@ -77,6 +77,23 @@ impl Site for Oracle {
             () => Some(None),
         }
     }
+    /// The files `reference/rest/filesize-golden.sh` makes, and no others,
+    /// unless `deny` says there is no uploads folder (`no_uploads`).
+    fn file_size(&self, file: &str) -> Option<u64> {
+        if self.deny.contains(&"no_uploads") {
+            return None;
+        }
+        match file {
+            "2026/07/size-there.png" | "2026/07/size-zero.png" => Some(2048),
+            "2026/07/size-empty.png" => Some(0),
+            "2026/07/size-text.png" => Some(1536),
+            "2026/07/size-scaled.png" => Some(3072),
+            "2026/07/size-scaled-scaled.png" => Some(100),
+            "2026/07/size-orphan-scaled.png" => Some(700),
+            "2026/07/size-junk.png" => Some(1000),
+            _ => None,
+        }
+    }
     fn wp_hash(&self, _: &[u8]) -> Option<String> {
         None
     }

@@ -202,9 +202,10 @@ fn anywhere(name: &str) -> bool {
 
 /// The tags of the global post alone, answered over the post a feed, a block
 /// template, an embed or a REST request is rendering while a callback runs.
-const OF_POST: [&str; 45] = [
+const OF_POST: [&str; 46] = [
     "the_author_meta",
     "the_author_posts_link",
+    "the_category",
     "the_modified_date",
     "the_modified_time",
     "the_permalink",

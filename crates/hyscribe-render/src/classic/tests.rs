@@ -2834,6 +2834,7 @@ impl Site for Shelf {
             }],
             (1, "category") => vec![term(5, "Cat")],
             (1, "genre") => vec![term(6, "Novel")],
+            (25, "post_tag") => vec![term(6, "Red"), term(7, "Blue")],
             _ => Vec::new(),
         }
     }
@@ -3141,6 +3142,75 @@ fn the_date_tags_read_the_post_named() {
     );
     let shown = [text("j M"), text("<b>"), text("</b>")];
     assert_eq!(print("the_modified_date", &shown).unwrap(), b"<b>2 Nov</b>");
+}
+
+#[test]
+fn title_and_modified_date_print_or_return_by_display() {
+    let check = |name: &str, prefix: &[Value], expected: &str| {
+        on_shelf(|page, scope| {
+            assert_eq!(
+                page.print(scope, (name, prefix)),
+                Ok(expected.as_bytes().to_vec())
+            );
+            assert_eq!(page.get(scope, name, prefix), Err(Unserved));
+            for display in [Value::Bool(true), text("yes")] {
+                let mut args = prefix.to_vec();
+                args.push(display);
+                assert_eq!(
+                    page.print(scope, (name, &args)),
+                    Ok(expected.as_bytes().to_vec())
+                );
+                assert_eq!(page.get(scope, name, &args), Err(Unserved));
+            }
+            for display in [Value::Bool(false), text("0")] {
+                let mut args = prefix.to_vec();
+                args.push(display);
+                assert_eq!(page.print(scope, (name, &args)), Ok(Vec::new()));
+                assert_eq!(page.get(scope, name, &args), Ok(text(expected)));
+                args.push(Value::Null);
+                assert_eq!(page.print(scope, (name, &args)), Err(Unserved));
+                assert_eq!(page.get(scope, name, &args), Err(Unserved));
+            }
+        });
+    };
+    check("the_title", &[text("<b>"), text("</b>")], "<b>Mine</b>");
+    check(
+        "the_modified_date",
+        &[text("j M"), text("<b>"), text("</b>")],
+        "<b>2 Nov</b>",
+    );
+
+    let clear = |request: &mut Request| request.posts[0].title.clear();
+    on_posts(&[1], &clear, |page, scope| {
+        let mut args = vec![text("<b>"), text("</b>"), Value::Bool(true)];
+        assert_eq!(page.print(scope, ("the_title", &args)), Ok(Vec::new()));
+        args[2] = Value::Bool(false);
+        assert_eq!(page.get(scope, "the_title", &args), Ok(Value::Null));
+    });
+}
+
+#[test]
+fn modified_date_runs_the_same_filter_in_each_display_mode() {
+    let ((), calls) = filtered(vec![("the_modified_date", text("Changed"))], || {
+        on_shelf(|page, scope| {
+            let mut args = [text("j M"), text("<b>"), text("</b>"), Value::Bool(true)];
+            let name = "the_modified_date";
+            assert_eq!(page.print(scope, (name, &args)), Ok(b"Changed".to_vec()));
+            args[3] = Value::Bool(false);
+            assert_eq!(page.print(scope, (name, &args)), Ok(Vec::new()));
+            assert_eq!(page.get(scope, name, &args), Ok(text("Changed")));
+        });
+    });
+    assert_eq!(
+        calls,
+        vec![
+            (
+                "the_modified_date".into(),
+                vec![text("j M"), text("<b>"), text("</b>")],
+            );
+            3
+        ]
+    );
 }
 
 /// The filters of the date tags run in PHP's order, by their names.

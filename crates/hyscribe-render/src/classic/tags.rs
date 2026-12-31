@@ -7,7 +7,7 @@
 //! include a post object crosses to no extension yet.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
-use hyscribe_model::hooks::{apply_filters, do_action};
+use hyscribe_model::hooks::{apply_filters, do_action, has_filter};
 use hyscribe_model::{Post, Term, User};
 use hyscribe_phpser::{Key, Value, is_empty_string, json_encode};
 
@@ -248,17 +248,23 @@ impl Classic {
                 let kept = |allowed: Vec<u8>| crate::kses::wp_kses_json(&first, &allowed, &host);
                 return allowed.and_then(json_encode).map(kept).ok_or(Unserved);
             }
-            ("the_title", 0..=2) => {
+            ("the_title", 0..=3) => {
                 let title = the_title(self.needs_post(request)?);
                 if title.is_empty() {
                     return Ok(Vec::new());
                 }
-                [
+                let title = [
                     text(0).unwrap_or_default(),
                     title,
                     text(1).unwrap_or_default(),
                 ]
-                .concat()
+                .concat();
+                // With a false `$display` the title is only returned.
+                if args.get(2).is_some_and(Value::is_empty) {
+                    Vec::new()
+                } else {
+                    title
+                }
             }
             ("the_permalink", 0) => esc_url(&permalink(site, self.needs_post(request)?)),
             ("post_class", 0 | 1) => {
@@ -289,7 +295,15 @@ impl Classic {
                 let before = label(args, b"Tags: ");
                 let separator = text(1).unwrap_or_else(|| b", ".to_vec());
                 let after = text(2).unwrap_or_default();
-                tag_list(site, post, (&before, &separator, &after))?.unwrap_or_default()
+                // `the_tags()` names no post, so the filter sees the `0`
+                // `get_the_tag_list()` was called with.
+                tag_list(site, Some(post), [before, separator, after], &Value::Int(0))?
+                    .to_php_string()
+            }
+            ("the_category", 0..=3) => {
+                let post = self.named_post(scope, args.get(2))?;
+                let parents = text(1).unwrap_or_default();
+                category_list(site, post.as_ref(), (&first, &parents))?
             }
             ("edit_post_link", 0..=5) => self.edit_post_link(scope, args)?,
             ("the_posts_pagination", 0 | 1) => self.posts_pagination(scope, args.first())?,
@@ -477,16 +491,28 @@ impl Classic {
             ("max_num_pages", []) => Value::Int(request.max_pages as i64),
             // In English.
             ("wp_get_list_item_separator", []) => string(b", ".to_vec()),
-            ("get_the_tag_list", _) if args.len() <= 3 => {
-                let post = self.needs_post(request)?;
+            ("get_the_tag_list", _) if args.len() <= 4 => {
+                let post = self.named_post(scope, args.get(3))?;
                 let text = |at: usize| args.get(at).map(Value::to_php_string).unwrap_or_default();
-                let list = tag_list(site, post, (&text(0), &text(1), &text(2)))?;
-                list.map_or(Value::Bool(false), string)
+                let given = args.get(3).unwrap_or(&Value::Int(0));
+                tag_list(site, post.as_ref(), [text(0), text(1), text(2)], given)?
             }
-            ("get_the_category_list", _) if args.len() <= 2 => {
-                let post = self.needs_post(request)?;
+            ("get_the_category_list", _) if args.len() <= 3 => {
+                let post = self.named_post(scope, args.get(2))?;
                 let text = |at: usize| args.get(at).map(Value::to_php_string).unwrap_or_default();
-                string(category_list(site, post, (&text(0), &text(1)))?)
+                string(category_list(site, post.as_ref(), (&text(0), &text(1)))?)
+            }
+            // With a false `$display` these printing tags only answer.
+            ("the_title", [before, after, display]) if display.is_empty() => {
+                let title = the_title(self.needs_post(request)?);
+                if title.is_empty() {
+                    Value::Null
+                } else {
+                    string([before.to_php_string(), title, after.to_php_string()].concat())
+                }
+            }
+            ("the_modified_date", [_, _, _, display]) if display.is_empty() => {
+                string(self.modified_date(scope, args))
             }
             ("get_the_author", []) => {
                 let user = self.author(site, request);
@@ -973,67 +999,85 @@ fn registered<'a>(site: &'a dyn Site, name: &[u8]) -> Option<&'a crate::types::P
     types.find(|own| own.name.as_bytes() == name)
 }
 
-/// `get_the_tag_list( $before, $sep, $after )` of `post`: its tags
-/// linked, none without any; the separator is not printed past the bound.
+/// `the_tags` receives false for a post with no tags and the original post argument.
 fn tag_list(
     site: &dyn Site,
-    post: &Post,
-    (before, separator, after): (&[u8], &[u8], &[u8]),
-) -> Result<Option<Vec<u8>>, Unserved> {
-    let terms = site.post_terms(post.id, "post_tag");
-    if terms.is_empty() {
-        return Ok(None);
+    post: Option<&Post>,
+    [before, separator, after]: [Vec<u8>; 3],
+    given: &Value,
+) -> Result<Value, Unserved> {
+    let terms = post.map_or_else(Vec::new, |post| site.post_terms(post.id, "post_tag"));
+    let list = if terms.is_empty() {
+        Value::Bool(false)
+    } else {
+        let links: Vec<Vec<u8>> = terms
+            .iter()
+            .map(|term| {
+                let href = esc_url(&term_link(site, "post_tag", term));
+                [
+                    &b"<a href=\""[..],
+                    &href,
+                    b"\" rel=\"tag\">",
+                    &term.name,
+                    b"</a>",
+                ]
+                .concat()
+            })
+            .collect();
+        let links = apply_filters("term_links-post_tag", links, &[]);
+        if !repeats(links.len(), separator.len()) {
+            return Err(Unserved);
+        }
+        Value::String([&before[..], &links.join(separator.as_slice()), &after].concat())
+    };
+    if has_filter("the_tags") {
+        Ok(apply_filters(
+            "the_tags",
+            list,
+            &[&before, &separator, &after, given],
+        ))
+    } else {
+        Ok(list)
     }
-    let links: Vec<Vec<u8>> = terms
-        .iter()
-        .map(|term| {
-            let href = esc_url(&term_link(site, "post_tag", term));
-            [
-                &b"<a href=\""[..],
-                &href,
-                b"\" rel=\"tag\">",
-                &term.name,
-                b"</a>",
-            ]
-            .concat()
-        })
-        .collect();
-    let links = apply_filters("term_links-post_tag", links, &[]);
-    if !repeats(links.len(), separator.len()) {
-        return Err(Unserved);
-    }
-    let list = [before, &links.join(separator)[..], after].concat();
-    let args: [&dyn std::any::Any; 4] = [
-        &before.to_vec(),
-        &separator.to_vec(),
-        &after.to_vec(),
-        &(post.id as i64),
-    ];
-    Ok(Some(apply_filters("the_tags", list, &args)))
 }
 
-/// `get_the_category_list( $separator, $parents )` of `post`, its
-/// categories linked; `$parents`, which links their parents too, is not
-/// ported, nor is a separator past the bound.
+/// `get_the_category_list( $separator, $parents, $post_id )` of `post`,
+/// which a page that did not read it leaves none: its categories linked;
+/// `$parents`, which links their parents too, is not ported, nor is a
+/// separator past the bound.
 fn category_list(
     site: &dyn Site,
-    post: &Post,
+    post: Option<&Post>,
     (separator, parents): (&[u8], &[u8]),
 ) -> Result<Vec<u8>, Unserved> {
     if !parents.is_empty() {
         return Err(Unserved);
     }
-    let args: [&dyn std::any::Any; 2] = [&separator.to_vec(), &parents.to_vec()];
+    let filtered = |list| {
+        if has_filter("the_category") {
+            apply_filters(
+                "the_category",
+                list,
+                &[&separator.to_vec(), &parents.to_vec()],
+            )
+        } else {
+            list
+        }
+    };
+    // A post the page did not read has no type, so nothing in a category.
+    let Some(post) = post else {
+        return Ok(filtered(Vec::new()));
+    };
     // Of core's post types, only posts have categories.
     let own = registered(site, post.post_type.as_bytes());
     let has = own.is_some_and(|own| own.taxonomies.iter().any(|name| name == b"category"));
     if post.post_type != "post" && !has {
-        return Ok(apply_filters("the_category", Vec::new(), &args));
+        return Ok(filtered(Vec::new()));
     }
     let categories = site.post_terms(post.id, "category");
     if categories.is_empty() {
         let none = b"Uncategorized".to_vec();
-        return Ok(apply_filters("the_category", none, &args));
+        return Ok(filtered(none));
     }
     if !repeats(categories.len(), separator.len()) {
         return Err(Unserved);
@@ -1058,7 +1102,7 @@ fn category_list(
         let links: Vec<Vec<u8>> = categories.iter().map(link).collect();
         links.join(separator)
     };
-    Ok(apply_filters("the_category", list, &args))
+    Ok(filtered(list))
 }
 
 /// `get_bloginfo( $show, $filter )`, `display` running the `bloginfo` or

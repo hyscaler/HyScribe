@@ -23,6 +23,9 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Site Health recommends MySQL 8.4, and says in plain words which HyScribe version it is and which WordPress it stands in for
 - Edit Media uses `_fix_attachment_links()` to give matching links in the description their attachment-page permalinks, then saves the rewrite through the attachment update path
 - `wp_get_attachment_image()` keeps a numeric `width` or `height` it is given. The filters `wp_get_attachment_image_src`, `wp_calculate_image_srcset_meta`, `max_srcset_image_width`, `wp_calculate_image_srcset`, `wp_calculate_image_sizes` and `wp_img_tag_add_auto_sizes` are served on the images HyScribe builds
+- Classic themes can print `the_category()` and name a visible post in the category and tag lists. `the_tags` receives the original post argument.
+- `the_title()` and `the_modified_date()` honor the display argument and return their result through the getter when display is false.
+
 ## 2026-12-30: Front end requests and editing
 
 - Canonical redirects handle the home's `www.` spelling and trailing encoded nonbreaking spaces. The favicon uses the site icon

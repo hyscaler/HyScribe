@@ -7592,8 +7592,6 @@ async fn sidebars_and_meta_follow_their_arguments() {
         ThemeCall::Conditional("is_active_sidebar".into(), Vec::new()),
         ThemeCall::Conditional("has_nav_menu".into(), Vec::new()),
         get("wp_unique_id", &["a", "b"]),
-        get("get_the_tag_list", &["", ", ", "", "x"]),
-        get("get_the_category_list", &[", ", "", "x"]),
         get("get_template_directory_uri", &["x"]),
         get("get_the_author_meta", &["nickname"]),
         get("get_the_author_meta", &["user_email"]),
@@ -7651,6 +7649,20 @@ async fn sidebars_and_meta_follow_their_arguments() {
     );
     assert_eq!(answers[17], "Ok(Null)");
     assert_eq!(answers[18..], vec![unserved.clone(); answers.len() - 18]);
+    // A list of the post named by an argument: none of it, as `get_post()`
+    // finds nothing of a name that is no ID.
+    let calls = vec![
+        get("get_the_tag_list", &["", ", ", "", "x"]),
+        get("get_the_category_list", &[", ", "", "x"]),
+        get("get_the_category_list", &[", ", "", "1"]),
+        print("the_category", &[", ", "", "1"]),
+    ];
+    let answers = on_page(&site, "/?p=1", (true, true), calls).await;
+    assert_eq!(answers[0], b"false".to_vec());
+    assert_eq!(answers[1], b"".to_vec());
+    let listed = String::from_utf8(answers[2].clone()).unwrap();
+    assert!(listed.contains("rel=\"category"), "{listed}");
+    assert_eq!(answers[3], answers[2]);
     // A label of its own, and no post to navigate from.
     let labelled = array(&[("aria_label", text("Near"))]);
     let calls = vec![raw("the_post_navigation", vec![labelled])];

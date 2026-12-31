@@ -17,6 +17,176 @@ fn get(ids: &[u64], name: &str, args: &[Value]) -> Result<Value, Unserved> {
     on_posts(ids, NONE, |page, scope| page.get(scope, name, args))
 }
 
+#[test]
+fn category_and_tag_lists_read_the_named_post() {
+    let category = "get_the_category_list";
+    let tags = "get_the_tag_list";
+    let cat_args = |id| [text(" / "), text(""), id];
+    let tag_args = |id| [text("<b>"), text(" / "), text("</b>"), id];
+    let cat = r#"<a href="/?cat=5" rel="category">Cat</a>"#;
+    let tagged = concat!(
+        r#"<b><a href="/?tag=red" rel="tag">Red</a> / "#,
+        r#"<a href="/?tag=blue" rel="tag">Blue</a></b>"#,
+    );
+    let print_category = |ids: &[u64], args: &[Value]| {
+        on_posts(ids, NONE, |page, scope| {
+            page.print(scope, ("the_category", args))
+        })
+    };
+    assert_eq!(get(&[9], category, &cat_args(Value::Int(1))), Ok(text(cat)));
+    assert_eq!(
+        print_category(&[9], &cat_args(Value::Int(1))),
+        Ok(cat.as_bytes().to_vec())
+    );
+    assert_eq!(get(&[], tags, &tag_args(Value::Int(25))), Ok(text(tagged)));
+    for empty in [Value::Bool(false), Value::Int(0), text(""), text("0")] {
+        assert_eq!(get(&[1], category, &cat_args(empty.clone())), Ok(text(cat)));
+        assert_eq!(
+            print_category(&[1], &cat_args(empty.clone())),
+            Ok(cat.as_bytes().to_vec())
+        );
+        assert_eq!(get(&[25], tags, &tag_args(empty)), Ok(text(tagged)));
+    }
+    for id in [2, 99] {
+        assert_eq!(get(&[1], category, &cat_args(Value::Int(id))), Ok(text("")));
+        assert_eq!(
+            get(&[25], tags, &tag_args(Value::Int(id))),
+            Ok(Value::Bool(false))
+        );
+    }
+    let list = format!("<ul class=\"post-categories\">\n\t<li>{cat}</li></ul>");
+    assert_eq!(print_category(&[1], &[]), Ok(list.into_bytes()));
+}
+
+#[test]
+fn category_and_tag_list_getters_refuse_surplus_arguments() {
+    assert_eq!(get(&[1], "wp_get_list_item_separator", &[]), Ok(text(", ")));
+    let surplus = [const { Value::Null }; 5];
+    assert_eq!(
+        get(&[1], "get_the_category_list", &surplus[..4]),
+        Err(Unserved)
+    );
+    assert_eq!(get(&[25], "get_the_tag_list", &surplus), Err(Unserved));
+}
+
+#[test]
+fn category_and_tag_filters_receive_php_arguments() {
+    use hyscribe_model::hooks::{Dispatch, scoped};
+    use std::sync::{Arc, Mutex};
+
+    type Call = (String, Value, Vec<Value>);
+    #[derive(Default)]
+    struct Spy(Mutex<Vec<Call>>);
+    impl Dispatch for Spy {
+        fn attached(&self, hook: &str) -> bool {
+            matches!(hook, "the_category" | "the_tags" | "term_links-post_tag")
+        }
+
+        fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
+            self.0
+                .lock()
+                .unwrap()
+                .push((hook.into(), value.clone(), args.to_vec()));
+            match hook {
+                "the_category" => text("Filtered categories"),
+                "the_tags" => text("Filtered tags"),
+                _ => value,
+            }
+        }
+
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+
+    let spy = Arc::new(Spy::default());
+    let dispatch: Arc<dyn Dispatch> = spy.clone();
+    scoped(&dispatch, || {
+        let print = |ids: &[u64], name, args: &[Value]| {
+            on_posts(ids, NONE, |page, scope| page.print(scope, (name, args)))
+        };
+        let category_args = [text(" / "), text(""), text("1")];
+        assert_eq!(
+            print(&[9], "the_category", &category_args),
+            Ok(b"Filtered categories".to_vec())
+        );
+        assert_eq!(
+            get(&[9], "get_the_category_list", &category_args),
+            Ok(text("Filtered categories"))
+        );
+        assert_eq!(
+            print(&[9], "the_category", &[text(""), text(""), Value::Int(99)]),
+            Ok(b"Filtered categories".to_vec())
+        );
+        assert_eq!(
+            get(
+                &[25],
+                "get_the_tag_list",
+                &[text("<b>"), text(" / "), text("</b>"), text("0")]
+            ),
+            Ok(text("Filtered tags"))
+        );
+        assert_eq!(print(&[1], "the_tags", &[]), Ok(b"Filtered tags".to_vec()));
+        assert_eq!(
+            get(
+                &[25],
+                "get_the_tag_list",
+                &[text(""), text(""), text(""), Value::Bool(false)]
+            ),
+            Ok(text("Filtered tags"))
+        );
+        assert_eq!(
+            get(
+                &[25],
+                "get_the_tag_list",
+                &[text(""), text(""), text(""), Value::Int(99)]
+            ),
+            Ok(text("Filtered tags"))
+        );
+    });
+    let red = r#"<a href="/?tag=red" rel="tag">Red</a>"#;
+    let blue = r#"<a href="/?tag=blue" rel="tag">Blue</a>"#;
+    let cat = r#"<a href="/?cat=5" rel="category">Cat</a>"#;
+    let cat_call = (
+        "the_category".into(),
+        text(cat),
+        vec![text(" / "), text("")],
+    );
+    let links = (
+        "term_links-post_tag".into(),
+        array_of(vec![text(red), text(blue)]),
+        vec![],
+    );
+    assert_eq!(
+        *spy.0.lock().unwrap(),
+        [
+            cat_call.clone(),
+            cat_call,
+            ("the_category".into(), text(""), vec![text(""), text("")]),
+            links.clone(),
+            (
+                "the_tags".into(),
+                text(&format!("<b>{red} / {blue}</b>")),
+                vec![text("<b>"), text(" / "), text("</b>"), text("0")],
+            ),
+            (
+                "the_tags".into(),
+                Value::Bool(false),
+                vec![text("Tags: "), text(", "), text(""), Value::Int(0)],
+            ),
+            links,
+            (
+                "the_tags".into(),
+                text(&format!("{red}{blue}")),
+                vec![text(""), text(""), text(""), Value::Bool(false)],
+            ),
+            (
+                "the_tags".into(),
+                Value::Bool(false),
+                vec![text(""), text(""), text(""), Value::Int(99)],
+            ),
+        ]
+    );
+}
+
 /// A post asks for its password by its ID or as the global one; no post
 /// asks for none, and one the visitor may not see is not served.
 #[test]

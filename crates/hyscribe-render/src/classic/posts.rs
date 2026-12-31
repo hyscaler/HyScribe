@@ -11,7 +11,7 @@
 
 use hyscribe_kses::esc_attr;
 use hyscribe_model::Post;
-use hyscribe_model::hooks::apply_filters;
+use hyscribe_model::hooks::{apply_filters, has_filter};
 use hyscribe_phpser::{Key, Value, decode};
 
 use super::tags::image_size;
@@ -498,6 +498,19 @@ impl Classic {
         })
     }
 
+    /// Both modes of `the_modified_date()` filter the date with its wrappers.
+    pub(super) fn modified_date(&self, scope: &Scope<'_>, args: &[Value]) -> Vec<u8> {
+        let text = |at: usize| args.get(at).map(Value::to_php_string).unwrap_or_default();
+        let (before, after) = (text(1), text(2));
+        let date = self.own_stamp(scope, Stamp::ModifiedDate, args.first());
+        let date = [&before[..], &date, &after].concat();
+        if has_filter("the_modified_date") {
+            apply_filters("the_modified_date", date, &[&text(0), &before, &after])
+        } else {
+            date
+        }
+    }
+
     /// The tags that print what they answer, with the text a filter sees.
     pub(super) fn print_post_tag(
         &mut self,
@@ -515,11 +528,14 @@ impl Classic {
                 let time = self.own_stamp(scope, Stamp::ModifiedTime, args.first());
                 apply_filters(name, time, &[&format])
             }
-            ("the_modified_date", 0..=3) => {
-                let text = |at: usize| args.get(at).map(Value::to_php_string).unwrap_or_default();
-                let date = self.own_stamp(scope, Stamp::ModifiedDate, args.first());
-                let date = [text(1), date, text(2)].concat();
-                apply_filters(name, date, &[&format, &text(1), &text(2)])
+            ("the_modified_date", 0..=4) => {
+                let date = self.modified_date(scope, args);
+                // With a false `$display` the date is only returned.
+                if args.get(3).is_some_and(Value::is_empty) {
+                    Vec::new()
+                } else {
+                    date
+                }
             }
             ("previous_post_link", 0..=5) => self.adjacent_link(scope, true, args)?,
             ("next_post_link", 0..=5) => self.adjacent_link(scope, false, args)?,

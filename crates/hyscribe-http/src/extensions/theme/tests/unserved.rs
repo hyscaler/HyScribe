@@ -304,3 +304,72 @@ async fn no_avatar_is_shown_where_avatars_are_off() {
     let avatar = answers(&site, "/?p=1", avatar).await;
     assert_eq!(avatar, [Ok(Value::Bool(false))]);
 }
+
+/// The printing tags of a post's title, date and categories with a false
+/// `$display`, another post or an argument not ported, and the links between
+/// a post's pages of comments with every argument given.
+#[tokio::test(flavor = "multi_thread")]
+async fn titles_categories_and_comment_links_follow_their_last_arguments() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = content().await;
+    let site = site_on(&db, OPTIONS).await;
+    let no = Value::Bool(false);
+    let titled = [text("<b>"), text("</b>"), no.clone()];
+    let missing = [text(", "), text(""), Value::Int(99_999)];
+    let calls = vec![
+        ThemeCall::ThePost,
+        got("the_title", &titled),
+        printed("the_title", &titled),
+        got("the_modified_date", &[text("Y"), text("<"), text(">"), no]),
+        printed("the_category", &missing),
+        got("get_the_category_list", &missing),
+        got(
+            "get_previous_comments_link",
+            &[text("Older"), Value::Int(3)],
+        ),
+        got(
+            "get_next_comments_link",
+            &[text("Newer"), Value::Int(5), Value::Int(2)],
+        ),
+    ];
+    let served = answers(&site, "/?p=1", calls).await;
+    let served: Vec<Value> = served.into_iter().skip(1).map(Result::unwrap).collect();
+    let [title, shown, modified, category, list, older, newer] = &served[..] else {
+        panic!("{served:?}");
+    };
+    assert_eq!(title, &text("<b>Hello world!</b>"));
+    assert_eq!(shown, &text(""));
+    assert_eq!(modified, &text("<2026>"));
+    assert_eq!((category, list), (&text(""), &text("")));
+    let link = |value: &Value| String::from_utf8(value.to_php_string()).unwrap();
+    assert!(link(older).contains("cpage=2"), "{older:?}");
+    assert!(link(older).contains("Older"), "{older:?}");
+    assert!(link(newer).contains("cpage=3"), "{newer:?}");
+    // Once the comments are listed, and on the first and the last page.
+    let mut calls = in_the_loop();
+    calls.extend([(5, 2), (5, 0), (5, 5)].map(|(max, page)| {
+        let args = [text("Newer"), Value::Int(max), Value::Int(page)];
+        got("get_next_comments_link", &args)
+    }));
+    let listed = answers(&site, "/?p=1", calls).await.split_off(2);
+    let [third, second, past] = &listed[..] else {
+        panic!("{listed:?}");
+    };
+    assert_eq!(third.as_ref(), Ok(newer));
+    assert!(link(second.as_ref().unwrap()).contains("cpage=2"));
+    assert_eq!(past, &Ok(Value::Null));
+    // A post without a title answers nothing.
+    let untitled = vec![ThemeCall::ThePost, got("the_title", &titled)];
+    let untitled = answers(&site, "/?p=964", untitled).await.pop();
+    assert_eq!(untitled, Some(Ok(Value::Null)));
+    let odd = array(&[("x", Value::Int(1))]);
+    let refusing = vec![
+        printed("the_category", &[text(""), text(""), odd.clone()]),
+        printed("the_category", &[text(""), text("multiple")]),
+        got("get_the_category_list", &[text(""), text(""), odd]),
+    ];
+    refused(&site, "/?p=1", vec![ThemeCall::ThePost], refusing).await;
+    // A page of no post has no title to answer.
+    let nowhere = vec![got("the_title", &titled), printed("the_title", &titled)];
+    refused(&site, "/?p=3", Vec::new(), nowhere).await;
+}

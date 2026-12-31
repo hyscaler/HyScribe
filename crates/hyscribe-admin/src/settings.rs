@@ -41,9 +41,7 @@ pub trait SettingsSite: UsersSite {
 
     /// What "Use This Page" has just saved, which the Privacy screen it
     /// answers with shows in place of the option it read before.
-    fn privacy_saved(&self) -> Option<PrivacySaved> {
-        None
-    }
+    fn privacy_saved(&self) -> Option<PrivacySaved>;
 }
 
 /// The page "Use This Page" saved as the privacy policy page and the notice

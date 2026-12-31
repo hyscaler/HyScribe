@@ -16,7 +16,7 @@ use super::navigation::{
     paginate_links, paginated, parsed,
 };
 use super::{Classic, Scope, Unserved};
-use crate::core_blocks::{number_format, previous_link, request_cpage};
+use crate::core_blocks::{next_link, number_format, previous_link, request_cpage};
 use crate::discussion::{comments_number, comments_open, pings_open};
 use crate::formatting::expand;
 use crate::permalinks::{Permalinks, permalink};
@@ -71,7 +71,8 @@ impl Classic {
         }
     }
 
-    /// `get_next_comments_link( $label, $max_page, $page )`.
+    /// `get_next_comments_link( $label, $max_page, $page )`, which links
+    /// before `comments_template()` too, up to a `$max_page` given.
     pub(super) fn next_comments_link(
         &self,
         scope: &Scope<'_>,
@@ -82,9 +83,13 @@ impl Classic {
         let context = &self.renderer(scope, post).context;
         let label = label_or(args.first(), "Newer Comments &raquo;");
         let max = args.get(1).map_or(0, Value::to_int);
-        self.comments
-            .as_ref()?
-            .newer(context, &label, max, given_page(page))
+        // `if ( ! $page )`: a page given as 0 is the first.
+        let page = given_page(page).map(|page| if page == 0 { 1 } else { page });
+        match &self.comments {
+            Some(thread) => thread.newer(context, &label, max, page),
+            // No comments are counted yet: the page count is the given one.
+            None => next_link(context, page, max, &label),
+        }
     }
 
     /// `paginate_comments_links( $args )`: the links of the comment pages,

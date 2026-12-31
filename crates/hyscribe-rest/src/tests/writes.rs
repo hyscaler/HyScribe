@@ -1942,6 +1942,25 @@ fn roles_are_added_once_each() {
     assert_eq!(save.roles, Some(vec![b"administrator".to_vec()]));
 }
 
+/// A role the site does not have is refused, and so is one without
+/// `edit_users` for oneself.
+#[test]
+fn an_unknown_role_and_the_loss_of_one_s_own_are_refused() {
+    for (role, status, why) in [
+        ("nobody", 400, "The role nobody does not exist."),
+        ("subscriber", 403, "not allowed to give users that role"),
+    ] {
+        let body = format!(r#"{{"roles":["{role}"]}}"#);
+        let asked = Asked::new("administrator", "POST", "/wp/v2/users/1", &body);
+        let (plan, served) = on(&oracle("administrator", &[]), &asked, Outcome::Written(1));
+        assert!(plan.is_none(), "{role}");
+        assert_eq!(served.status, status, "{role}");
+        let text = text_of(&served);
+        assert!(text.contains("rest_user_invalid_role"), "{text}");
+        assert!(text.contains(why), "{text}");
+    }
+}
+
 /// Updating a user with only `id` and `roles` asks only `promote_user`; any
 /// other parameter (or empty `roles`) still asks `edit_user`.
 #[test]

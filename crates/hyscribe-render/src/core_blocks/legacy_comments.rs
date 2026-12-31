@@ -262,7 +262,7 @@ impl Thread {
     /// The `cpage` query var as the comment tags read it: the page, 1 for
     /// none.
     pub(crate) fn cpage_or_first(&self) -> i64 {
-        if self.page.truthy { self.page.page } else { 1 }
+        self.page.or_first()
     }
 
     /// `get_comment_pages_count()`: none where the page shows no comments.
@@ -291,19 +291,31 @@ impl Thread {
         max_page: i64,
         page: Option<i64>,
     ) -> Option<String> {
-        let page = page.map_or(
-            self.cpage_or_first(),
-            |page| if page == 0 { 1 } else { page },
-        );
-        let next = page + 1;
         let max = if max_page != 0 {
             max_page
         } else {
             self.pages()
         };
-        (context.request.singular && next <= max)
-            .then(|| comments_link(context, (next, max), label, "next_comments_link_attributes"))
+        next_page_link(context, page.unwrap_or(self.cpage_or_first()), max, label)
     }
+}
+
+/// `get_next_comments_link()` where no comments were set up: from `page` if
+/// given, else from the page the request names, up to `max`.
+pub(crate) fn next_link(
+    context: &Context<'_>,
+    page: Option<i64>,
+    max: i64,
+    label: &str,
+) -> Option<String> {
+    let page = page.unwrap_or_else(|| cpage_var(context, 0).or_first());
+    next_page_link(context, page, max, label)
+}
+
+fn next_page_link(context: &Context<'_>, page: i64, max: i64, label: &str) -> Option<String> {
+    let next = page.saturating_add(1);
+    (context.request.singular && next <= max)
+        .then(|| comments_link(context, (next, max), label, "next_comments_link_attributes"))
 }
 
 /// `get_previous_comments_link( $label )` from the page the request names:
@@ -401,6 +413,13 @@ pub(crate) struct Cpage {
     truthy: bool,
     /// Set by `comments_template()`, as the request had none.
     set: bool,
+}
+
+impl Cpage {
+    /// The page, 1 for one PHP takes for false.
+    fn or_first(&self) -> i64 {
+        if self.truthy { self.page } else { 1 }
+    }
 }
 
 fn cpage_var(context: &Context<'_>, max_pages: i64) -> Cpage {

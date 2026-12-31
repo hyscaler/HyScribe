@@ -6177,6 +6177,7 @@ fn an_action_nobody_hooks_counts_for_did_action() -> Result<(), Fault> {
 }
 
 mod admin;
+mod compiled;
 mod database;
 mod depth;
 mod long_calls;

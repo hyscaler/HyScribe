@@ -6,11 +6,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use wasmtime::component::Linker;
+use wasmtime::component::{Component, Linker};
 use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap, UpdateDeadline};
 
 use crate::clock::{self, Clock, Meter, Times};
@@ -60,6 +60,13 @@ pub struct Host {
     pub(crate) constants: Arc<BTreeMap<String, String>>,
     pub(crate) stop: Arc<AtomicBool>,
     pub(crate) long_calls: Pool,
+    /// The last component compiled for each slug, by the SHA-256 of its
+    /// bytes: a load of the same bytes again (a fault record or a decision
+    /// changed, not the package) compiles nothing.
+    pub(crate) compiled: Mutex<BTreeMap<String, (String, Component)>>,
+    /// How many components were compiled, for the tests of the cache.
+    #[cfg(test)]
+    pub(crate) compilations: AtomicUsize,
     ticker: Option<JoinHandle<()>>,
 }
 
@@ -90,6 +97,9 @@ impl Host {
                 constants: Arc::default(),
                 stop,
                 long_calls: Pool::default(),
+                compiled: Mutex::default(),
+                #[cfg(test)]
+                compilations: AtomicUsize::new(0),
                 ticker: Some(ticker),
             }
         });

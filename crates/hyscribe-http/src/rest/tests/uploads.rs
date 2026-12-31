@@ -529,6 +529,11 @@ async fn routes_match_php(
     let (sessions, above) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let uploads = above.path().join("content/uploads");
     std::fs::create_dir_all(&uploads).unwrap();
+    // One runtime for every case: each site made anew would compile the
+    // extensions again.
+    let runtime = plugins
+        .as_ref()
+        .map(|plugins| Arc::new(hyscribe_ext::Runtime::new(plugins.path(), plugins.path())));
     let configured = |site: Arc<Site>| {
         let mut site = Arc::into_inner(site).unwrap();
         if over == Over::Unwritten {
@@ -537,8 +542,8 @@ async fn routes_match_php(
             site = site.with_uploads(kept.with_hooks(Arc::new(Unwritten(uploads.clone()))));
         }
         site.constants.disallow_unfiltered_html = disallow_unfiltered_html;
-        Arc::new(match &plugins {
-            Some(plugins) => site.with_extensions(plugins.path(), plugins.path()),
+        Arc::new(match &runtime {
+            Some(runtime) => site.with_shared_runtime(Arc::clone(runtime)),
             None => site,
         })
     };

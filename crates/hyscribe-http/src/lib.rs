@@ -639,6 +639,16 @@ impl Site {
         self.with_runtime(hyscribe_ext::Runtime::new(plugins, themes))
     }
 
+    /// The site whose extensions are run by `runtime`, which other sites
+    /// of a test share: what it compiled stays compiled.
+    #[cfg(test)]
+    pub(crate) fn with_shared_runtime(self, runtime: Arc<hyscribe_ext::Runtime>) -> Site {
+        Site {
+            extensions: Some(runtime),
+            ..self
+        }
+    }
+
     /// The site whose extensions `runtime` runs.
     pub fn with_runtime(self, runtime: hyscribe_ext::Runtime) -> Site {
         Site {

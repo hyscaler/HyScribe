@@ -292,7 +292,8 @@ pub fn approved(installed: &Installed) -> Result<Option<BTreeSet<String>>, Strin
     let decisions = decided(installed, 0)?;
     Ok(decisions.map(|decisions| {
         let mut approved = decisions.approved();
-        approved.retain(|item| items::allows(&installed.manifest, item));
+        let allows = items::allowing(&installed.manifest);
+        approved.retain(|item| allows(item));
         approved
     }))
 }
@@ -332,7 +333,8 @@ pub(crate) fn runs(installed: &Installed) -> Option<(Manifest, BTreeSet<String>)
     let decisions = decisions?;
     let mut approved = decisions.approved();
     let withheld = &decisions.added() - &approved;
-    approved.retain(|item| items::allows(manifest, item));
+    let allows = items::allowing(manifest);
+    approved.retain(|item| allows(item));
     Some((items::without(manifest, &withheld), approved))
 }
 
@@ -363,11 +365,8 @@ pub fn states(installed: &Installed) -> (BTreeMap<String, State>, Option<String>
         Ok(decisions) => decisions,
     };
     let added = decisions.as_ref().map(Decisions::added).unwrap_or_default();
-    all.extend(
-        added
-            .into_iter()
-            .filter(|item| items::allows(manifest, item)),
-    );
+    let allows = items::allowing(manifest);
+    all.extend(added.into_iter().filter(|item| allows(item)));
     let state = |item: String| {
         let decided = decisions.as_ref().and_then(|made| made.items.get(&item));
         let state = match decided.map(|decided| decided.decision) {
@@ -459,9 +458,8 @@ fn record(
     // One that does not read is decided anew.
     let made = decided(installed, asked.at).unwrap_or_default();
     let added = made.as_ref().map(Decisions::added).unwrap_or_default();
-    let asks = |item: &&String| {
-        items::allows(manifest, item) && (!items::added_hook(item) || added.contains(*item))
-    };
+    let allows = items::allowing(manifest);
+    let asks = |item: &&String| allows(item) && (!items::added_hook(item) || added.contains(*item));
     let mut named = asked.approve.iter().chain(asked.refuse);
     if let Some(item) = named.find(|item| !asks(item)) {
         return Err(format!("{item} is not a permission {id} asks for"));
@@ -478,8 +476,8 @@ fn record(
     let (mut decided, mut kept_pages, mut undecided) = made
         .map(|made| (made.items, made.pages, made.undecided))
         .unwrap_or_default();
-    decided.retain(|item, _| items::allows(manifest, item));
-    undecided.retain(|item| items::allows(manifest, item));
+    decided.retain(|item, _| allows(item));
+    undecided.retain(|item| allows(item));
     let (user, at) = (asked.user, asked.at);
     for (items, decision) in [
         (asked.approve, Decision::Approve),
@@ -588,13 +586,14 @@ pub(crate) fn carry(staging: &Path, old: Option<&Manifest>, new: &Manifest) -> s
     let renewed = renewed(old, new);
     // A host the old manifest listed is not one the owner named.
     let lacked = &old.map(items::of).unwrap_or_default() - &items::of(new);
-    decisions.items.retain(|item, _| {
-        !renewed.contains(item) && !lacked.contains(item) && items::allows(new, item)
-    });
+    let allows = items::allowing(new);
+    decisions
+        .items
+        .retain(|item, _| !renewed.contains(item) && !lacked.contains(item) && allows(item));
     decisions
         .pages
         .retain(|item, _| decisions.items.contains_key(item));
-    decisions.undecided.retain(|item| items::allows(new, item));
+    decisions.undecided.retain(|item| allows(item));
     let added = added_hooks(&before.approved(), old, new);
     decisions.undecided.extend(added);
     if !copied && decisions == before {
@@ -615,7 +614,8 @@ fn copied(folder: &Path, manifest: &Manifest, at: u64) -> Option<Decisions> {
     for hook in &copy.made_sensitive {
         items.remove(&format!("hooks.sensitive:{hook}"));
     }
-    items.retain(|item| items::allows(manifest, item));
+    let allows = items::allowing(manifest);
+    items.retain(|item| allows(item));
     // A plugin ran with the hooks of its installed version, so they count
     // as decided; a theme did not run until all of them were approved.
     let undecided = match manifest.kind {

@@ -674,10 +674,19 @@ pub(crate) fn without(manifest: &Manifest, withheld: &BTreeSet<String>) -> Manif
 /// a host of an extension that asks for the owner to name hosts
 /// ([`owner_host`]), whose own item is the manifest's.
 pub fn allows(manifest: &Manifest, item: &str) -> bool {
-    if added_hook(item) {
-        return hooks(&manifest.grants).contains(item);
+    allowing(manifest)(item)
+}
+
+/// [`allows`] for many items of one `manifest`, whose items and hooks are
+/// worked out once.
+pub fn allowing(manifest: &Manifest) -> impl Fn(&str) -> bool {
+    let (asked, hooked) = (of(manifest), hooks(&manifest.grants));
+    move |item| {
+        if added_hook(item) {
+            return hooked.contains(item);
+        }
+        asked.contains(item) || owner_host(manifest, item).is_some()
     }
-    of(manifest).contains(item) || owner_host(manifest, item).is_some()
 }
 
 /// Whether `item` is named as [`of`] names items, of whatever manifest:

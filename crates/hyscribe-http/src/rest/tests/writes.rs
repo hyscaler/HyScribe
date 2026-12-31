@@ -1221,11 +1221,14 @@ pub(super) async fn answers_from(
     load().await;
     let dir = tempfile::tempdir().unwrap();
     let uploads = tempfile::tempdir().unwrap();
+    // One runtime for every case: each site made anew would compile the
+    // extensions again.
+    let runtime = plugins.map(|plugins| Arc::new(hyscribe_ext::Runtime::new(plugins, plugins)));
     let site_of = async || {
         let site = uploading(dir.path(), uploads.path()).await;
         let site = Arc::into_inner(site).unwrap().with_constants(constants);
-        Arc::new(match plugins {
-            Some(plugins) => site.with_extensions(plugins, plugins),
+        Arc::new(match &runtime {
+            Some(runtime) => site.with_shared_runtime(Arc::clone(runtime)),
             None => site,
         })
     };

@@ -604,6 +604,25 @@ impl Host {
         self.prepare(package)?.start(None)
     }
 
+    /// The component of `wasm`, compiled once for as long as `slug` keeps
+    /// the same bytes.
+    fn compile(&self, slug: &str, wasm: &[u8]) -> Result<Component, Fault> {
+        let digest = crate::signature::sha256(wasm);
+        let kept = {
+            let compiled = self.compiled.lock().unwrap_or_else(PoisonError::into_inner);
+            compiled.get(slug).cloned()
+        };
+        if let Some((_, component)) = kept.filter(|(seen, _)| *seen == digest) {
+            return Ok(component);
+        }
+        let component = Component::new(&self.engine, wasm).map_err(refused)?;
+        #[cfg(test)]
+        self.compilations.fetch_add(1, Ordering::Relaxed);
+        let mut compiled = self.compiled.lock().unwrap_or_else(PoisonError::into_inner);
+        compiled.insert(slug.to_string(), (digest, component.clone()));
+        Ok(component)
+    }
+
     /// The checks, the compilation and the linking of [`Host::load`].
     pub(crate) fn prepare(&self, package: Package<'_>) -> Result<Prepared, Fault> {
         let declared = package.grants.clone();
@@ -627,7 +646,7 @@ impl Host {
         if let Some((_, reason)) = origin.and_then(|origin| origin.revoked) {
             return Err(Fault::Revoked(reason));
         }
-        let component = Component::new(&self.engine, package.wasm).map_err(refused)?;
+        let component = self.compile(package.slug, package.wasm)?;
         let types = component.component_type();
         let names = types.imports(&self.engine).map(|(name, _)| name);
         if let Some(fault) = newer_sdk(names, package.sdk) {

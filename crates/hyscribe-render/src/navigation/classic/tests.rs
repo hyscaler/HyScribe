@@ -411,12 +411,6 @@ fn what_does_not_convert_is_an_error() {
     // Counted but gone: the converter has nothing to convert.
     site.terms[0].count = 1;
     assert!(error(&site));
-    // `wp_get_nav_menu_items()` finds no items of a menu that counts none.
-    let mut site = Menus::default();
-    site.menu(2, "Menu", "menu");
-    site.link(2, 1, 0, TWITTER);
-    site.terms[0].count = 0;
-    assert!(error(&site));
     // Items whose parents are not in the menu leave nothing at the top.
     let mut site = Menus::default();
     site.menu(2, "Menu", "menu");
@@ -431,6 +425,18 @@ fn what_does_not_convert_is_an_error() {
     site.link(2, 1, 0, TWITTER);
     site.hooks = Some(&Phantom);
     assert!(error(&site));
+}
+
+/// A menu whose stored count is 0 still converts its published items, as
+/// `wp_get_nav_menu_items()` queries the relationships directly.
+#[test]
+fn a_menu_counting_zero_still_converts_its_published_items() {
+    let mut site = Menus::default();
+    site.menu(2, "Menu", "menu");
+    site.link(2, 1, 0, TWITTER);
+    let expected = made(&site).content;
+    site.terms[0].count = 0;
+    assert_eq!(made(&site).content, expected);
 }
 
 /// A link to the page being asked for is the current item; the URL is

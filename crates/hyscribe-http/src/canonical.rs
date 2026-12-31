@@ -300,9 +300,10 @@ pub(crate) async fn pretty(
         strip.extend(["term", "taxonomy"]);
         strip.extend(taxonomy.and_then(|t| t.query_var.as_deref()));
     }
-    // The front page's pages are its own, by `page`.
+    // The front page's pages are its own, by `page`; comment pages still run here.
     let front = post.is_some_and(|p| site.front_page() == Some(p.id)) && !given("page_id");
-    if found && (paged > 0 || comments > 0) && !front && !crate::sitemaps::asked(vars) {
+    let paged = if front { 0 } else { paged };
+    if found && (paged > 0 || comments > 0) && !crate::sitemaps::asked(vars) {
         // PHP rebuilds the address without its port, so its guard against a
         // chain of redirects turns this one down where there is one.
         if has_port(origin) {
@@ -317,21 +318,22 @@ pub(crate) async fn pretty(
         let path = target.as_deref().filter(|_| term);
         let path = path.map_or(trim_nbsp(original.path()), permalinks::home_path);
         let path = links.trailing(&unpaged(path));
-        let path = match post.is_some_and(|p| p.post_type != "page") {
-            false if paged > 1 => {
-                let index = links.index() && !path.contains("/index.php/");
-                let root = if index { "index.php/" } else { "" };
-                links.under(&path, &format!("{root}page/{paged}"))
-            }
-            _ => path,
-        };
+        let mut addl = Vec::new();
+        if paged > 1 && post.is_none_or(|p| p.post_type == "page") {
+            addl.push(format!("page/{paged}"));
+        }
         let first = u64::from(site.option("default_comments_page") != "newest");
         let split = !hyscribe_phpser::is_empty_string(site.option("page_comments").as_bytes());
-        let path = if split && comments > first {
+        if split && comments > first {
             strip.push("cpage");
-            links.under(&path, &format!("comment-page-{comments}"))
-        } else {
+            addl.push(format!("comment-page-{comments}"));
+        }
+        let path = if addl.is_empty() {
             path
+        } else {
+            let index = links.index() && !path.contains("/index.php/");
+            let root = if index { "index.php/" } else { "" };
+            links.under(&path, &format!("{root}{}", addl.join("/")))
         };
         // A bare origin gets a slash next time, which the guard refuses too.
         if path.is_empty() {

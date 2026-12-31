@@ -826,9 +826,19 @@ impl Renderer<'_> {
     }
 
     /// Whether the link points at the queried object: its ID, and an object
-    /// of the link's kind (`! empty( get_queried_object()->$kind )`).
+    /// of the link's kind (`! empty( get_queried_object()->$kind )`), or on
+    /// a post type archive a link whose URL is that type's archive link.
     fn is_active(&self, attributes: &Value) -> bool {
         let request = self.context.request;
+        if let Some(Archive::PostType(name, _)) = &request.archive {
+            return attributes
+                .get_str("url")
+                .and_then(Value::as_bytes)
+                .is_some_and(|url| {
+                    crate::permalinks::post_type_archive_link(self.context.site, name).as_deref()
+                        == Some(url)
+                });
+        }
         let Some(id) = attributes.get_str("id").filter(|v| !v.is_empty()) else {
             return false;
         };
@@ -836,10 +846,13 @@ impl Renderer<'_> {
             Some(kind) => kind.to_php_string(),
             None => b"post_type".to_vec(),
         };
-        let queried_is_term = matches!(request.archive, Some(Archive::Term(_, Some(_))));
         let kind_matches = match kind.as_slice() {
-            b"post-type" | b"post_type" => !queried_is_term,
-            b"taxonomy" => queried_is_term,
+            b"post-type" | b"post_type" => request.archive.is_none(),
+            b"taxonomy" => request
+                .archive
+                .as_ref()
+                .and_then(Archive::queried_term)
+                .is_some(),
             _ => false,
         };
         request.queried_object_id != 0

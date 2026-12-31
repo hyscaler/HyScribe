@@ -393,15 +393,87 @@ fn not_modified(headers: &HeaderMap, last_modified: &str, etag: &str) -> bool {
     }
 }
 
-/// `strtotime()` for an RFC 1123 date (`Tue, 27 Oct 2026 08:08:15 GMT`),
-/// the form WordPress sends and clients echo.
+/// The longest HTTP date accepted in `If-Modified-Since`.
+const MAX_HTTP_DATE: usize = 64;
+
+/// Whether `word` is an English weekday name or its three-letter form,
+/// with or without a trailing comma, in any ASCII case.
+fn is_weekday(word: &str) -> bool {
+    let word = word.strip_suffix(',').unwrap_or(word);
+    date::DAYS.iter().any(|day| {
+        day.eq_ignore_ascii_case(word)
+            || word.len() == 3
+                && day
+                    .as_bytes()
+                    .iter()
+                    .zip(word.as_bytes())
+                    .all(|(a, b)| a.eq_ignore_ascii_case(b))
+    })
+}
+
+/// The zone suffix `date::strtotime()` reads for an HTTP date's zone:
+/// `GMT` or `UTC` in any case, or a valid numeric offset (`+0000`,
+/// `-0500`, `+05:30`).
+fn zone_suffix(zone: &str) -> Option<&str> {
+    if zone.eq_ignore_ascii_case("GMT") || zone.eq_ignore_ascii_case("UTC") {
+        return Some("");
+    }
+    let (hours, minutes) = match zone.as_bytes() {
+        [b'+' | b'-', h1, h2, m1, m2] | [b'+' | b'-', h1, h2, b':', m1, m2] => {
+            ([*h1, *h2], [*m1, *m2])
+        }
+        _ => return None,
+    };
+    let two = |[a, b]: [u8; 2]| {
+        (a.is_ascii_digit() && b.is_ascii_digit()).then(|| (a - b'0') * 10 + (b - b'0'))
+    };
+    (two(hours)? < 24 && two(minutes)? < 60).then_some(zone)
+}
+
+/// `strtotime()` for an HTTP date (RFC 1123, RFC 850 or asctime), in any
+/// case, with `GMT`, `UTC` or a numeric offset (`+0000`).
 fn http_date(text: &str) -> Option<i64> {
-    let parts: Vec<&str> = text.split(' ').collect();
-    let [_, day, month, year, time, "GMT"] = parts.as_slice() else {
+    if text.len() > MAX_HTTP_DATE {
+        return None;
+    }
+    let mut parts = text.split_ascii_whitespace();
+    let tokens = std::array::from_fn::<_, 6, _>(|_| parts.next());
+    if parts.next().is_some() {
+        return None;
+    }
+    let (year, month, day, time, zone) = match tokens {
+        [Some(w), Some(d), Some(m), Some(y), Some(t), Some(z)] if is_weekday(w) => {
+            (y.to_string(), m, d, t, Some(z))
+        }
+        [Some(w), Some(m), Some(d), Some(t), Some(y), None] if is_weekday(w) => {
+            (y.to_string(), m, d, t, None)
+        }
+        [Some(d), Some(m), Some(y), Some(t), Some(z), None] => (y.to_string(), m, d, t, Some(z)),
+        [Some(w), Some(dated), Some(t), Some(z), None, None] if is_weekday(w) => {
+            let (d, rest) = dated.split_once('-')?;
+            let (m, y) = rest.split_once('-')?;
+            let year = match y.as_bytes() {
+                [a, b] if a.is_ascii_digit() && b.is_ascii_digit() => {
+                    let n = u32::from(a - b'0') * 10 + u32::from(b - b'0');
+                    let full = if n < 70 { 2000 + n } else { 1900 + n };
+                    full.to_string()
+                }
+                [_, _, _, _] => y.to_string(),
+                _ => return None,
+            };
+            (year, m, d, t, Some(z))
+        }
+        _ => return None,
+    };
+    let zone = match zone {
+        Some(zone) => zone_suffix(zone)?,
+        None => "",
+    };
+    let [_, _, b':', _, _, b':', _, _] = time.as_bytes() else {
         return None;
     };
-    let month = MONTHS.iter().position(|m| m == month)? + 1;
-    date::strtotime(&format!("{year}-{month:02}-{day:0>2} {time}"))
+    let month = MONTHS.iter().position(|m| m.eq_ignore_ascii_case(month))? + 1;
+    date::strtotime(&format!("{year}-{month:02}-{day:0>2} {time}{zone}"))
 }
 
 #[cfg(test)]

@@ -486,3 +486,181 @@ fn a_page_list_in_a_submenu_has_no_list_of_its_own() {
     assert_eq!(nested.matches(own).count(), 1, "{nested}");
     assert!(render(list).contains(own));
 }
+
+/// The default install with a permalink structure and registered post types.
+struct ArchiveSite {
+    base: DefaultInstall,
+    structure: &'static str,
+    types: Vec<crate::types::PostType>,
+}
+
+impl Site for ArchiveSite {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        match name {
+            "permalink_structure" => Some(self.structure.as_bytes().to_vec()),
+            _ => self.base.option(name),
+        }
+    }
+    fn home_url(&self) -> Vec<u8> {
+        self.base.home_url()
+    }
+    fn post(&self, id: u64) -> Option<Post> {
+        self.base.post(id)
+    }
+    fn post_terms(&self, post_id: u64, taxonomy: &str) -> Vec<Term> {
+        self.base.post_terms(post_id, taxonomy)
+    }
+    fn post_meta(&self, post_id: u64, key: &str) -> Option<Vec<u8>> {
+        self.base.post_meta(post_id, key)
+    }
+    fn query(&self, query: &PostQuery) -> Vec<Post> {
+        self.base.query(query)
+    }
+    fn post_types(&self) -> &[crate::types::PostType] {
+        &self.types
+    }
+}
+
+/// A post link is never current on an author archive whose user ID equals the
+/// post's; a custom taxonomy archive matches taxonomy links only; and a post
+/// type archive marks links matching `get_post_type_archive_link()` as current
+/// along with their ancestor submenus.
+#[test]
+fn active_items_match_their_queried_object_and_post_type_archives() {
+    let theme = twentytwentyfive();
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let site = |structure| ArchiveSite {
+        base: DefaultInstall {
+            home: b"http://127.0.0.1:8081".to_vec(),
+        },
+        structure,
+        types: vec![
+            crate::types::PostType::registered(
+                "ext_item",
+                &json(r#"{"public":true,"has_archive":true,"rewrite":{"slug":"items"}}"#),
+            ),
+            crate::types::PostType::registered(
+                "ext_plain",
+                &json(r#"{"public":true,"has_archive":false}"#),
+            ),
+        ],
+    };
+    let pretty = site("/%postname%/");
+    let plain = site("");
+    let render = |site: &dyn Site, request: &Request, inner: &str| {
+        let markup = format!(
+            "<!-- wp:navigation {{\"overlayMenu\":\"never\"}} -->{inner}<!-- /wp:navigation -->"
+        );
+        let html = Renderer::new(&theme, site, request).render(markup.as_bytes());
+        String::from_utf8(html).unwrap()
+    };
+
+    // Author archive with user ID 1: a post link to post 1 is not active.
+    let author = Request {
+        queried_object_id: 1,
+        archive: Some(Archive::Author(
+            1,
+            Some(hyscribe_model::User {
+                id: 1,
+                ..Default::default()
+            }),
+        )),
+        ..Request::default()
+    };
+    let post_links = concat!(
+        r#"<!-- wp:navigation-link {"label":"Post","url":"/?p=1","id":1,"kind":"post-type","type":"post"} /-->"#,
+        r#"<!-- wp:navigation-link {"label":"Default","url":"/?p=1","id":1} /-->"#,
+        r#"<!-- wp:navigation-submenu {"label":"Sub","url":"/?p=1","id":1,"kind":"post-type"} -->"#,
+        r#"<!-- wp:navigation-link {"label":"Child","url":"/c"} /-->"#,
+        r#"<!-- /wp:navigation-submenu -->"#,
+    );
+    let on_author = render(&pretty, &author, post_links);
+    assert!(!on_author.contains("current-menu-item"), "{on_author}");
+    assert!(!on_author.contains("aria-current=\"page\""), "{on_author}");
+    assert!(!on_author.contains("current-menu-ancestor"), "{on_author}");
+    // On the singular post itself, all three are active.
+    let singular = Request {
+        queried_object_id: 1,
+        singular: true,
+        ..Request::default()
+    };
+    let count = |html: &str, needle: &str| html.matches(needle).count();
+    let on_post = render(&pretty, &singular, post_links);
+    assert_eq!(count(&on_post, "current-menu-item"), 3, "{on_post}");
+    assert_eq!(count(&on_post, "aria-current=\"page\""), 3, "{on_post}");
+
+    // Custom taxonomy archive: matches taxonomy links only when the term exists.
+    let custom_term = Request {
+        queried_object_id: 1,
+        archive: Some(Archive::Custom(
+            "ext_kind".into(),
+            b"Kind".to_vec(),
+            Some(Term {
+                id: 1,
+                name: "Red".into(),
+                slug: "red".into(),
+                ..Term::default()
+            }),
+        )),
+        ..Request::default()
+    };
+    let tax_link = r#"<!-- wp:navigation-link {"label":"Red","url":"/kind/red/","id":1,"kind":"taxonomy"} /-->"#;
+    let on_tax = render(&pretty, &custom_term, &format!("{tax_link}{post_links}"));
+    assert_eq!(count(&on_tax, "current-menu-item"), 1, "{on_tax}");
+    assert!(on_tax.contains("aria-current=\"page\">"), "{on_tax}");
+    let missing_term = Request {
+        queried_object_id: 1,
+        archive: Some(Archive::Custom("ext_kind".into(), b"Kind".to_vec(), None)),
+        ..Request::default()
+    };
+    assert!(!render(&pretty, &missing_term, tax_link).contains("current-menu-item"));
+
+    // Post type archive: URL match marks links, submenus and their ancestors.
+    let archive_of = |name: &str, slug: &[u8]| Request {
+        archive: Some(Archive::PostType(
+            name.into(),
+            crate::site::PostTypeObject {
+                label: b"Items".to_vec(),
+                has_archive: slug.to_vec(),
+                hierarchical: false,
+                public: true,
+            },
+        )),
+        ..Request::default()
+    };
+    let items_archive = archive_of("ext_item", b"items");
+    let nested = concat!(
+        r#"<!-- wp:navigation-submenu {"label":"Outer","url":"/outer"} -->"#,
+        r#"<!-- wp:navigation-submenu {"label":"Inner","url":"/inner"} -->"#,
+        r#"<!-- wp:navigation-link {"label":"Items","url":"http://127.0.0.1:8081/items/"} /-->"#,
+        r#"<!-- /wp:navigation-submenu -->"#,
+        r#"<!-- /wp:navigation-submenu -->"#,
+        r#"<!-- wp:navigation-link {"label":"No slash","url":"http://127.0.0.1:8081/items"} /-->"#,
+        r#"<!-- wp:navigation-link {"label":"No url"} /-->"#,
+        r#"<!-- wp:navigation-link {"label":"Numeric url","url":7} /-->"#,
+    );
+    let on_pretty = render(&pretty, &items_archive, nested);
+    assert_eq!(count(&on_pretty, "current-menu-item"), 1, "{on_pretty}");
+    assert_eq!(count(&on_pretty, "aria-current=\"page\""), 1, "{on_pretty}");
+    assert_eq!(count(&on_pretty, "current-menu-ancestor"), 2, "{on_pretty}");
+    let active_sub = concat!(
+        r#"<!-- wp:navigation-submenu {"label":"Outer","url":"/outer"} -->"#,
+        r#"<!-- wp:navigation-submenu {"label":"Items","url":"http://127.0.0.1:8081/items/"} -->"#,
+        r#"<!-- wp:navigation-link {"label":"Other","url":"/other"} /-->"#,
+        r#"<!-- /wp:navigation-submenu -->"#,
+        r#"<!-- /wp:navigation-submenu -->"#,
+    );
+    let on_sub = render(&pretty, &items_archive, active_sub);
+    assert_eq!(count(&on_sub, "current-menu-item"), 1, "{on_sub}");
+    assert_eq!(count(&on_sub, "aria-current=\"page\""), 1, "{on_sub}");
+    assert_eq!(count(&on_sub, "current-menu-ancestor"), 1, "{on_sub}");
+    // Plain permalinks match `/?post_type=ext_item`, not `/items/`.
+    let plain_link = r#"<!-- wp:navigation-link {"label":"Items","url":"http://127.0.0.1:8081/?post_type=ext_item"} /-->"#;
+    let on_plain = render(&plain, &items_archive, &format!("{plain_link}{nested}"));
+    assert_eq!(count(&on_plain, "current-menu-item"), 1, "{on_plain}");
+    assert!(!on_plain.contains("current-menu-ancestor"), "{on_plain}");
+    // A post type without an archive link never marks a link active.
+    let no_archive = archive_of("ext_plain", b"");
+    let plain_other = r#"<!-- wp:navigation-link {"label":"Plain","url":"http://127.0.0.1:8081/?post_type=ext_plain"} /-->"#;
+    assert!(!render(&plain, &no_archive, plain_other).contains("current-menu-item"));
+}

@@ -39,14 +39,20 @@ fn nocache(headers: &mut HeaderMap) {
     close(headers);
 }
 
-/// The headers `nocache_headers()` sends, over `headers`, a feed's
-/// `Last-Modified` left as `WP::send_headers()` leaves it.
-pub(crate) fn close(headers: &mut HeaderMap) {
+/// Applies caching headers, leaving a feed's `Last-Modified` as
+/// `WP::send_headers()` leaves it.
+pub(crate) fn apply(headers: &mut HeaderMap, list: Vec<(HeaderName, String)>) {
     // Every value is ASCII text, so none is the empty stand-in.
-    for (name, value) in login::nocache() {
+    for (name, value) in list {
         let value = HeaderValue::try_from(value).unwrap_or(HeaderValue::from_static(""));
         headers.insert(name, value);
     }
+}
+
+/// The headers `nocache_headers()` sends, over `headers`, a feed's
+/// `Last-Modified` left as `WP::send_headers()` leaves it.
+pub(crate) fn close(headers: &mut HeaderMap) {
+    apply(headers, login::nocache());
 }
 
 /// The headers of an extension's own answer, sent after `send_headers`'s,

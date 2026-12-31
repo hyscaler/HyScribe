@@ -2119,3 +2119,230 @@ async fn bulk_edit_stops_after_50_ancestors() {
     assert_eq!(answer, Ok(Answer::Redirect(expected.into())));
     assert_eq!(rows, ["1000 0 closed", "1001 1000 open"]);
 }
+
+/// Bulk Trash, Restore and Delete on `edit.php` handle attachments among
+/// posts as PHP does: `wp_trash_post()` when Trash is on,
+/// `wp_delete_attachment()` on Delete (respecting `MEDIA_TRASH`) and when
+/// `EMPTY_TRASH_DAYS == 0`, refusing without an uploads folder, and checking
+/// each ID's own `delete_post` capability.
+#[tokio::test]
+async fn bulk_actions_handle_attachments_as_php_does() {
+    use sqlx::{Acquire as _, Executor as _};
+
+    let _turn = turn().await;
+    let attachment = [post_row(
+        950,
+        (1, "inherit", "attachment"),
+        ("A file", ""),
+        0,
+    )];
+    let statuses = "SELECT CONCAT(ID, ' ', post_status) FROM wp_posts \
+                    WHERE ID IN (1, 2, 950, 951) ORDER BY ID";
+    let to = |path: &str| Ok(Answer::Redirect(path.into()));
+    let trashed_both = "/hs-admin/edit?paged=1&trashed=2&ids=1%2C950&locked=0";
+
+    // Trash with default `EMPTY_TRASH_DAYS=30`: post and attachment move to trash.
+    let (answer, rows) = tried(
+        1,
+        &attachment,
+        ("edit", "action=trash&post[]=1&post[]=950", ""),
+        statuses,
+    )
+    .await;
+    assert_eq!(answer, to(trashed_both));
+    assert_eq!(rows, ["1 trash", "2 publish", "950 trash"]);
+
+    // Trash with `EMPTY_TRASH_DAYS=0`: both post and attachment are deleted.
+    let no_trash = Constants {
+        empty_trash_days: 0,
+        ..Constants::default()
+    };
+    let (answer, rows) = tried_with(
+        no_trash,
+        1,
+        &attachment,
+        ("edit", "action=trash&post[]=1&post[]=950", ""),
+        statuses,
+    )
+    .await;
+    assert_eq!(answer, to(trashed_both));
+    assert_eq!(rows, ["2 publish"]);
+
+    // Delete with default `MEDIA_TRASH=false`: post moves to trash, attachment deletes.
+    let (answer, rows) = tried(
+        1,
+        &attachment,
+        ("edit", "action=delete&post[]=1&post[]=950", ""),
+        statuses,
+    )
+    .await;
+    assert_eq!(answer, to("/hs-admin/edit?paged=1&deleted=2"));
+    assert_eq!(rows, ["1 trash", "2 publish"]);
+
+    // Delete with `MEDIA_TRASH=true`: first delete trashes the attachment, second deletes it.
+    let media_trash = Constants {
+        media_trash: true,
+        ..Constants::default()
+    };
+    let (answer, rows) = tried_with(
+        media_trash,
+        1,
+        &attachment,
+        ("edit", "action=delete&post[]=950", ""),
+        statuses,
+    )
+    .await;
+    assert_eq!(answer, to("/hs-admin/edit?paged=1&deleted=1"));
+    assert_eq!(rows, ["1 publish", "2 publish", "950 trash"]);
+    let (answer, rows) = tried_with(
+        media_trash,
+        1,
+        &attachment,
+        ("edit", "action=delete&post[]=950&post[]=950", ""),
+        statuses,
+    )
+    .await;
+    assert_eq!(answer, to("/hs-admin/edit?paged=1&deleted=2"));
+    assert_eq!(rows, ["1 publish", "2 publish"]);
+
+    // Untrash restores a trashed attachment.
+    let trashed_attachment = [
+        post_row(950, (1, "trash", "attachment"), ("A file", ""), 0),
+        meta(950, "_wp_trash_meta_status", "inherit"),
+    ];
+    let (answer, rows) = tried(
+        1,
+        &trashed_attachment,
+        ("edit", "doaction=undo&action=untrash&ids=950", ""),
+        statuses,
+    )
+    .await;
+    let untrashed = "/hs-admin/edit?doaction=undo&paged=1&untrashed=1";
+    assert_eq!(answer, to(untrashed));
+    assert_eq!(rows, ["1 publish", "2 publish", "950 inherit"]);
+
+    // Edit lock held by another user skips trashing the attachment.
+    let [author, caps] = user(900, AUTHOR);
+    let locked = [
+        author.clone(),
+        caps.clone(),
+        attachment[0].clone(),
+        meta(950, "_edit_lock", &format!("{}:900", crate::now())),
+    ];
+    let (answer, rows) = tried(
+        1,
+        &locked,
+        ("edit", "action=trash&post[]=950", ""),
+        statuses,
+    )
+    .await;
+    let trashed_locked = "/hs-admin/edit?paged=1&trashed=0&ids=950&locked=1";
+    assert_eq!(answer, to(trashed_locked));
+    assert_eq!(rows, ["1 publish", "2 publish", "950 inherit"]);
+
+    // Capability checks per ID: a page-only editor cannot trash or delete an
+    // attachment named alongside a page, rolling back the whole action.
+    let page_caps = "a:6:{s:10:\"edit_pages\";b:1;s:17:\"edit_others_pages\";b:1;\
+                     s:20:\"edit_published_pages\";b:1;s:12:\"delete_pages\";b:1;\
+                     s:19:\"delete_others_pages\";b:1;s:22:\"delete_published_pages\";b:1;}";
+    let [pager, pager_caps] = user(908, page_caps);
+    let page_sql = [pager, pager_caps, attachment[0].clone()];
+    for (query, message) in [
+        (
+            "post_type=page&action=trash&post[]=2&post[]=950",
+            "Sorry, you are not allowed to move this item to the Trash.",
+        ),
+        (
+            "post_type=page&action=delete&post[]=2&post[]=950",
+            "Sorry, you are not allowed to delete this item.",
+        ),
+    ] {
+        let (answer, rows) = tried(908, &page_sql, ("edit", query, ""), statuses).await;
+        assert_eq!(answer, died(message), "{query}");
+        assert_eq!(rows, ["1 publish", "2 publish", "950 inherit"], "{query}");
+    }
+
+    // An author may delete their own attachment, never another user's.
+    let own_and_other = [
+        author,
+        caps,
+        post_row(950, (900, "inherit", "attachment"), ("Own", ""), 0),
+        post_row(951, (1, "inherit", "attachment"), ("Admin", ""), 0),
+    ];
+    let (answer, rows) = tried(
+        900,
+        &own_and_other,
+        ("edit", "action=delete&post[]=950", ""),
+        statuses,
+    )
+    .await;
+    assert_eq!(answer, to("/hs-admin/edit?paged=1&deleted=1"));
+    assert_eq!(rows, ["1 publish", "2 publish", "951 inherit"]);
+    let (answer, rows) = tried(
+        900,
+        &own_and_other,
+        ("edit", "action=delete&post[]=950&post[]=951", ""),
+        statuses,
+    )
+    .await;
+    assert_eq!(
+        answer,
+        died("Sorry, you are not allowed to delete this item.")
+    );
+    assert_eq!(
+        rows,
+        ["1 publish", "2 publish", "950 inherit", "951 inherit"]
+    );
+
+    // Without an uploads folder, permanent attachment deletion returns 501 and rolls back.
+    let fixture = fixture_database();
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&fixture.host)
+        .port(fixture.port)
+        .database(&fixture.name)
+        .username(&fixture.user)
+        .password(fixture.password.expose());
+    let _alone = hyscribe_testkit::writes::turn().await;
+    for (constants, query) in [
+        (Constants::default(), "action=delete&post[]=1&post[]=950"),
+        (no_trash, "action=trash&post[]=1&post[]=950"),
+    ] {
+        let mut conn = <Connection as sqlx::Connection>::connect_with(&options)
+            .await
+            .unwrap();
+        let mut outer = conn.begin().await.unwrap();
+        outer
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(attachment[0].clone())))
+            .await
+            .unwrap();
+        let conn = outer.acquire().await.unwrap();
+        let get = fields(query);
+        let uri = format!("/hs-admin/edit?{query}");
+        let sent = Asked {
+            user: 1,
+            now: crate::now(),
+            form: None,
+            ..asked(&uri, &get, &[])
+        };
+        let act = action("edit", &sent);
+        let handler = handler("edit", &act).unwrap();
+        let request = crate::admin::saves::tests::types::request();
+        let answer = hyscribe_model::hooks::within(
+            Some(request),
+            acted(
+                &writer().await,
+                conn,
+                (handler, &Unread(constants, true, None, None)),
+                &sent,
+            ),
+        )
+        .await
+        .map_err(|err| format!("{err:?}"));
+        assert!(unported(&answer), "{query}: {answer:?}");
+        let rows: Vec<String> = sqlx::query_scalar(statuses)
+            .fetch_all(&mut *conn)
+            .await
+            .unwrap();
+        assert_eq!(rows, ["1 publish", "2 publish", "950 inherit"], "{query}");
+    }
+}

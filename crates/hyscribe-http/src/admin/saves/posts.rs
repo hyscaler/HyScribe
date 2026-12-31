@@ -158,6 +158,8 @@ pub(super) async fn load_caps(
 /// `wp_trash_post()`, `wp_untrash_post()` or `wp_delete_post()` of post
 /// `id`, whichever type it is of: false for the post that is not there, or
 /// that `wp_update_post()` refuses, as one with no title and no content.
+/// An attachment whose deletion reaches `wp_delete_attachment()` deletes
+/// its files once the rows are committed.
 async fn remove(
     write: &mut Write<'_>,
     (ctx, site): (&Context, &dyn Acting),
@@ -166,8 +168,15 @@ async fn remove(
     let Some(post) = write.post(id).await? else {
         return Ok(false);
     };
+    let no_trash = ctx.constants.empty_trash_days == 0;
     let removed = match (registered(site, &post.post_type)?, removal) {
         (Some(kind), removal) => wp_remove_registered_post(write, ctx, id, removal, &kind).await,
+        (None, Removal::Trash) if post.post_type == "attachment" && no_trash => {
+            super::media::delete_attachment(write, (ctx, site), id, true).await
+        }
+        (None, Removal::Delete(force)) if post.post_type == "attachment" => {
+            super::media::delete_attachment(write, (ctx, site), id, force).await
+        }
         (None, Removal::Trash) => wp_trash_post(write, ctx, id).await,
         (None, Removal::Untrash) => wp_untrash_post(write, ctx, id, false).await,
         (None, Removal::UntrashPrevious) => wp_untrash_post(write, ctx, id, true).await,

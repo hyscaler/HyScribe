@@ -386,7 +386,7 @@ impl Entry {
         for (name, value) in &self.headers {
             headers.append(name, value.clone());
         }
-        headers.append(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+        vary_by_encoding(headers);
         if gzip {
             headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
         }
@@ -946,9 +946,28 @@ pub(crate) async fn serve(
 /// A page rendered and not kept, varying as its hits will.
 fn unstored(parts: axum::http::response::Parts, body: Vec<u8>) -> Response {
     let mut response = Response::from_parts(parts, Body::from(body));
-    let vary = HeaderValue::from_static("Accept-Encoding");
-    response.headers_mut().append(header::VARY, vary);
+    vary_by_encoding(response.headers_mut());
     response
+}
+
+/// Keep the other Vary names and list Accept-Encoding once.
+fn vary_by_encoding(headers: &mut HeaderMap) {
+    if !headers.contains_key(header::VARY) {
+        headers.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+        return;
+    }
+    let names = headers.get_all(header::VARY);
+    let names = names
+        .iter()
+        .flat_map(|value| value.as_bytes().split(|byte| *byte == b','))
+        .map(<[u8]>::trim_ascii)
+        .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case(b"Accept-Encoding"))
+        .chain(std::iter::once(b"Accept-Encoding".as_slice()))
+        .collect::<Vec<_>>()
+        .join(b", ".as_slice());
+    if let Ok(vary) = HeaderValue::from_bytes(&names) {
+        headers.insert(header::VARY, vary);
+    }
 }
 
 /// `body` read whole when it is at most `limit` bytes, else a body that

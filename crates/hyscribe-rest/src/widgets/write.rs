@@ -213,20 +213,56 @@ fn fields(
     Ok(Some((None, instance)))
 }
 
+/// Whether `widget_{base}` already stores an instance under `number`.
+fn has_instance(context: &Context, base: &str, number: i64) -> bool {
+    let Some(stored) = context.option(&format!("widget_{base}")) else {
+        return false;
+    };
+    let stored = unserialized(&stored);
+    stored
+        .as_array()
+        .is_some_and(|entries| entries.iter().any(|(key, _)| *key == Key::Int(number)))
+}
+
 /// `create_item()`.
 fn plan_create(context: &Context, params: &Params) -> Result<Plan, RestError> {
-    let base = params.text("id_base");
-    if is_empty_string(&base) {
-        return Err(invalid("Widget type (id_base) is required."));
-    }
-    let base = String::from_utf8_lossy(&base).into_owned();
+    let (base, number) = match params.get("id") {
+        Some(id) => {
+            let id = id.to_php_string();
+            let (base, number) = parsed(&id);
+            let canonical = number.filter(|n| format!("{base}-{n}").as_bytes() == id);
+            (base, Some(canonical))
+        }
+        None => {
+            let base = params.text("id_base");
+            if is_empty_string(&base) {
+                return Err(invalid("Widget type (id_base) is required."));
+            }
+            (String::from_utf8_lossy(&base).into_owned(), None)
+        }
+    };
     let fields = fields(context, params, &base)?;
-    // PHP lists a widget without an instance.
-    let fields = Some(fields.ok_or_else(RestError::not_ported)?);
+    let number = match number {
+        Some(Some(number)) => {
+            // Without fields, the widget must already have a stored instance.
+            if fields.is_none() && !has_instance(context, &base, number) {
+                return Err(RestError::not_ported());
+            }
+            Some(number)
+        }
+        Some(None) => return Err(RestError::not_ported()),
+        None => {
+            // PHP leaves a new widget without an instance unstored in its option.
+            if fields.is_none() {
+                return Err(RestError::not_ported());
+            }
+            None
+        }
+    };
     let sidebar = params.text("sidebar");
     let save = WidgetSave {
         base,
-        number: None,
+        number,
         fields,
         sidebar: Some(sidebar.clone()),
     };
@@ -274,7 +310,8 @@ fn finish_save(
     plan: Plan,
     outcome: Outcome,
 ) -> Result<Response, RestError> {
-    let creates = params.route == WIDGETS;
+    let post = params.route == WIDGETS;
+    let creates = post && params.get("id").is_none();
     let id = match outcome {
         Outcome::Written(number) if creates => {
             [&params.text("id_base"), format!("-{number}").as_bytes()].concat()
@@ -285,17 +322,21 @@ fn finish_save(
     if let Write::Widget(Some(write)) = plan.write
         && let WidgetWrite::Save(save) = *write
     {
-        // `save_widget()`, before the widget is assigned to its sidebar.
-        if save.fields.is_some() {
-            let request = crate::filters::request(context, params);
-            let args: [&dyn std::any::Any; 4] = [&id, &sidebar, &request, &creates];
-            crate::hooks::do_action("rest_after_save_widget", &args);
+        if post || save.fields.is_some() {
+            let hook = "rest_after_save_widget";
+            if hooks::has_action(hook) {
+                let request = crate::filters::request(context, params);
+                let args: [&dyn std::any::Any; 4] = [&id, &sidebar, &request, &creates];
+                hooks::do_action(hook, &args);
+            } else {
+                hooks::count_unattached(hook, Vec::new);
+            }
         }
         sidebar = save.sidebar.unwrap_or(sidebar);
     }
     params.set("context", text("edit"));
     let mut response = prepared(context, params, (&id, &sidebar))?;
-    if creates {
+    if post {
         response.status = 201;
     }
     Ok(response)

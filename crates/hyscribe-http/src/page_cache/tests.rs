@@ -478,7 +478,17 @@ async fn a_hit_is_the_miss() {
         ..Answer::default()
     };
     let kept = super::tests::app(&cache, varied, &Arc::default());
-    get(&kept, "GET", "/?p=8", &[]).await;
+    let first = get(&kept, "GET", "/?p=8", &[]).await;
+    let second = get(&kept, "GET", "/?p=8", &[]).await;
+    for got in [&first, &second] {
+        let vary: Vec<&str> = got
+            .headers
+            .get_all(header::VARY)
+            .iter()
+            .map(|v| v.to_str().unwrap())
+            .collect();
+        assert_eq!(vary, ["Accept-Encoding"]);
+    }
     assert_eq!(cache.held().0, 2, "varies as the cache's own answers");
     let other = get(&app, "GET", "/?p=1", &[("accept-encoding", "gzip")]).await;
     let again = get(&app, "GET", "/?p=1", &[("accept-encoding", "gzip")]).await;
@@ -751,6 +761,42 @@ async fn unstored_fills_serve_the_render() {
     assert_eq!(blocked.body, b"<html>page</html>");
     assert_eq!(blocked.headers["vary"], "Accept-Encoding");
     assert_eq!(cache.held().0, 0, "the hit's file was gone too");
+    // An unstored response that already carries `Vary: accept-encoding` still sends it once.
+    let varied = Answer {
+        headers: vec![("vary", "accept-encoding")],
+        ..Answer::default()
+    };
+    let kept = super::tests::app(&cache, varied, &Arc::default());
+    let once = get(&kept, "GET", "/?p=8", &[]).await;
+    let vary: Vec<&str> = once
+        .headers
+        .get_all(header::VARY)
+        .iter()
+        .map(|v| v.to_str().unwrap())
+        .collect();
+    assert_eq!(vary, ["Accept-Encoding"]);
+}
+
+#[test]
+fn serving_keeps_other_vary_names() {
+    for values in [
+        vec![("vary", "Cookie"), ("vary", "Accept")],
+        vec![
+            ("vary", "Cookie, , accept-encoding"),
+            ("vary", "Accept, AcCePt-EnCoDiNg"),
+        ],
+    ] {
+        let mut rendered = Response::new(Body::empty());
+        *rendered.headers_mut() = headers(&values);
+        let (parts, _) = rendered.into_parts();
+        let body = b"page".to_vec();
+        let entry = Entry::new(0, &parts, body.clone());
+        let expected = HeaderValue::from_static("Cookie, Accept, Accept-Encoding");
+        for response in [entry.response(false), unstored(parts, body)] {
+            let vary: Vec<_> = response.headers().get_all(header::VARY).iter().collect();
+            assert_eq!(vary, [&expected]);
+        }
+    }
 }
 
 /// The cache folder is emptied when the cache opens, and must be a folder.

@@ -14,11 +14,10 @@ use hyscribe_kses::esc_url_raw;
 use hyscribe_phpser::{Value, is_empty_string, parse_str};
 use hyscribe_render::formatting::sanitize_text_field;
 
-use crate::login::nocache;
 use crate::query::date_query;
 use crate::{
-    Asked, Outcome, Site, bad_p, begun, database_error, found, html, redirected, request_uri,
-    viewable, with_query,
+    Asked, Caching, Outcome, Site, bad_p, begun, database_error, found, html, redirected,
+    request_uri, viewable, with_query,
 };
 
 /// Whether the path is `wp-trackback.php`'s, path info included.
@@ -38,21 +37,21 @@ pub(crate) async fn outcome(
     site: &Arc<Site>,
     asked: &Asked<'_>,
     headers: &HeaderMap,
-) -> Result<(Outcome, bool), DbError> {
+) -> Result<(Outcome, Caching), DbError> {
     let (uri, query) = (asked.uri.0, asked.query);
     let front = with_query("/", uri.query().unwrap_or_default());
     let front = front.parse().unwrap_or_default();
     // `redirect_canonical()` leaves a trackback where it is.
     let found = found(site, (&front, asked.uri.1), query, None, &mut None).await?;
-    let (found, closed) = match begun(site, found, asked, headers) {
+    let (found, caching) = match begun(site, found, asked, headers) {
         ControlFlow::Break(ended) => return Ok(ended),
         ControlFlow::Continue(begun) => begun,
     };
     // `wp`, where a callback may end the request.
-    let sent = if closed { nocache() } else { Vec::new() };
+    let sent = caching.headers();
     let every = ("wp", (i32::MIN, i32::MAX));
     let found = match redirected(site, found, every, (sent, asked, headers)) {
-        ControlFlow::Break(answered) => return Ok((answered, closed)),
+        ControlFlow::Break(answered) => return Ok((answered, caching)),
         ControlFlow::Continue(found) => found,
     };
     let (singular, status) = match found {
@@ -64,7 +63,7 @@ pub(crate) async fn outcome(
     } else {
         status
     };
-    Ok((Outcome::Trackback(post_id(uri, singular), status), closed))
+    Ok((Outcome::Trackback(post_id(uri, singular), status), caching))
 }
 
 /// The post of a singular query, 0 for none found.

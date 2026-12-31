@@ -134,16 +134,16 @@ async fn saved(
         opened(write, base).await?;
         let own = Key::Int(number);
         let key = key.clone().unwrap_or(own.clone());
-        let creates = save.number.is_none();
-        if creates && key != own {
+        let settings = get_settings(write, base).await?;
+        let exists = settings.iter().any(|(known, _)| *known == own);
+        if !exists && key != own {
             return Err(Error::Unported("a new widget under another's number"));
         }
-        let settings = get_settings(write, base).await?;
         let old = settings.into_iter().find(|(known, _)| *known == key);
         let old = old.map(|(_, old)| old).unwrap_or_default();
         let instance = updated(write, base, (new.clone(), old), allowed).await?;
         let kept = instance != Value::Bool(false);
-        if creates && !kept {
+        if !exists && !kept {
             return Err(Error::Unported("a new widget without an instance"));
         }
         save_instance(write, base, kept.then_some((key, instance))).await?;

@@ -1022,3 +1022,24 @@ fn item_args_are_taken_only_from_an_extension() {
         hyscribe_testkit::hooks::recorded(&[], || item_args(&Value::Null, &item, &depth));
     assert!(plain.is_none());
 }
+
+/// A menu whose stored term count is 0 still prints its published items,
+/// while a menu with no items keeps its fallback.
+#[test]
+fn a_menu_counting_zero_still_prints_its_published_items() {
+    let mut site = golden_site();
+    let show = |site: &Menus, args: &str| {
+        wp_nav_menu(site, &home(), &args_of(args), &mut Printed::default())
+    };
+    let expected = show(&site, r#"{"menu":"Main"}"#);
+    assert!(matches!(expected, NavMenu::Printed(_)));
+    for term in &mut site.terms {
+        term.count = 0;
+    }
+    assert_eq!(show(&site, r#"{"menu":"Main"}"#), expected);
+    assert!(matches!(show(&site, "{}"), NavMenu::Printed(_)));
+    let empty = show(&site, r#"{"menu":"Empty"}"#);
+    assert!(matches!(empty, NavMenu::PageMenu(_)));
+    let located = show(&site, r#"{"menu":"Empty","theme_location":"menu-3"}"#);
+    assert_eq!(located, NavMenu::False);
+}

@@ -1079,3 +1079,153 @@ fn related_widget_routes_never_leak_settings() {
         );
     }
 }
+
+/// `POST /wp/v2/widgets` with an `id` saves that widget instead of making a
+/// new one, assigns it to its sidebar, returns 201 and fires
+/// `rest_after_save_widget` with `creating = false`.
+#[test]
+fn post_widget_with_id_saves_that_widget() {
+    let mut site = listing();
+    site.sidebars[0].before_widget = b"<div>".to_vec();
+    let planned = |site: &Oracle, body: &str| {
+        let request = Request {
+            method: "POST",
+            route: b"/wp/v2/widgets",
+            uri: b"/",
+            get: &[],
+            post: &[],
+            cookie_user: 1,
+            origin: None,
+            nonce: Some(b"%nonce%"),
+            own_nonce: None,
+            method_override: None,
+            content_type: Some(b"application/json"),
+            body: body.as_bytes(),
+            remote_addr: b"",
+            postpass: None,
+            user_agent: None,
+            host: None,
+            now: 0,
+            client: None,
+        };
+        let promo: std::sync::Arc<dyn Dispatch> = std::sync::Arc::new(Promo);
+        scoped(&promo, || crate::answer(site, &request))
+    };
+    let post = |site: &Oracle, body: &str, written: u64| {
+        let ask = || {
+            answered(
+                site,
+                ("POST", "widgets"),
+                body,
+                (site, Outcome::Written(written)),
+            )
+        };
+        let (served, fired) = hyscribe_testkit::hooks::recorded(&[], ask);
+        let saved = fired
+            .into_iter()
+            .find(|(hook, ..)| hook == "rest_after_save_widget")
+            .map(|(_, _, args)| args);
+        (served, saved)
+    };
+    let saved_plan = |body: &str| match planned(&site, body) {
+        Answer::Write(pending) => match pending.plan.write {
+            crate::Write::Widget(Some(write)) => match *write {
+                crate::WidgetWrite::Save(save) => save,
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        },
+        Answer::Served(served) | Answer::Fatal(served) => panic!("{served:?}"),
+    };
+
+    // Existing widget updated with an instance and moved to `sidebar-1`,
+    // ignoring `id_base` as PHP does when `id` is set.
+    let body = r#"{"id":"block-2","id_base":"text","sidebar":"sidebar-1","instance":{"raw":{"content":"<p>Updated</p>"}}}"#;
+    let save = saved_plan(body);
+    assert_eq!((save.base.as_str(), save.number), ("block", Some(2)));
+    assert!(save.fields.is_some());
+    assert_eq!(save.sidebar.as_deref(), Some(b"sidebar-1".as_slice()));
+    let (served, args) = post(&site, body, 6);
+    assert_eq!(served.status, 201);
+    let widget = hyscribe_phpser::json_decode(&served.body).unwrap();
+    assert_eq!(widget.get_str("id"), Some(&text("block-2")));
+    assert_eq!(widget.get_str("sidebar"), Some(&text("sidebar-1")));
+    let args = args.unwrap();
+    assert_eq!(args[..2], [text("block-2"), text("sidebar-1")]);
+    let Value::Object { class, properties } = &args[2] else {
+        panic!("{args:?}");
+    };
+    assert_eq!(class, b"WP_REST_Request");
+    assert_eq!(
+        hyscribe_phpser::lookup(properties, "method"),
+        Some(&text("POST"))
+    );
+    assert_eq!(args[3], Value::Bool(false));
+
+    // Existing stored widget without instance or form_data: still 201 and
+    // fires `rest_after_save_widget` with `creating = false`.
+    let body = r#"{"id":"block-2","sidebar":"sidebar-1"}"#;
+    let save = saved_plan(body);
+    assert_eq!((save.base.as_str(), save.number), ("block", Some(2)));
+    assert!(save.fields.is_none());
+    let (served, args) = post(&site, body, 6);
+    assert_eq!(served.status, 201);
+    let widget = hyscribe_phpser::json_decode(&served.body).unwrap();
+    assert_eq!(widget.get_str("id"), Some(&text("block-2")));
+    assert_eq!(widget.get_str("sidebar"), Some(&text("sidebar-1")));
+    let args = args.unwrap();
+    assert_eq!(args[..2], [text("block-2"), text("sidebar-1")]);
+    assert_eq!(args[3], Value::Bool(false));
+
+    // New widget without `id`: 201 with the assigned number and `creating = true`.
+    let body =
+        r#"{"id_base":"block","sidebar":"sidebar-1","instance":{"raw":{"content":"<p>New</p>"}}}"#;
+    let save = saved_plan(body);
+    assert_eq!((save.base.as_str(), save.number), ("block", None));
+    let (served, args) = post(&site, body, 2);
+    assert_eq!(served.status, 201);
+    let args = args.unwrap();
+    assert_eq!(args[..2], [text("block-2"), text("sidebar-1")]);
+    assert_eq!(args[3], Value::Bool(true));
+
+    // Unstored `id` with an instance plans saving that number.
+    let body =
+        r#"{"id":"block-9","sidebar":"sidebar-1","instance":{"raw":{"content":"<p>Nine</p>"}}}"#;
+    let save = saved_plan(body);
+    assert_eq!((save.base.as_str(), save.number), ("block", Some(9)));
+    assert!(save.fields.is_some());
+
+    // Invalid class or empty `id` returns 400.
+    for body in [r#"{"id":"nope-2"}"#, r#"{"id":""}"#] {
+        let (served, _) = post(&site, body, 2);
+        assert_eq!(served.status, 400, "{body}");
+        assert_eq!(
+            code(&served).as_deref(),
+            Some("rest_invalid_widget"),
+            "{body}"
+        );
+    }
+
+    // Non-canonical `id`, missing number, or unstored `id` without fields returns 501.
+    for body in [
+        r#"{"id":"block","instance":{"raw":{"content":"x"}}}"#,
+        r#"{"id":"block-02","instance":{"raw":{"content":"x"}}}"#,
+        r#"{"id":"block-9"}"#,
+        r#"{"id":"calendar-1"}"#,
+    ] {
+        let (served, _) = post(&site, body, 2);
+        assert_eq!(served.status, 501, "{body}");
+    }
+
+    // Missing or non-array `widget_{base}` option has no stored instance.
+    let no_promo = Oracle::over(retrieved(), false);
+    let route = ("POST", "widgets");
+    let outcome = (&no_promo, Outcome::Written(2));
+    let served = asked(&no_promo, route, r#"{"id":"promo-2"}"#, outcome);
+    assert_eq!(served.status, 501);
+    let bad_text = Oracle::over(
+        with(&[WIDGETS_SQL, &option("widget_text", r#"s:1:\"x\";"#)].concat()),
+        false,
+    );
+    assert_eq!(post(&bad_text, r#"{"id":"text-2"}"#, 2).0.status, 501);
+}

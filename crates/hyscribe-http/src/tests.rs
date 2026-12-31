@@ -2992,6 +2992,128 @@ async fn pretty_canonical_redirects() {
     }
 }
 
+/// `?cpage=N` redirects to `comment-page-N` under pretty and PATHINFO
+/// permalinks, on static front pages as well as posts and pages, and stays
+/// unchanged with plain permalinks.
+#[tokio::test]
+async fn cpage_canonical_redirects_follow_wordpress() {
+    let location = |reply: &Reply| {
+        reply
+            .headers
+            .get("location")
+            .map(|v| v.to_str().unwrap().to_string())
+    };
+    let site_with = async |structure: &str, extra: &[(&str, &str)]| {
+        let mut site = Arc::into_inner(fixture_site(None).await).unwrap();
+        let options = Arc::make_mut(&mut site.options);
+        options.insert("permalink_structure".into(), structure.as_bytes().to_vec());
+        for (name, value) in extra {
+            options.insert((*name).into(), value.as_bytes().to_vec());
+        }
+        site.build_rewriter();
+        Arc::new(site)
+    };
+
+    // Static front page with paged comments (oldest first).
+    let front_oldest = site_with(
+        "/%postname%/",
+        &[
+            ("show_on_front", "page"),
+            ("page_on_front", "2"),
+            ("page_comments", "1"),
+            ("default_comments_page", "oldest"),
+        ],
+    )
+    .await;
+    for (path, to) in [
+        ("/?cpage=2", Some("/comment-page-2/")),
+        ("/comment-page-2/", None),
+        ("/comment-page-1/", Some("/")),
+        ("/?paged=2&cpage=2", Some("/comment-page-2/?paged=2")),
+        ("/?paged=2", Some("/page/2/?paged=2")),
+    ] {
+        let to = to.map(|to| format!("http://default-install.test{to}"));
+        let reply = request(&front_oldest, "GET", path).await;
+        assert_eq!(location(&reply), to, "{path}");
+    }
+
+    // Static front page with newest comments first keeps `comment-page-1`.
+    let front_newest = site_with(
+        "/%postname%/",
+        &[
+            ("show_on_front", "page"),
+            ("page_on_front", "2"),
+            ("page_comments", "1"),
+            ("default_comments_page", "newest"),
+        ],
+    )
+    .await;
+    assert_eq!(
+        location(&request(&front_newest, "GET", "/?cpage=1").await).as_deref(),
+        Some("http://default-install.test/comment-page-1/")
+    );
+    assert_eq!(
+        location(&request(&front_newest, "GET", "/comment-page-1/").await),
+        None
+    );
+
+    // Posts and pages under pretty permalinks, including `paged` + `cpage`.
+    let oldest = &[("page_comments", "1"), ("default_comments_page", "oldest")];
+    let pretty = site_with("/%postname%/", oldest).await;
+    for (path, to) in [
+        ("/sample-page/?paged=1", "/sample-page/"),
+        ("/hello-world/?cpage=2", "/hello-world/comment-page-2/"),
+        ("/sample-page/?cpage=2", "/sample-page/comment-page-2/"),
+        (
+            "/sample-page/?paged=2&cpage=2",
+            "/sample-page/page/2/comment-page-2/",
+        ),
+        (
+            "/hello-world/?paged=2&cpage=2",
+            "/hello-world/comment-page-2/",
+        ),
+    ] {
+        let expected = format!("http://default-install.test{to}");
+        assert_eq!(
+            location(&request(&pretty, "GET", path).await).as_deref(),
+            Some(expected.as_str()),
+            "{path}"
+        );
+    }
+
+    // PATHINFO permalinks insert `/index.php/` before `comment-page-N` when absent.
+    let pathinfo = site_with("/index.php/%postname%/", oldest).await;
+    for (path, to) in [
+        ("/?cpage=2", "/index.php/comment-page-2/"),
+        (
+            "/index.php/hello-world/?cpage=2",
+            "/index.php/hello-world/comment-page-2/",
+        ),
+        (
+            "/index.php/sample-page/?cpage=2",
+            "/index.php/sample-page/comment-page-2/",
+        ),
+    ] {
+        let expected = format!("http://default-install.test{to}");
+        assert_eq!(
+            location(&request(&pathinfo, "GET", path).await).as_deref(),
+            Some(expected.as_str()),
+            "{path}"
+        );
+    }
+
+    // Plain permalinks never redirect `?cpage=N`.
+    let plain = site_with("", oldest).await;
+    for path in ["/?p=1&cpage=2", "/?page_id=2&cpage=2", "/?cpage=2"] {
+        let reply = request(&plain, "GET", path).await;
+        assert_eq!(
+            (reply.status, location(&reply)),
+            (StatusCode::OK, None),
+            "{path}"
+        );
+    }
+}
+
 /// Control bytes in a query's names and values never reach a redirect's
 /// `Location`, nor any other header, and never leave a redirect without
 /// its target: `wp_redirect()` sends it through `wp_sanitize_redirect()`.

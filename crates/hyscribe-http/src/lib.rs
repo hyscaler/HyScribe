@@ -2007,7 +2007,7 @@ async fn page(
             seen: None,
         };
         let routed = trackback::outcome(&site, &asked, &headers).await;
-        routed.map(|(outcome, closed)| (outcome, Vec::new(), closed))
+        routed.map(|(outcome, caching)| (outcome, Vec::new(), caching))
     } else {
         outcome(
             &site,
@@ -2018,7 +2018,7 @@ async fn page(
         )
         .await
     };
-    let (outcome, links, closed) = match routed {
+    let (outcome, links, caching) = match routed {
         Ok(routed) => routed,
         Err(err) => return html(database_error(&site, &err)),
     };
@@ -2151,10 +2151,65 @@ async fn page(
             response.extensions_mut().insert(page_cache::Search);
         }
     }
-    let mut response = uncached(response, closed);
+    let mut response = with_caching(response, caching);
     if previewed {
         customize_preview::mark(response.headers_mut());
     }
+    response
+}
+
+/// The caching headers `WP::send_headers()` puts on a front end answer.
+#[derive(Clone, Copy)]
+pub(crate) enum Caching {
+    /// None from `WP::send_headers()`.
+    Open,
+    /// `nocache_headers()`: a logged in user, a 404 or a protected post.
+    Closed,
+    /// `?unapproved=<id>&moderation-hash=<hash>` for a visitor: ten minutes
+    /// for their browser alone (`class-wp.php:444`), never a shared cache.
+    Unapproved,
+}
+
+impl Caching {
+    /// The headers to send for `self`, empty for [`Caching::Open`].
+    pub(crate) fn headers(self) -> Vec<(HeaderName, String)> {
+        match self {
+            Caching::Open => Vec::new(),
+            Caching::Closed => login::nocache(),
+            Caching::Unapproved => unapproved_headers(),
+        }
+    }
+}
+
+/// `! empty( $_GET['unapproved'] ) && ! empty( $_GET['moderation-hash'] )`.
+fn unapproved_preview(uri: &Uri) -> bool {
+    let get = parse_str(uri.query().unwrap_or_default().as_bytes());
+    let given = |name| get.get_str(name).is_some_and(|value| !value.is_empty());
+    given("unapproved") && given("moderation-hash")
+}
+
+/// The ten-minute caching headers of `WP::send_headers()` for an unapproved
+/// comment's link (`class-wp.php:444`), kept `private` so no shared cache
+/// keeps the page.
+fn unapproved_headers() -> Vec<(HeaderName, String)> {
+    let expires = hyscribe_render::date::format_unix(
+        "D, d M Y H:i:s",
+        now() + 600,
+        hyscribe_render::date::Zone::Utc,
+    );
+    vec![
+        (header::EXPIRES, expires),
+        (
+            header::CACHE_CONTROL,
+            "private, max-age=600, must-revalidate".to_string(),
+        ),
+    ]
+}
+
+/// `response` with the caching headers of `caching`, so no shared cache
+/// keeps a private answer.
+fn with_caching(mut response: Response, caching: Caching) -> Response {
+    sending::apply(response.headers_mut(), caching.headers());
     response
 }
 
@@ -2264,7 +2319,7 @@ async fn outcome(
     (query, headers): (&HashMap<String, String>, &HeaderMap),
     viewer: Option<&Arc<viewer::Viewer>>,
     read: bool,
-) -> Result<(Outcome, Vec<String>, bool), DbError> {
+) -> Result<(Outcome, Vec<String>, Caching), DbError> {
     // A redirect to random content goes out after `WP::send_headers()`,
     // whose hooks read the main query.
     let random = random::request(site, original, query, read).await?;
@@ -2282,18 +2337,15 @@ async fn outcome(
         viewer,
         seen,
     };
-    let (outcome, closed) = match begun(site, outcome, &asked, headers) {
-        ControlFlow::Break((ended, closed)) => return Ok((ended, Vec::new(), closed)),
+    let (outcome, caching) = match begun(site, outcome, &asked, headers) {
+        ControlFlow::Break((ended, caching)) => return Ok((ended, Vec::new(), caching)),
         ControlFlow::Continue(begun) => begun,
     };
-    let sent = || match closed {
-        true => login::nocache(),
-        false => Vec::new(),
-    };
+    let sent = || caching.headers();
     // `wp`, after the main query and `send_headers`.
     let all = (i32::MIN, i32::MAX);
     let outcome = match redirected(site, outcome, ("wp", all), (sent(), &asked, headers)) {
-        ControlFlow::Break(answered) => return Ok((answered, Vec::new(), closed)),
+        ControlFlow::Break(answered) => return Ok((answered, Vec::new(), caching)),
         ControlFlow::Continue(outcome) => outcome,
     };
     // Core adds its random redirect at 100 in `WP::main()`, after the
@@ -2304,7 +2356,7 @@ async fn outcome(
     // before `redirect_canonical()`, the rest after it.
     let early = ("template_redirect", (i32::MIN, 9));
     let outcome = match redirected(site, outcome, early, (sent(), &asked, headers)) {
-        ControlFlow::Break(answered) => return Ok((answered, Vec::new(), closed)),
+        ControlFlow::Break(answered) => return Ok((answered, Vec::new(), caching)),
         ControlFlow::Continue(outcome) => outcome,
     };
     let links = link_headers(
@@ -2350,7 +2402,7 @@ async fn outcome(
             ("template_redirect", (10, last)),
             (sent(), &asked, headers),
         ) {
-            ControlFlow::Break(answered) => return Ok((answered, Vec::new(), closed)),
+            ControlFlow::Break(answered) => return Ok((answered, Vec::new(), caching)),
             ControlFlow::Continue(outcome) => canonical::admin_locations(site, original, outcome),
         }
     };
@@ -2364,7 +2416,7 @@ async fn outcome(
         Outcome::Feed(_, feed) => feed.redirect.is_none(),
         _ => true,
     };
-    Ok((outcome, if sent { links } else { Vec::new() }, closed))
+    Ok((outcome, if sent { links } else { Vec::new() }, caching))
 }
 
 /// What [`found`] answers and, where it is a redirect an extension's `wp` or
@@ -2412,11 +2464,18 @@ fn begun(
     outcome: Outcome,
     asked: &Asked<'_>,
     headers: &HeaderMap,
-) -> ControlFlow<(Outcome, bool), (Outcome, bool)> {
+) -> ControlFlow<(Outcome, Caching), (Outcome, Caching)> {
     let missing = is_404(&outcome);
     let status = error_status(asked.query);
     let asks_404 = status == Some(StatusCode::NOT_FOUND);
     let closed = asked.viewer.is_some() || missing || asks_404 || protected(&outcome);
+    let caching = if closed {
+        Caching::Closed
+    } else if unapproved_preview(asked.uri.1) {
+        Caching::Unapproved
+    } else {
+        Caching::Open
+    };
     let refused = status.filter(|s| matches!(s.as_u16(), 403 | 500 | 502 | 503));
     // An `error` query var comes before the conditional GET, as in PHP.
     let error = asked.query.get("error");
@@ -2429,9 +2488,9 @@ fn begun(
     let ends = refused.is_some() || current;
     headers_sent(site, &outcome, asked, (plain, asks_404), ends);
     match refused {
-        Some(status) => ControlFlow::Break((Outcome::Refused(status), closed)),
-        None if current => ControlFlow::Break((outcome, closed)),
-        None => ControlFlow::Continue((outcome, closed)),
+        Some(status) => ControlFlow::Break((Outcome::Refused(status), caching)),
+        None if current => ControlFlow::Break((outcome, caching)),
+        None => ControlFlow::Continue((outcome, caching)),
     }
 }
 
@@ -2566,6 +2625,13 @@ fn headers_sent(
             core.push((name, text(value)));
         }
         core.push(("Last-Modified", Value::Bool(false)));
+    } else if unapproved_preview(asked.uri.1) {
+        for ((_, value), name) in unapproved_headers()
+            .into_iter()
+            .zip(["Expires", "Cache-Control"])
+        {
+            core.push((name, text(value)));
+        }
     }
     match outcome {
         // `error` leaves a feed's headers out, and any but 404 the type.

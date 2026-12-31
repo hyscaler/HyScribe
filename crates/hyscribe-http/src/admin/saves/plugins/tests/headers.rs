@@ -878,3 +878,44 @@ async fn a_redirect_on_wp_ends_a_trackback() {
     let to = headers[header::LOCATION].to_str().unwrap();
     assert!(!to.contains("ext-life-moved"), "{to}");
 }
+
+/// An unapproved comment preview passes `Expires` and `Cache-Control` to
+/// `wp_headers`, keeps them private when an extension asks for public caching,
+/// and never enters the page cache.
+#[tokio::test(flavor = "multi_thread")]
+async fn unapproved_comment_preview_keeps_private_headers_through_hooks() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _, _plugins, config) = active(dir.path(), true).await;
+    let cache = site.page_cache().unwrap();
+    let preview = "/?p=1&unapproved=2&moderation-hash=x";
+
+    let private = "private, max-age=600, must-revalidate";
+    hooks(&config, "headers").await;
+    let (_, headers, _) = asked_with(&site, "GET", preview, &[]).await;
+    assert_eq!(headers["x-ext-given"], "Cache-Control Content-Type Expires");
+    assert_eq!(headers[header::CACHE_CONTROL], private);
+    assert!(headers.contains_key(header::EXPIRES));
+    assert!(!public(&headers));
+    assert_eq!(cache.held().0, 0);
+
+    // `?error=404` overrides the preview headers with `nocache_headers()`.
+    let (_, headers, _) = asked_with(&site, "GET", &format!("{preview}&error=404"), &[]).await;
+    assert_eq!(
+        headers["x-ext-given"],
+        "Cache-Control Content-Type Expires Last-Modified"
+    );
+    assert!(
+        headers[header::CACHE_CONTROL]
+            .to_str()
+            .unwrap()
+            .contains("no-store")
+    );
+
+    // An extension asking for public caching cannot widen the private preview.
+    hooks(&config, "public").await;
+    let (_, headers, _) = asked_with(&site, "GET", preview, &[]).await;
+    assert_eq!(headers[header::CACHE_CONTROL], private);
+    assert!(!public(&headers));
+    assert_eq!(cache.held().0, 0);
+}

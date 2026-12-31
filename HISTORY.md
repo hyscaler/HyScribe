@@ -40,6 +40,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `wp_get_attachment_image()` keeps a numeric `width` or `height` it is given. The filters `wp_get_attachment_image_src`, `wp_calculate_image_srcset_meta`, `max_srcset_image_width`, `wp_calculate_image_srcset`, `wp_calculate_image_sizes` and `wp_img_tag_add_auto_sizes` are served on the images HyScribe builds
 - Classic themes can print `the_category()` and name a visible post in the category and tag lists. `the_tags` receives the original post argument.
 - `the_title()` and `the_modified_date()` honor the display argument and return their result through the getter when display is false.
+- Navigation block links and submenus no longer mark a post active on an author archive whose user ID equals the post's, and on a post type archive mark links whose URL matches `get_post_type_archive_link()` along with their ancestor submenus
+- Classic menus whose stored term count is 0 still print and convert their published items, while empty menus keep their fallback
+- `POST wp/v2/widgets` with an `id` saves and assigns that widget instead of creating a new one, firing `rest_after_save_widget` with `creating` false
+- Held comment preview pages (`?unapproved=<id>&moderation-hash=<hash>`) send `Expires` and `Cache-Control: private, max-age=600, must-revalidate`, pass them to `wp_headers`, and stay out of the page cache and shared caches
+- Canonical `?cpage=N` redirects cover static front pages and PATHINFO (`/index.php/`) permalinks as WordPress does, leaving plain permalinks unchanged
+- Feed `If-Modified-Since` accepts RFC 1123, RFC 850 and asctime HTTP dates in any case with `GMT`, `UTC` or numeric offsets within a 64-byte bound, and page cache responses list `Accept-Encoding` once in `Vary` alongside any other names
+- Bulk Trash and Delete on `edit.php` handle attachments named among posts through `wp_trash_post()` and `wp_delete_attachment()`, respecting `MEDIA_TRASH`, `EMPTY_TRASH_DAYS` and each ID's `delete_post` capability
 
 ## 2026-12-30: Front end requests and editing
 

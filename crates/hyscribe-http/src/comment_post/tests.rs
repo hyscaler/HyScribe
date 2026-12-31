@@ -1601,3 +1601,140 @@ fn duplicate_and_flood_messages_keep_only_allowed_markup() {
         (429, clean)
     );
 }
+
+/// A held comment's preview URL (`?unapproved=<id>&moderation-hash=<hash>`)
+/// shows the comment and its moderation notice for ten minutes with private
+/// ten-minute caching headers, never enters the page cache or a shared cache,
+/// and shows nothing without the matching hash or once ten minutes pass.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_comment_preview_shows_for_ten_minutes_and_never_caches() {
+    use hyscribe_config::{Database, PageCache};
+    use hyscribe_render::date::{Zone, format_unix};
+
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    hyscribe_db::cache::flush(&db);
+    let dir = tempfile::tempdir().unwrap();
+    let writer = Writer::open(&db, Mode::Primary).await.unwrap();
+    let (site, admin) = logged_in(hyscribe_testkit::saves::name(), dir.path()).await;
+    let cache_cfg = PageCache {
+        on: true,
+        ttl: 600,
+        max_size: 1 << 30,
+        cdn_ttl: Some(300),
+    };
+    let site = Arc::into_inner(site)
+        .unwrap()
+        .with_writer(writer)
+        .with_page_cache_in(&dir.path().join("cache"), cache_cfg)
+        .unwrap();
+    let site = Arc::new(site);
+    let cache = site.page_cache().unwrap();
+
+    let posted = crate::now();
+    let form = "comment_post_ID=1&author=Ann&email=ann%40example.test&comment=Only+Ann+sees+this.";
+    let reply = crate::tests::PINNED_NOW
+        .scope(
+            posted,
+            crate::live(Arc::clone(&site)).oneshot(request(form, FORM)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reply.status(), StatusCode::FOUND);
+    let location = reply.headers()[header::LOCATION].to_str().unwrap();
+    let (_, tail) = location.split_once("/?").unwrap();
+    let preview = format!("/?{}", tail.split('#').next().unwrap());
+    assert!(
+        preview.contains("unapproved=") && preview.contains("moderation-hash="),
+        "{preview}"
+    );
+    cache.settle();
+
+    let ask = async |uri: &str, cookie: &str, at: i64| {
+        let mut req = axum::http::Request::builder().method("GET").uri(uri);
+        if !cookie.is_empty() {
+            req = req.header(header::COOKIE, cookie);
+        }
+        let req = req.body(Body::empty()).unwrap();
+        let response = crate::tests::PINNED_NOW
+            .scope(at, crate::live(Arc::clone(&site)).oneshot(req))
+            .await
+            .unwrap();
+        let (status, headers) = (response.status(), response.headers().clone());
+        (status, headers, page_of(response).await)
+    };
+
+    // Visible within ten minutes, with private ten-minute headers and no caching.
+    let private = "private, max-age=600, must-revalidate";
+    for at in [posted, posted + 599] {
+        let (status, headers, body) = ask(&preview, "", at).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("Only Ann sees this."), "{body}");
+        assert!(
+            body.contains("Your comment is awaiting moderation."),
+            "{body}"
+        );
+        assert_eq!(headers[header::CACHE_CONTROL], private);
+        let expires = format_unix("D, d M Y H:i:s", at + 600, Zone::Utc);
+        assert_eq!(headers[header::EXPIRES], expires.as_str());
+        assert!(!headers.contains_key("cdn-cache-control"));
+        assert_eq!(cache.held().0, 0);
+    }
+
+    // Expired at ten minutes: comment no longer shown.
+    let (status, _, body) = ask(&preview, "", posted + 600).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!body.contains("Only Ann sees this."));
+    assert_eq!(cache.held().0, 0);
+
+    // Wrong moderation hash: comment not shown and still never cached.
+    let (prefix, _) = preview.split_once("moderation-hash=").unwrap();
+    let wrong = format!("{prefix}moderation-hash=deadbeef");
+    let (_, headers, body) = ask(&wrong, "", posted).await;
+    assert!(!body.contains("Only Ann sees this."));
+    assert_eq!(headers[header::CACHE_CONTROL], private);
+    assert_eq!(cache.held().0, 0);
+
+    // Plain post without preview parameters never shows the held comment.
+    let (_, headers, body) = ask("/?p=1", "", posted).await;
+    assert!(!body.contains("Only Ann sees this."));
+    assert!(!headers.contains_key(header::EXPIRES));
+    assert!(headers.contains_key("cdn-cache-control"));
+
+    // Missing or empty preview parameters: neither the held comment nor preview headers.
+    for uri in [
+        "/?p=1&unapproved=2",
+        "/?p=1&moderation-hash=x",
+        "/?p=1&unapproved=0&moderation-hash=x",
+        "/?p=1&unapproved=2&moderation-hash=0",
+    ] {
+        let (_, headers, body) = ask(uri, "", posted).await;
+        assert!(!body.contains("Only Ann sees this."), "{uri}");
+        assert!(!headers.contains_key(header::EXPIRES), "{uri}");
+        assert!(!headers.contains_key(header::CACHE_CONTROL), "{uri}");
+    }
+
+    // Logged in users and 404 responses still send `nocache_headers()`.
+    for (uri, cookie) in [
+        (preview.as_str(), admin.as_str()),
+        ("/?p=99999&unapproved=2&moderation-hash=x", ""),
+    ] {
+        let (_, headers, _) = ask(uri, cookie, posted).await;
+        assert_eq!(
+            headers[header::CACHE_CONTROL],
+            "no-cache, must-revalidate, max-age=0, no-store, private",
+            "{uri}"
+        );
+        assert_eq!(
+            headers[header::EXPIRES],
+            "Wed, 11 Jan 1984 05:00:00 GMT",
+            "{uri}"
+        );
+    }
+}

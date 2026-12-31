@@ -170,16 +170,13 @@ fn convert(site: &dyn Site, request: &Request, menu: &Term) -> Result<Option<Vec
 }
 
 /// `wp_get_nav_menu_items( $menu->term_id )` on the front end: the valid
-/// items in menu order, filtered; `None` for a menu that is gone or counts
-/// no items.
+/// items in menu order, filtered; `None` for a menu that is gone.
 pub(crate) fn menu_items(
     site: &dyn Site,
     menu: &Term,
 ) -> Result<Option<Vec<NavMenuItem>>, NotPorted> {
-    // The menu is fetched again by its ID, with the count the database has;
-    // a previewed one counts none.
-    let found = site.term(menu.id, "nav_menu");
-    let Some(menu) = found.filter(|menu| menu.count > 0 || site.customize_preview()) else {
+    // The menu is fetched again by its ID, as `wp_get_nav_menu_object()` does.
+    let Some(menu) = site.term(menu.id, "nav_menu") else {
         return Ok(None);
     };
     let query = PostQuery {

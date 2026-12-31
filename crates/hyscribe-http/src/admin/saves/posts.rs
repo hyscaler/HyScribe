@@ -533,6 +533,30 @@ struct Saved<'a> {
     now: i64,
 }
 
+/// Whether `data` leaves the post under its `current` parent, or under one
+/// the user may read, which PHP does not check: the lists name the parent.
+async fn parent_allowed(
+    write: &mut Write<'_>,
+    (user, constants): (u64, Constants),
+    current: u64,
+    data: &Data,
+) -> Result<bool, Error> {
+    let parent = data.get("post_parent").map_or(0, Value::to_int);
+    // A negative parent is saved as none.
+    let parent = u64::try_from(parent).unwrap_or_default();
+    if parent == 0 || parent == current {
+        return Ok(true);
+    }
+    let found = write.post(parent).await?;
+    // An attachment's status, which reading it goes by, may be its parent's.
+    let cap = match found {
+        Some(found) if found.post_type == "attachment" => "edit_post",
+        _ => "read_post",
+    };
+    let caps = Caps::load(write, user, Some(parent), constants).await?;
+    Ok(caps.can(cap, &[Value::Int(parent.cast_signed())]))
+}
+
 /// The date's parts, `aa` to `ss`: integers as PHP reads them, or none;
 /// a part that is not a whole number is not ported.
 fn units(data: &Data) -> Result<[Option<i64>; 6], Error> {
@@ -829,6 +853,10 @@ async fn edit_post(
         Ok(data) => data,
         Err(message) => return Ok(Some(message)),
     };
+    let acting = (asked.user, site.constants());
+    if !parent_allowed(write, acting, post.parent, &data).await? {
+        return Ok(Some("Invalid post parent ID."));
+    }
     if let Some(format) = data.get("post_format") {
         set_post_format(write, id, format).await?;
     }
@@ -1280,6 +1308,11 @@ async fn bulk_edit_posts(
             skipped += 1;
             continue;
         };
+        let acting = (asked.user, site.constants());
+        if !parent_allowed(write, acting, post.parent, &data).await? {
+            skipped += 1;
+            continue;
+        }
         if let Some(format) = shared.get("post_format") {
             set_post_format(write, id, format).await?;
         }

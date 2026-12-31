@@ -1679,7 +1679,8 @@ fn privacy_ajax(site: &dyn ActionSite, asked: &Asked, erase: bool) -> Checked {
 /// `wp_ajax_save_attachment()` and `wp_ajax_save_attachment_compat()`:
 /// the attachment its user may edit, with the changes or fields it is sent;
 /// `wp_send_json_error()` otherwise. Fields that are not a list are not
-/// ported.
+/// ported. A new parent must be a post the user may edit, which PHP does
+/// not check here.
 fn attachment_ajax(site: &dyn ActionSite, asked: &Asked, action: &str) -> Checked {
     let error = || Refusal {
         status: 200,
@@ -1710,10 +1711,18 @@ fn attachment_ajax(site: &dyn ActionSite, asked: &Asked, action: &str) -> Checke
     let post = site
         .post(id)
         .filter(|_| can_for(site, "edit_post", id.cast_signed()));
-    match post {
-        Some(post) if post.post_type == "attachment" => Ok(()),
-        _ => Err(error()),
+    let Some(post) = post.filter(|post| post.post_type == "attachment") else {
+        return Err(error());
+    };
+    let changes = asked.request("changes").filter(|_| !compat);
+    let parent = changes
+        .and_then(|changes| changes.get_str("parent"))
+        .map_or(0, Value::to_int);
+    let moved = parent != 0 && parent != post.parent.cast_signed();
+    if moved && !can_for(site, "edit_post", parent) {
+        return Err(error());
     }
+    Ok(())
 }
 
 /// `wp_ajax_delete_comment()` and `wp_ajax_dim_comment()`: a comment

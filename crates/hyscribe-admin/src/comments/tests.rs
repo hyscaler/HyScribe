@@ -387,3 +387,19 @@ fn a_form_sent_back_is_redirected() {
     );
     assert!(matches!(sent("subscriber"), Some(Answer::Denied(_))));
 }
+
+/// The list limited to a post the user may not read is titled as one of a
+/// missing post, where PHP's names it.
+#[test]
+fn an_unreadable_post_is_not_named() {
+    // Post 302 is another user's, pending review.
+    let listed = |role, id| ListedPost::new(&Role(role), id);
+    let hidden = listed("posts:author", 302);
+    let missing = listed("posts:author", 999_999);
+    assert_eq!(hidden.name.as_deref(), Some("(no title)"));
+    assert_eq!(hidden.heading, missing.heading);
+    assert!(hidden.view_link.is_empty() && hidden.bar_view.is_none());
+    let named = listed("posts:editor", 302);
+    assert_eq!(named.name.as_deref(), Some("Pending review"));
+    assert!(named.bar_view.is_some());
+}

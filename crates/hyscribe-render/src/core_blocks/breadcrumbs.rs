@@ -9,6 +9,7 @@ use hyscribe_model::{Post, Term};
 use hyscribe_phpser::Value;
 
 use super::{Block, Context, number_format};
+use crate::attachment::nameable;
 use crate::date::MONTHS;
 use crate::excerpt::wp_trim_words;
 use crate::kses::wp_kses_post;
@@ -148,8 +149,12 @@ pub(super) fn breadcrumbs(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
             items.extend(post_terms(context, &post));
         } else {
             for id in post_ancestors(site, &post).into_iter().rev() {
-                // A missing parent shows `(no title)`, unlinked.
+                // A missing parent shows `(no title)`, unlinked. One the user
+                // may not read is left out, where PHP names it.
                 let page = site.post(id);
+                if page.as_ref().is_some_and(|page| !nameable(site, page)) {
+                    continue;
+                }
                 items.push(Item {
                     label: page.as_ref().map_or_else(|| b"(no title)".to_vec(), title),
                     url: page.map(|page| context.permalink(&page)),

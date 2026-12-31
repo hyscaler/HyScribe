@@ -365,6 +365,17 @@ pub fn post_status(site: &dyn Site, post: &Post) -> String {
     }
 }
 
+/// Whether the page's user may be shown the title of `post`, an ancestor: one
+/// they may read, or one in the trash that was published, as its files are.
+pub(crate) fn nameable(site: &dyn Site, post: &Post) -> bool {
+    let file = Post {
+        status: "inherit".into(),
+        parent: post.id,
+        ..Post::default()
+    };
+    post_status(site, &file) == "publish" || site.can_read_post(post.id)
+}
+
 /// `get_attachment_link()`, with `%postname%` left in the link of a
 /// `sample` one; `can_read` is `current_user_can( 'read_post', $id )`.
 pub fn attachment_link(

@@ -478,9 +478,16 @@ pub(crate) fn preview_link(
     add_query_arg(&args, link.as_bytes())
 }
 
-/// `the_title` of `post` with the list's `esc_html` filter.
-fn listed_title(post: &Post) -> String {
-    esc_html(&admin_title(post))
+/// What the lists call a post the user may not read.
+pub(crate) const PRIVATE_POST: &str = "(Private post)";
+
+/// `the_title` of a listed post's `parent` with the list's `esc_html`
+/// filter. PHP gives it to a user who may not read the parent too.
+fn parent_title(site: &dyn PostsSite, parent: &Post) -> String {
+    match site.can_post("read_post", parent) {
+        true => esc_html(&admin_title(parent)),
+        false => PRIVATE_POST.into(),
+    }
 }
 
 /// `_column_title()` and `column_title()` with the row actions; a tree's
@@ -510,7 +517,7 @@ fn column_title(
             .map_while(|id| site.post(id))
             .collect();
         depth += found.len();
-        parent_name = found.first().map(listed_title);
+        parent_name = found.first().map(|parent| parent_title(site, parent));
     }
     let editable = site.can_post("edit_post", post) && post.status != "trash";
     if editable {
@@ -534,7 +541,7 @@ fn column_title(
             let child_of = format!(
                 "Child of {}",
                 text(&hyscribe_kses::wp_strip_all_tags(
-                    listed_title(&parent).as_bytes(),
+                    parent_title(site, &parent).as_bytes(),
                     false
                 ))
             );

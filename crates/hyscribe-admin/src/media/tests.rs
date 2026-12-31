@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use hyscribe_model::Post;
 use hyscribe_phpser::remove_query_arg;
 use hyscribe_testkit::{hs_admin_page, unhex};
 
@@ -360,4 +361,45 @@ fn shortcode_tags_stay_inside_the_media_script() {
         scoped(&dispatch, mce_view_data),
         r#"var mceViewL10n = {"shortcodes":["wp_caption","caption","gallery","playlist","audio","video","embed","a\"b","\u003C/script\u003E","x\\y",123,"0123",-5,"-0",0,"+1","9223372036854775808","a/b",""]};"#
     );
+}
+
+/// The link that detaches a file names its post to those who may read it
+/// only, where PHP's names it to all.
+#[test]
+fn the_detach_link_names_no_unreadable_post() {
+    let post = |id, author, status: &str, post_type: &str| Post {
+        id,
+        author,
+        status: status.into(),
+        post_type: post_type.into(),
+        title: b"Secret".to_vec(),
+        ..Post::default()
+    };
+    let shown = |role, parent: &Post| {
+        let file = Post {
+            parent: parent.id,
+            ..post(9, 1, "inherit", "attachment")
+        };
+        library::column_parent(&Role(role), &file, Some(parent))
+    };
+    for parent in [
+        post(8, 2, "draft", "post"),
+        post(8, 2, "private", "post"),
+        post(8, 2, "request-pending", "user_request"),
+    ] {
+        let hidden = shown("author", &parent);
+        assert!(hidden.starts_with("(Private post)<br />"), "{hidden}");
+        let label = "aria-label=\"Detach from &#8220;(Private post)&#8221;\"";
+        assert!(hidden.contains(label), "{hidden}");
+        assert!(!hidden.contains("Secret"), "{hidden}");
+        let named = shown("administrator", &parent);
+        assert!(
+            named.contains("aria-label=\"Detach from &#8220;Secret&#8221;\""),
+            "{named}"
+        );
+    }
+    let own = shown("author", &post(8, 1, "draft", "post"));
+    assert!(own.contains("Detach from &#8220;Secret&#8221;"), "{own}");
+    let request = post(8, 2, "request-pending", "user_request");
+    assert!(!shown("editor", &request).contains("Secret"));
 }

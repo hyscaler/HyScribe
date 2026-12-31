@@ -69,6 +69,13 @@ impl CapabilityData for Oracle {
             802 => Some(cap_post(802, 1, "trash", "post")),
             803 => Some(cap_post(803, 1, "publish", "unregistered")),
             804 => Some(cap_post(804, 1, "inherit", "attachment")),
+            806 => Some(CapPost {
+                parent: 801,
+                ..cap_post(806, 1, "inherit", "attachment")
+            }),
+            807 => Some(cap_post(807, 1, "request-pending", "user_request")),
+            808 => Some(cap_post(808, 801, "draft", "post")),
+            809 => Some(cap_post(809, 801, "private", "post")),
             _ => None,
         }
     }
@@ -1578,4 +1585,36 @@ fn personal_data_requests_take_their_capabilities_and_nonce() {
         };
         assert_eq!(ask(role(keeper), action, &nonce(7)), by_keeper);
     }
+}
+
+/// A file is attached to a post its user may edit, or left where it is; a
+/// missing post is refused as one that is not theirs.
+#[test]
+fn a_new_parent_is_one_the_user_may_edit() {
+    let sent = |who, id: u64, parent: &str| {
+        let nonce = format!("nonce=%nonce:update-post_{id}%");
+        let body = format!("action=save-attachment&id={id}&changes[parent]={parent}&{nonce}");
+        outcome(&role(who), "admin-ajax.php", Some(&body))
+    };
+    for parent in ["801", "807", "808", "809", "999", "-1", "808abc"] {
+        assert_eq!(sent("author", 804, parent), Some(200), "{parent}");
+    }
+    for parent in ["0", "1", ""] {
+        assert_eq!(sent("author", 804, parent), Some(501), "{parent}");
+    }
+    assert_eq!(sent("author", 806, "801"), Some(501));
+    assert_eq!(sent("author", 806, "0"), Some(501));
+    assert_eq!(sent("author", 806, "808"), Some(200));
+    for parent in ["801", "808", "809"] {
+        assert_eq!(sent("editor", 804, parent), Some(501), "{parent}");
+    }
+    assert_eq!(sent("editor", 804, "807"), Some(200));
+    assert_eq!(sent("administrator", 804, "807"), Some(501));
+    // The compat form changes no parent.
+    let compat = "action=save-attachment-compat&id=804&changes[parent]=808\
+                  &attachments[804][a]=b&nonce=%nonce:update-post_804%";
+    assert_eq!(
+        outcome(&role("author"), "admin-ajax.php", Some(compat)),
+        Some(501)
+    );
 }

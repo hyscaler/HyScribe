@@ -1166,11 +1166,11 @@ struct ListedPost {
 impl ListedPost {
     /// The post `post_id` names, 0 for every post.
     fn new(site: &dyn CommentsSite, post_id: u64) -> Self {
-        let post = if post_id == 0 {
-            None
-        } else {
-            site.post(post_id)
-        };
+        // PHP names a post the user may not read, which is taken for a missing one.
+        let post = (post_id != 0)
+            .then(|| site.post(post_id))
+            .flatten()
+            .filter(|post| site.can_post("read_post", post));
         // `_draft_or_post_title()` and its editor's link.
         let listed = (post_id > 0).then(|| {
             let title = post.as_ref().map(|post| esc_html(&admin_title(post)));
@@ -1197,16 +1197,14 @@ impl ListedPost {
             .map_or_else(String::new, |(_, label, href)| {
                 format!("<a href=\"{href}\" class=\"comments-view-item-link\">{label}</a>")
             });
-        let bar_view = viewed
-            .filter(|(post, ..)| site.can_post("read_post", post))
-            .map(|(post, label, href)| match post.status.as_str() {
-                "draft" => {
-                    let preview = preview_link(site, &href, &[]);
-                    let preview = String::from_utf8_lossy(&preview).into_owned();
-                    (label, preview, Some(post.id))
-                }
-                _ => (label, href, None),
-            });
+        let bar_view = viewed.map(|(post, label, href)| match post.status.as_str() {
+            "draft" => {
+                let preview = preview_link(site, &href, &[]);
+                let preview = String::from_utf8_lossy(&preview).into_owned();
+                (label, preview, Some(post.id))
+            }
+            _ => (label, href, None),
+        });
         ListedPost {
             name: listed.map(|(_, name)| name),
             heading,

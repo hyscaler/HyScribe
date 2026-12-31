@@ -2486,7 +2486,7 @@ fn edit_of(site: &Changed, id: u64, body: &str) -> (Option<Edit>, u16, String) {
 #[test]
 fn an_edit_plans_its_modifiers_in_order() {
     let site = media_changed(Vec::new(), Vec::new());
-    let body = r#""modifiers":[{"type":"crop","args":{"left":10,"top":20,"width":50.5,"height":40}},{"type":"flip","args":{"flip":{"horizontal":true,"vertical":false}}},{"type":"rotate","args":{"angle":-90}},{"type":"flip","args":{"flip":{"horizontal":false,"vertical":true}}}],"title":"T","caption":{"raw":"C"},"description":"D","alt_text":"A","post":7,"rotation":90,"x":1,"y":2,"width":3,"height":4,"flip":{"horizontal":true}"#;
+    let body = r#""modifiers":[{"type":"crop","args":{"left":10,"top":20,"width":50.5,"height":40}},{"type":"flip","args":{"flip":{"horizontal":true,"vertical":false}}},{"type":"rotate","args":{"angle":-90}},{"type":"flip","args":{"flip":{"horizontal":false,"vertical":true}}}],"title":"T","caption":{"raw":"C"},"description":"D","alt_text":"A","post":2,"rotation":90,"x":1,"y":2,"width":3,"height":4,"flip":{"horizontal":true}"#;
     let (edit, status, text) = edit_of(&site, 9131, body);
     let edit = edit.unwrap_or_else(|| panic!("{status} {text}"));
     let flip = |horizontal, vertical| Modifier::Flip {
@@ -2509,7 +2509,7 @@ fn an_edit_plans_its_modifiers_in_order() {
         (&edit.title, &edit.caption, &edit.description),
         (&some("T"), &some("C"), &some("D"))
     );
-    assert_eq!((&edit.alt_text, edit.post), (&some("A"), Some(7)));
+    assert_eq!((&edit.alt_text, edit.post), (&some("A"), Some(2)));
     // What the edit reads of the attachment: its file, post, alt text,
     // metadata and edit root.
     assert_eq!(
@@ -2938,4 +2938,67 @@ fn an_invalid_username_is_refused() {
             "{name}"
         );
     }
+}
+
+/// A media update and an edit attach a file to a post the user may edit, or
+/// leave it where it is; a missing post is refused as one that is not theirs.
+#[test]
+fn a_file_moves_to_a_post_the_user_may_edit() {
+    // The author's image 9135, under the administrator's post.
+    let stored = media("administrator").post(9135).unwrap();
+    let site = |role| Changed {
+        oracle: media(role),
+        posts: vec![Post {
+            parent: 1,
+            ..stored.clone()
+        }],
+        ..changed(Vec::new(), Vec::new())
+    };
+    let sent = |who, to: &str, post: i64| {
+        let src = "http://127.0.0.1:8081/wp-content/uploads/2026/10/private.png";
+        let turn = r#"[{"type":"rotate","args":{"angle":90}}]"#;
+        let body = format!(r#"{{"src":"{src}","modifiers":{turn},"post":{post}}}"#);
+        let target = format!("/wp/v2/media/9135{to}");
+        comes_to(&site(who), who, "POST", &target, &body)
+    };
+    for to in ["", "/edit"] {
+        // Another's page, draft and revision, and a post there is not.
+        for post in [2, 9102, 9111, 99_998] {
+            let (plan, status, text) = sent("author", to, post);
+            assert!(plan.is_none() && status == 403, "{to} {post}: {text}");
+            assert!(text.contains(r#""code":"rest_cannot_edit""#), "{text}");
+        }
+        for (who, posts) in [("author", [0, 1, 9101]), ("editor", [2, 9101, 9102])] {
+            for post in posts {
+                let (plan, status, text) = sent(who, to, post);
+                assert!(plan.is_some(), "{who} {to} {post}: {status} {text}");
+            }
+        }
+    }
+}
+
+/// A page goes under one the user may read, or stays where it is; another
+/// is answered as a missing one.
+#[test]
+fn a_page_moves_under_one_the_user_may_read() {
+    let page = media("administrator").post(2).unwrap();
+    let sent = |who, stored, parent: u64| {
+        let site = Changed {
+            oracle: media(who),
+            posts: vec![Post {
+                parent: stored,
+                ..page.clone()
+            }],
+            ..changed(Vec::new(), Vec::new())
+        };
+        let body = format!(r#"{{"parent":{parent}}}"#);
+        comes_to(&site, who, "POST", "/wp/v2/pages/2", &body)
+    };
+    // Page 3, the privacy policy's draft, is the administrator's alone.
+    let missing = sent("editor", 0, 99_998);
+    assert_eq!((missing.0.is_none(), missing.1), (true, 400));
+    assert_eq!(sent("editor", 0, 3), missing);
+    assert!(sent("editor", 3, 3).0.is_some());
+    assert!(sent("editor", 0, 9102).0.is_some());
+    assert!(sent("administrator", 0, 3).0.is_some());
 }

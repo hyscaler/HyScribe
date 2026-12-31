@@ -1046,13 +1046,16 @@ pub(crate) fn adjacent_post_link(
     let Some(current) = context.post() else {
         return Vec::new();
     };
-    // The previous link of an attachment page goes to its parent, where
-    // `get_post( 0 )` is the attachment itself.
+    // An attachment page's previous link goes to its parent, `get_post( 0 )`
+    // being itself. PHP names a parent the user may not read too.
     let attachment = previous && context.request.attachment;
     let post = if attachment {
         match current.parent {
             0 => Some(current),
-            parent => context.site.post(parent),
+            parent => {
+                let parent = context.site.post(parent);
+                parent.filter(|parent| crate::attachment::nameable(context.site, parent))
+            }
         }
     } else {
         adjacent_post(context, &current, previous, taxonomy)

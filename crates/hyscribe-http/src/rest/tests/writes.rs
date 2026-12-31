@@ -344,9 +344,16 @@ async fn media_writes_match_php() {
     let golden = include_str!("../../../../hyscribe-rest/tests/golden/media-writes.tsv");
     let state = include_str!("../../../../../reference/rest/media-writes.sql");
     let unported = [(r#"{"featured_media":1}"#, &[][..])];
+    // PHP saves a missing `post`, which `a_file_moves_to_a_post_the_user_may_edit`
+    // has refused: the administrator's and the editor's `{"post":99999}`.
+    let missing = "\t7b22706f7374223a39393939397d";
+    let golden: Vec<&str> = golden
+        .lines()
+        .filter(|line| !(line.ends_with(missing) && line.contains("\t200\t")))
+        .collect();
     assert_eq!(
-        writes_match_php(golden, state, &unported).await,
-        (6 * 38, 6)
+        writes_match_php(&golden.join("\n"), state, &unported).await,
+        (6 * 38 - 2, 6)
     );
 }
 

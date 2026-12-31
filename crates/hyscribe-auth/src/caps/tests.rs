@@ -523,3 +523,36 @@ fn a_type_names_its_capabilities_from_a_pair_and_creates_with_its_own() {
     assert_eq!(name(given, "create_posts"), "write_books");
     assert_eq!(name(given, "edit_posts"), "edit_books");
 }
+
+/// A personal data request is for those who manage them, where PHP lets an
+/// editor read, edit and delete it.
+#[test]
+fn personal_data_requests_are_the_administrators() {
+    let caps = |given: &str| hyscribe_phpser::encode(&json_decode(given.as_bytes()).unwrap());
+    let editor = caps(
+        r#"{"read":true,"edit_posts":true,"edit_others_posts":true,"edit_private_posts":true,
+        "read_private_posts":true,"delete_posts":true,"delete_others_posts":true,
+        "delete_private_posts":true}"#,
+    );
+    let post = |id, status: &str, post_type: &str| CapPost {
+        id,
+        author: 9,
+        status: status.into(),
+        post_type: post_type.into(),
+        parent: 0,
+    };
+    let data = Fixture {
+        users: vec![(1, caps(r#"{"manage_options":true}"#)), (2, editor)],
+        posts: vec![
+            post(10, "request-pending", "user_request"),
+            post(12, "private", "post"),
+        ],
+        ..Fixture::default()
+    };
+    let can = |user, cap, id| User::load(&data, "wp_", user).has_cap(&data, cap, &[Value::Int(id)]);
+    for cap in ["read_post", "edit_post", "delete_post"] {
+        assert!(can(2, cap, 12), "{cap}");
+        assert!(!can(2, cap, 10), "{cap}");
+        assert!(can(1, cap, 10), "{cap}");
+    }
+}

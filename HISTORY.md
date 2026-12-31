@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-31: v0.2.15
+
+- v0.2.14 with the two fixes below and nothing else, each checked against screens and answers recorded from PHP 7.2
+- Fixed: Settings, General answered 501 on a site with a Site Icon. Its row is shown to those who may upload files, as in PHP
+- Fixed: the edit screen of an attachment whose metadata has no file size answered 501, and so did the REST API's media item and every media list it was in. The size is the file's own; one that cannot be read is left out
+- Accepted: ADR 0023's amendment on the block editor and the themes route under a theme package, which v0.2.14 follows
+
 ## 2026-12-31: v0.2.14
 
 - v0.2.13 with the fixes below and nothing else, each checked against pages and answers recorded from PHP 7.2

@@ -999,7 +999,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "axum",
  "clap",
@@ -1025,7 +1025,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-admin"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "hyscribe-assets",
  "hyscribe-auth",
@@ -1040,14 +1040,14 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-assets"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "sha2 0.11.1",
 ]
 
 [[package]]
 name = "hyscribe-auth"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "blake2",
  "blowfish",
@@ -1060,7 +1060,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-config"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "dotenvy",
  "hyscribe-storage",
@@ -1068,7 +1068,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-db"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "futures-util",
  "hashlink",
@@ -1084,7 +1084,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-ext"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "base64 0.23.1",
  "blake2",
@@ -1103,7 +1103,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-fetch"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "http-body-util",
  "hyper",
@@ -1149,14 +1149,14 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-html"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "hyscribe-kses",
 ]
 
 [[package]]
 name = "hyscribe-http"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "axum",
  "crc32fast",
@@ -1190,7 +1190,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-image"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "color_quant",
  "gif",
@@ -1206,11 +1206,11 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-kses"
-version = "0.2.14"
+version = "0.2.15"
 
 [[package]]
 name = "hyscribe-mail"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "hyscribe-config",
  "hyscribe-fetch",
@@ -1224,18 +1224,18 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-model"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "hyscribe-phpser",
 ]
 
 [[package]]
 name = "hyscribe-phpser"
-version = "0.2.14"
+version = "0.2.15"
 
 [[package]]
 name = "hyscribe-registry"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "hyscribe-ext",
  "hyscribe-fetch",
@@ -1244,7 +1244,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-render"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "hyscribe-auth",
  "hyscribe-html",
@@ -1260,7 +1260,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-rest"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "hyscribe-auth",
  "hyscribe-fetch",
@@ -1273,7 +1273,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-sdk"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "askama",
  "dlmalloc",
@@ -1282,7 +1282,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-service"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "rustix",
  "signal-hook",
@@ -1291,7 +1291,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-sqlcheck"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "hyscribe-phpser",
  "sqlparser",
@@ -1299,7 +1299,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-storage"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "http-body-util",
  "httpdate",
@@ -1315,7 +1315,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-theme-json"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "hyscribe-kses",
  "hyscribe-model",
@@ -1324,7 +1324,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-write"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "hyscribe-auth",
  "hyscribe-config",

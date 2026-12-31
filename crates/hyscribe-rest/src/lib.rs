@@ -222,8 +222,9 @@ pub trait Site {
     fn post_meta_all(&self, post: u64, key: &str) -> Vec<Option<Vec<u8>>> {
         self.reads().post_meta_all(post, key)
     }
-    /// The IDs of the revisions of `post`, newest first.
-    fn revisions(&self, post: u64) -> Vec<u64>;
+    /// `wp_get_latest_revision_id_and_total_count( $post )`: the newest
+    /// revision of `post` and how many it has, none without any.
+    fn latest_revision(&self, post: u64) -> Option<(u64, u64)>;
     /// Whether the public users endpoint answers visitors as WordPress
     /// does; off, a visitor sees no user as having published posts.
     fn public_users(&self) -> bool;

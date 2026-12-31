@@ -4,7 +4,7 @@
 //! `get_available_actions()` of the posts controller.
 
 use hyscribe_model::Post;
-use hyscribe_phpser::{Key, Value, add_query_arg, hash_equals, php_trim};
+use hyscribe_phpser::{Key, Value, add_query_arg, hash_equals};
 use hyscribe_render::date::{format_unix, site_zone, stored_unix};
 use hyscribe_render::link::{item_route, items_route};
 use hyscribe_render::post::admin_title;
@@ -312,7 +312,7 @@ fn prepared(
         return Ok(Response::new(Value::Array(Vec::new()), 200));
     }
     if kind == Kind::MenuItem {
-        return super::menu_items::prepare(context, params, post);
+        return Ok(super::menu_items::prepare(context, params, post));
     }
     let properties = properties(kind);
     let fields = fields_for_response(params, properties);
@@ -399,11 +399,6 @@ fn prepared(
     }
     let unlocked = !rendering.password_required(post);
     let protected = Value::Bool(!post.password.is_empty());
-    let from_content = php_trim(&post.excerpt).is_empty();
-    let renders = has("content.rendered") || has("excerpt") && from_content;
-    if unlocked && renders && embeds_own(context, post.id, &post.content) {
-        return Err(RestError::not_ported());
-    }
     // `the_content` renders the content, then the excerpt's filters; in
     // the edit context `insert_hooked_blocks_into_rest_response()`
     // renders the content again.
@@ -773,12 +768,6 @@ pub(crate) fn meta_schemas(context: &Context, kind: Kind) -> Value {
 pub(crate) fn sync_status(context: &Context, id: u64) -> Option<Vec<u8>> {
     let status = context.site.post_meta(id, "wp_pattern_sync_status");
     status.filter(|status| matches!(status.as_slice(), b"partial" | b"unsynced"))
-}
-
-/// Whether the rendered `content` of the post `id` would show a page of
-/// this site embedded, which is not ported.
-pub(crate) fn embeds_own(context: &Context, id: u64, content: &[u8]) -> bool {
-    hyscribe_render::embeds_own_site(context.site.reads(), id, content)
 }
 
 /// `prepare_links()`.

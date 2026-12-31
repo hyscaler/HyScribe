@@ -593,41 +593,20 @@ fn the_cache_is_named_after_the_url_and_its_attributes() {
     assert_eq!(super::cache_key(&Embeds::new(), url, &wide).0.width, 9);
 }
 
-/// The site's own pages are not embedded unless PHP cached the embed, which
-/// is told before a request is answered: alone on a line, in a paragraph
-/// or in `[embed]`, but not inside text, escaped or as a media file.
+/// The site's own pages are not embedded unless PHP cached the embed: a
+/// cached one is served, an empty cache is none, and the address stays as it
+/// is, as PHP leaves a failed embed.
 #[test]
-fn embeds_of_the_site_s_own_pages_are_told() {
+fn embeds_of_the_site_s_own_pages_are_served_from_the_cache() {
     let own = "http://127.0.0.1:8081/?p=1&amp;a=b";
-    let mut site = Embeds::new();
-    let tells = |site: &Embeds, content: &str| super::embeds_own_site(site, 1, content.as_bytes());
-    for (content, told) in [
-        (own.to_string(), true),
-        (format!("<p>{own}</p>"), true),
-        (format!("x\n{own}\ny"), true),
-        (format!("[embed]{own}[/embed]"), true),
-        (format!("[embed width=\"9\" src=\"{own}\" /]"), true),
-        (format!("[[embed]{own}[/embed]]"), false),
-        (format!("see {own}"), false),
-        (format!("<a title=\"\n{own}\n\">x</a>"), false),
-        ("http://127.0.0.1:8081/a.mp3".into(), false),
-        ("http://a.test/".into(), false),
-        (String::new(), false),
-    ] {
-        assert_eq!(tells(&site, &content), told, "{content}");
-    }
-    // A cached embed of one is served, and an empty cache is none.
+    let site = Embeds::new();
     let url = b"http://127.0.0.1:8081/?p=1&a=b";
+    assert_eq!(embedded(&site, Some(1), own), own.replace("&amp;", "&"));
     let key = format!("_oembed_{}", super::cache_key(&site, url, &[]).1);
     site.update_post_meta(1, &key, b"<b>one</b>");
-    assert!(!tells(&site, own));
     assert_eq!(embedded(&site, Some(1), own), "<b>one</b>");
     site.update_post_meta(1, &key, b"");
-    assert!(tells(&site, own));
     assert_eq!(embedded(&site, Some(1), own), own.replace("&amp;", "&"));
-    // A site without a host has no pages of its own.
-    site.install.home = Vec::new();
-    assert!(!tells(&site, own));
 }
 
 /// `update_post_meta()` on a revision writes its parent's meta, whether the

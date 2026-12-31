@@ -207,7 +207,7 @@ impl Site for Oracle {
         };
         self.fixture.query(&query)
     }
-    fn revisions(&self, post: u64) -> Vec<u64> {
+    fn latest_revision(&self, post: u64) -> Option<(u64, u64)> {
         let query = PostQuery {
             post_types: vec!["revision".into()],
             statuses: vec![StatusFilter {
@@ -220,11 +220,9 @@ impl Site for Oracle {
             limit: u32::MAX,
             ..PostQuery::default()
         };
-        self.fixture
-            .query(&query)
-            .iter()
-            .map(|revision| revision.id)
-            .collect()
+        let revisions = self.fixture.query(&query);
+        let count = revisions.len() as u64;
+        revisions.first().map(|revision| (revision.id, count))
     }
     fn public_users(&self) -> bool {
         true
@@ -666,8 +664,8 @@ fn edges_of_the_lists() {
     );
 }
 
-/// A post's own excerpt shows without rendering its content, which an
-/// embed of the site's own page leaves not ported.
+/// A post's own excerpt shows without rendering its content, and so does a
+/// post holding the address of the site's own page, as the front end does.
 #[test]
 fn excerpts_need_no_content() {
     let embed = served(
@@ -677,7 +675,7 @@ fn excerpts_need_no_content() {
         &[],
     );
     assert_eq!(embed.status, 200);
-    assert_eq!(served("visitor", "/wp/v2/posts/94", false, &[]).status, 501);
+    assert_eq!(served("visitor", "/wp/v2/posts/94", false, &[]).status, 200);
 }
 
 /// The filters of a post's revisions and of its preview's address: revisions
@@ -729,13 +727,13 @@ fn the_revisions_filters_run() {
     assert!(shown.contains("\"preview_link\":\"\\/own\""), "{shown}");
 }
 
-/// One such post leaves a list it is in not ported, and so does its
-/// revision the list of revisions.
+/// Such a post is in a list, and so is its revision in the list of
+/// revisions, with the address as its link.
 #[test]
-fn a_list_with_an_own_embed_is_not_ported() {
+fn a_list_with_an_own_address_is_served() {
     for target in ["/wp/v2/posts&include=94", "/wp/v2/posts/94/revisions"] {
         let status = served("administrator", target, false, &[]).status;
-        assert_eq!(status, 501, "{target}");
+        assert_eq!(status, 200, "{target}");
         let excerpts = format!("{target}&_fields=excerpt");
         let status = served("administrator", &excerpts, false, &[]).status;
         assert_eq!(status, 200, "{excerpts}");

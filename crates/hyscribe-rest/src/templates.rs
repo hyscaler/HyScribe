@@ -525,16 +525,16 @@ fn links(
     customized.map(|customized| {
         let customized = customized.filter(|found| found.wp_id != 0);
         if let Some(found) = customized {
-            let revisions = context.site.revisions(found.wp_id);
+            let revisions = context.site.latest_revision(found.wp_id);
             let base = format!("{route}/revisions");
-            let count = i64::try_from(revisions.len()).unwrap_or_default();
+            let count = revisions.map_or(0, |(_, count)| i64::try_from(count).unwrap_or_default());
             let history = object([
                 ("count", Value::Int(count)),
                 ("href", text(context.rest_url(&base))),
             ]);
             response.add_link_attributes("version-history", history);
-            if let Some(latest) = revisions.first() {
-                let id = i64::try_from(*latest).unwrap_or_default();
+            if let Some((latest, _)) = revisions {
+                let id = i64::try_from(latest).unwrap_or_default();
                 let predecessor = object([
                     ("id", Value::Int(id)),
                     ("href", text(context.rest_url(&format!("{base}/{latest}")))),

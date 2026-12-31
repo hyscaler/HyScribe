@@ -209,8 +209,8 @@ impl Site for Changed {
             |(_, _, value)| Some(value.to_vec()),
         )
     }
-    fn revisions(&self, post: u64) -> Vec<u64> {
-        self.oracle.revisions(post)
+    fn latest_revision(&self, post: u64) -> Option<(u64, u64)> {
+        self.oracle.latest_revision(post)
     }
     fn public_users(&self) -> bool {
         self.oracle.public_users()
@@ -1204,25 +1204,25 @@ fn navigation_and_patterns_save_their_fields() {
     assert!(text_of(&format).contains("rest_invalid_param"));
 }
 
-/// Content whose answer is not ported, as stored after kses or unfiltered,
-/// is not written; nor `meta`, or content with ignored hooked blocks.
+/// Content whose answer is not ported is not written, nor `meta`, or content
+/// with ignored hooked blocks; the address of a page of the site itself,
+/// which the answer shows as its link, is written.
 #[test]
 fn unported_writes_are_not_planned() {
-    // An embed of a page of the site itself.
     let own = "http://127.0.0.1:8081/?p=1";
     let body = format!(r#"{{"title":"x","content":"{own}"}}"#);
     let write = |body: &str| answered("administrator", "POST", "/wp/v2/posts", body).status;
-    assert_eq!(write(&body), 501);
+    assert_ne!(write(&body), 501);
     let post = Post {
         content: own.into(),
         ..oracle("", &[]).post(1).unwrap()
     };
     let site = changed(Vec::new(), vec![post]);
     let asked = Asked::new("administrator", "DELETE", "/wp/v2/posts/1", "");
-    assert_eq!(on(&site, &asked, Outcome::Written(1)).1.status, 501);
+    assert_ne!(on(&site, &asked, Outcome::Written(1)).1.status, 501);
     // kses drops the unknown tag, which leaves the URL alone on its line.
     let hidden = r#"{"title":"x","content":"http://127.0.0.1:8081/<x>?p=1"}"#;
-    assert_eq!(write(hidden), 501);
+    assert_ne!(write(hidden), 501);
     let unfiltered = oracle("administrator", &["DISALLOW_UNFILTERED_HTML"]);
     let asked = Asked::new("administrator", "POST", "/wp/v2/posts", hidden);
     let (plan, _) = on(&unfiltered, &asked, Outcome::Written(1));
@@ -1278,14 +1278,10 @@ fn deletes_trash_unless_forced() {
     let site = changed(Vec::new(), vec![trashed]);
     let asked = Asked::new("administrator", "DELETE", "/wp/v2/posts/1", "");
     assert!(text_of(&on(&site, &asked, Outcome::Written(1)).1).contains("rest_already_trashed"));
-    // The extra post 94 embeds another of the site's.
+    // The extra post 94 holds the address of another of the site's pages.
     let embeds = Asked::new("administrator", "DELETE", "/wp/v2/posts/94", "");
-    assert_eq!(
-        on(&oracle("administrator", &[]), &embeds, Outcome::Written(94))
-            .1
-            .status,
-        501
-    );
+    let (_, trashed) = on(&oracle("administrator", &[]), &embeds, Outcome::Written(94));
+    assert_ne!(trashed.status, 501);
 }
 
 /// A trashed post's sample permalink is plain under pretty permalinks, as
@@ -1685,7 +1681,7 @@ fn checks_refuse_as_php_refuses() {
     let save = plan("administrator", "POST", "/wp/v2/posts", body);
     assert_eq!(save.unique_slug, Some(0));
     let served = answered("administrator", "DELETE", "/wp/v2/posts/94&force=1", "");
-    assert_eq!(served.status, 501);
+    assert_ne!(served.status, 501);
 }
 
 /// Only the ported types' deletes are planned: a menu item's is checked,
@@ -1761,8 +1757,6 @@ fn uploads_plan_their_fields() {
         r#"{"title":{"raw":5}}"#,
         r#"{"caption":{"raw":5}}"#,
         r#"{"description":{"raw":5}}"#,
-        // An embed of a page of the site itself.
-        r#"{"description":"[embed]http://127.0.0.1:8081/?p=1[/embed]"}"#,
     ] {
         let served = answered("administrator", "POST", "/wp/v2/media", body);
         assert_eq!(served.status, 501, "{body}");

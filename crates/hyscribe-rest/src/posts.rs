@@ -1332,8 +1332,10 @@ pub(crate) fn revisions(context: &Context, post: &Post) -> (u64, Option<u64>) {
     if !keeps_revisions(post, true) {
         return (0, None);
     }
-    let revisions = context.site.revisions(post.id);
-    (revisions.len() as u64, revisions.first().copied())
+    match context.site.latest_revision(post.id) {
+        Some((latest, count)) => (count, Some(latest)),
+        None => (0, None),
+    }
 }
 
 /// `get_post_meta( $id, $key, true )` unserialized.

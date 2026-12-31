@@ -16,7 +16,7 @@ use super::{Kind, meta};
 use crate::Context;
 use crate::fields::{Properties, fields_for_response, item_response, links_wanted};
 use crate::request::Params;
-use crate::response::{Response, RestError, int, list, text};
+use crate::response::{Response, int, list, text};
 
 const ALL: &[&str] = &["view", "edit", "embed"];
 
@@ -51,15 +51,79 @@ struct Item {
     object: Vec<u8>,
     object_id: Vec<u8>,
     type_label: Vec<u8>,
-    title: Vec<u8>,
-    url: Vec<u8>,
+    /// Not set where an archive's post type is not registered.
+    title: Option<Vec<u8>>,
+    /// `false` where there is no link.
+    url: Option<Vec<u8>>,
     invalid: bool,
 }
 
-/// A label of a registered type's or taxonomy's.
-fn label(fields: &Value) -> Vec<u8> {
-    let found = fields.get_path(&["labels", "singular_name"]);
-    found.map(Value::to_php_string).unwrap_or_default()
+/// What a registered type's or taxonomy's labels give an item.
+struct Labels {
+    singular: Vec<u8>,
+    archives: Vec<u8>,
+}
+
+impl Labels {
+    fn of(labels: &Value) -> Labels {
+        let label = |name| labels.get_str(name).map(Value::to_php_string);
+        Labels {
+            singular: label("singular_name").unwrap_or_default(),
+            archives: label("archives").unwrap_or_default(),
+        }
+    }
+}
+
+/// The post types core registers and does not show in REST: their
+/// `singular_name` and `archives` labels.
+const HIDDEN_TYPES: &[(&str, &str, &str)] = &[
+    ("revision", "Revision", "Revisions"),
+    ("custom_css", "Custom CSS", "Custom CSS"),
+    ("customize_changeset", "Changeset", "All Changesets"),
+    ("oembed_cache", "oEmbed Response", "oEmbed Responses"),
+    ("user_request", "User Request", "User Requests"),
+];
+
+/// The taxonomies core registers and does not show in REST: their
+/// `singular_name`.
+const HIDDEN_TAXONOMIES: &[(&str, &str)] = &[
+    ("link_category", "Link Category"),
+    ("post_format", "Format"),
+    ("wp_theme", "Theme"),
+    ("wp_template_part_area", "Template Part Area"),
+];
+
+/// `get_post_type_object( $name )->labels`, none for a type not registered.
+fn type_labels(context: &Context, name: &str) -> Option<Labels> {
+    let catalog = context.catalog();
+    if let Some(fields) = catalog.post_type(name) {
+        return fields.get_str("labels").map(Labels::of);
+    }
+    if let Some(labels) = catalog.hidden_type_labels(name) {
+        return Some(Labels::of(&labels));
+    }
+    let core = HIDDEN_TYPES.iter().find(|(hidden, ..)| *hidden == name);
+    core.map(|(_, singular, archives)| Labels {
+        singular: singular.as_bytes().to_vec(),
+        archives: archives.as_bytes().to_vec(),
+    })
+}
+
+/// `get_taxonomy( $name )->labels->singular_name`, none for a taxonomy not
+/// registered.
+fn taxonomy_label(context: &Context, name: &str) -> Option<Vec<u8>> {
+    let catalog = context.catalog();
+    let shown = catalog.taxonomy(name);
+    if let Some(fields) = shown {
+        return fields
+            .get_str("labels")
+            .map(|labels| Labels::of(labels).singular);
+    }
+    if let Some(labels) = catalog.hidden_taxonomy_labels(name) {
+        return Some(Labels::of(&labels).singular);
+    }
+    let core = HIDDEN_TAXONOMIES.iter().find(|(hidden, _)| *hidden == name);
+    core.map(|(_, singular)| singular.as_bytes().to_vec())
 }
 
 /// A post meta value as text, `''` when not stored.
@@ -68,9 +132,8 @@ fn stored(context: &Context, post: &Post, key: &str) -> Vec<u8> {
 }
 
 /// `wp_setup_nav_menu_item()` of a `nav_menu_item` post, without the post
-/// states only the admin loads. An archive's item, or one of a type or
-/// taxonomy registered but not shown in REST, is not ported.
-fn setup(context: &Context, post: &Post) -> Result<Item, RestError> {
+/// states only the admin loads.
+fn setup(context: &Context, post: &Post) -> Item {
     let mut item = Item {
         kind: stored(context, post, "_menu_item_type"),
         object: stored(context, post, "_menu_item_object"),
@@ -85,24 +148,21 @@ fn setup(context: &Context, post: &Post) -> Result<Item, RestError> {
     );
     let original = match item.kind.as_slice() {
         b"post_type" => {
-            match crate::types::post_type(&object) {
-                Some(fields) => item.type_label = label(fields),
-                None if crate::types::registered(&object) => return Err(RestError::not_ported()),
+            match type_labels(context, &object) {
+                Some(labels) => item.type_label = labels.singular,
                 None => (item.type_label, item.invalid) = (item.object.clone(), true),
             }
             let found = context.site.post(id);
             item.invalid |= found.as_ref().is_none_or(|found| found.status == "trash");
+            item.url = Some(Vec::new());
             found.map(|found| {
-                item.url = crate::posts::link(context, &found);
+                item.url = Some(crate::posts::link(context, &found));
                 admin_title(&found)
             })
         }
         b"taxonomy" => {
-            match crate::taxonomies::shown(&object) {
-                Some(fields) => item.type_label = label(fields),
-                None if crate::taxonomies::registered(&object) => {
-                    return Err(RestError::not_ported());
-                }
+            match taxonomy_label(context, &object) {
+                Some(label) => item.type_label = label,
                 None => (item.type_label, item.invalid) = (item.object.clone(), true),
             }
             let query = TermQuery {
@@ -112,34 +172,47 @@ fn setup(context: &Context, post: &Post) -> Result<Item, RestError> {
             };
             let found = context.site.terms(&query).into_iter().next();
             item.invalid |= found.is_none();
+            item.url = Some(Vec::new());
             found.map(|term| {
-                item.url = context.site.term_link(&object, &term).into_bytes();
+                item.url = Some(context.site.term_link(&object, &term).into_bytes());
                 term.name
             })
         }
-        b"post_type_archive" => return Err(RestError::not_ported()),
+        b"post_type_archive" => {
+            item.type_label = b"Post Type Archive".to_vec();
+            item.url = hyscribe_render::post_type_archive_url(context.site.reads(), &object);
+            match type_labels(context, &object) {
+                Some(labels) => {
+                    let own = &post.title;
+                    item.title = Some(if own.is_empty() {
+                        labels.archives
+                    } else {
+                        own.clone()
+                    });
+                }
+                None => item.invalid = true,
+            }
+            return item;
+        }
         _ => {
             item.type_label = b"Custom Link".to_vec();
-            item.url = stored(context, post, "_menu_item_url");
-            Some(post.title.clone())
+            item.url = Some(stored(context, post, "_menu_item_url"));
+            item.title = Some(post.title.clone());
+            return item;
         }
     };
     let original = original.filter(|title| !title.is_empty());
-    item.title = if post.title.is_empty() {
+    item.title = Some(if post.title.is_empty() {
         original.unwrap_or_else(|| no_title.into_bytes())
     } else {
         post.title.clone()
-    };
-    Ok(item)
+    });
+    item
 }
 
 /// `prepare_item_for_response()`.
-pub(super) fn prepare(
-    context: &Context,
-    params: &Params,
-    post: &Post,
-) -> Result<Response, RestError> {
-    let item = setup(context, post)?;
+pub(super) fn prepare(context: &Context, params: &Params, post: &Post) -> Response {
+    let item = setup(context, post);
     // `get_the_terms()` is false for an item in no menu, which leaves the
     // field out.
     let menus = context.site.post_terms(post.id, "nav_menu");
@@ -148,10 +221,13 @@ pub(super) fn prepare(
     let shown = params.context();
     let title = || {
         let parts = [
-            ("raw", text(item.title.clone())),
+            ("raw", item.title.clone().map_or(Value::Null, text)),
             (
                 "rendered",
-                text(title_filters(&item.title, post.id.cast_signed())),
+                text(title_filters(
+                    item.title.as_deref().unwrap_or_default(),
+                    post.id.cast_signed(),
+                )),
             ),
         ];
         let parts = parts.into_iter().filter(|(name, _)| {
@@ -182,7 +258,7 @@ pub(super) fn prepare(
         ("id", &|| int(post.id)),
         ("title", &title),
         ("status", &|| text(post.status.clone())),
-        ("url", &|| text(item.url.clone())),
+        ("url", &|| item.url.clone().map_or(Value::Bool(false), text)),
         ("attr_title", &|| text(filtered(&post.excerpt))),
         ("description", &|| {
             text(filtered(&wp_trim_words(&post.content, 200, b"&hellip;")))
@@ -210,7 +286,7 @@ pub(super) fn prepare(
         object_link(context, &item, &mut response);
         actions(context, params, Kind::MenuItem, post, &mut response);
     }
-    Ok(response)
+    response
 }
 
 /// The `https://api.w.org/menu-item-object` link to the post or term the

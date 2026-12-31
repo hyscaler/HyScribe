@@ -1868,6 +1868,61 @@ fn the_terms_a_filter_reads_are_bounded() {
     assert_eq!(asked(circle), found);
 }
 
+/// A parent's terms and the terms with posts under them are read from the
+/// terms where no hierarchy is stored; a taxonomy with more terms than a
+/// query takes is not served.
+#[test]
+fn the_terms_under_a_parent_are_read_from_the_terms() {
+    let list = |edit: &dyn Fn(&mut content::Content), target: &str| {
+        let site = term_filters_site(|content| edit(content));
+        let served = ask(&site, "visitor", "GET", target);
+        (served.status, String::from_utf8(served.body).unwrap())
+    };
+    let under = "/?rest_route=/wp/v2/categories&parent=9831&_fields=id&orderby=id";
+    let kept = "/?rest_route=/wp/v2/categories&hide_empty=1&_fields=id&orderby=id";
+    for target in [under, kept] {
+        let stored = list(&|_| {}, target);
+        assert_eq!(stored.0, 200, "{target}");
+        let unstored = |content: &mut content::Content| {
+            content.options.remove("category_children");
+        };
+        assert_eq!(list(&unstored, target), stored, "{target}");
+        let no_array = |content: &mut content::Content| {
+            content
+                .options
+                .insert("category_children".into(), b"x".to_vec());
+        };
+        assert_eq!(list(&no_array, target), stored, "{target}");
+    }
+    assert_ne!(list(&|_| {}, under).1, "[]");
+    let crowded = |content: &mut content::Content| {
+        content.options.remove("category_children");
+        let row = |id| content::Row {
+            taxonomy: "category".into(),
+            term: hyscribe_model::Term {
+                id,
+                parent: 1,
+                ..hyscribe_model::Term::default()
+            },
+            group: 0,
+            taxonomy_id: id,
+        };
+        content.terms.extend((20_000..25_001).map(row));
+    };
+    assert_eq!(list(&crowded, under).0, 501);
+    // A list that needs no hierarchy reads none.
+    let top = "/?rest_route=/wp/v2/categories&parent=0&_fields=id";
+    assert_eq!(list(&crowded, top).0, 200);
+    let tags = |content: &mut content::Content| {
+        crowded(content);
+        for row in content.terms.iter_mut().filter(|row| row.term.id >= 20_000) {
+            row.taxonomy = "post_tag".into();
+        }
+    };
+    let used = "/?rest_route=/wp/v2/tags&hide_empty=1&_fields=id";
+    assert_eq!(list(&tags, used).0, 200);
+}
+
 /// A read's lists hold 5000 items together, whoever sends them in a body,
 /// which a URL has no room for: more are not served, and none is compared
 /// with every other.
@@ -2827,4 +2882,73 @@ fn a_block_type_lists_the_block_styles_of_extensions() {
     assert_eq!(styles((true, own()), "list"), [b"own"]);
     let other = styles((false, Vec::new()), "separator");
     assert_eq!(styles((false, own()), "separator"), other);
+}
+
+/// A menu item of a type or taxonomy an extension registers names its
+/// labels whether or not REST shows it.
+#[test]
+fn menu_items_name_the_labels_of_registered_objects() {
+    let mut sql = String::new();
+    let rows = [
+        (891, "post_type_archive", "ext_secret"),
+        (892, "post_type", "ext_secret"),
+        (893, "taxonomy", "ext_quirk"),
+        (894, "post_type", "ext_shown"),
+        (895, "taxonomy", "ext_open"),
+        (896, "post_type", "ext_plain"),
+        (897, "taxonomy", "ext_bare"),
+    ];
+    for (id, kind, object) in rows {
+        sql.push_str(&format!(
+            "INSERT INTO `wp_posts` VALUES ({id},1,'2026-11-07 10:00:00','2026-11-07 10:00:00','','','','publish','closed','closed','','{id}','','','2026-11-07 10:00:00','2026-11-07 10:00:00','',0,'',1,'nav_menu_item','',0);\n\
+             INSERT INTO `wp_postmeta` VALUES ({id}1,{id},'_menu_item_type','{kind}'),({id}2,{id},'_menu_item_object','{object}'),({id}3,{id},'_menu_item_object_id','0');\n"
+        ));
+    }
+    let content: &'static content::Content =
+        Box::leak(Box::new(content::default_install_with(&sql)));
+    let site = Oracle {
+        registered: vec![
+            post_type(
+                "ext_secret",
+                r#"{"labels":{"singular_name":"Secret","archives":"All secrets"}}"#,
+            ),
+            post_type(
+                "ext_shown",
+                r#"{"show_in_rest":true,"labels":{"singular_name":"Shown"}}"#,
+            ),
+            taxonomy("ext_quirk", &["post"], r#"{"label":"Quirks"}"#),
+            taxonomy(
+                "ext_open",
+                &["post"],
+                r#"{"show_in_rest":true,"label":"Open"}"#,
+            ),
+            post_type("ext_plain", "{}"),
+            taxonomy("ext_bare", &["post"], "{}"),
+        ],
+        ..Oracle::over(content, false)
+    };
+    let query = "&context=edit&_fields=title,type_label,invalid";
+    let item = |id: u64| {
+        let target = format!("/?rest_route=/wp/v2/menu-items/{id}{query}");
+        let (status, item) = get(&site, "administrator", &target);
+        assert_eq!(status, 200, "{id}");
+        item
+    };
+    let label = |item: &Value| item.get_path(&["type_label"]).map(Value::to_php_string);
+    let invalid = |item: &Value| item.get_path(&["invalid"]).cloned();
+    let archive = item(891);
+    assert_eq!(
+        archive.get_path(&["title", "raw"]),
+        Some(&text("All secrets"))
+    );
+    assert_eq!(invalid(&archive), Some(Value::Bool(false)));
+    let secret = item(892);
+    assert_eq!(label(&secret), Some(b"Secret".to_vec()));
+    assert_eq!(invalid(&secret), Some(Value::Bool(true)));
+    assert_eq!(label(&item(893)), Some(b"Quirks".to_vec()));
+    assert_eq!(label(&item(894)), Some(b"Shown".to_vec()));
+    assert_eq!(label(&item(895)), Some(b"Open".to_vec()));
+    // Without labels of their own, those of a post and a tag.
+    assert_eq!(label(&item(896)), Some(b"Post".to_vec()));
+    assert_eq!(label(&item(897)), Some(b"Tag".to_vec()));
 }

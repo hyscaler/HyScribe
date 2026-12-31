@@ -124,8 +124,8 @@ impl hyscribe_rest::Site for AsRole<'_> {
     fn posts_of_type(&self, post_type: &str) -> Vec<Post> {
         self.rest.posts_of_type(post_type)
     }
-    fn revisions(&self, post: u64) -> Vec<u64> {
-        self.rest.revisions(post)
+    fn latest_revision(&self, post: u64) -> Option<(u64, u64)> {
+        self.rest.latest_revision(post)
     }
     fn option(&self, name: &str) -> Option<Vec<u8>> {
         hyscribe_rest::Site::option(&self.rest, name)

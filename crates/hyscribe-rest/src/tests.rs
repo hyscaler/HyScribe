@@ -368,7 +368,7 @@ impl Site for Oracle {
             .find(|(id, name, _)| *id == post && name == key);
         found.map(|(_, _, value)| value.clone())
     }
-    fn revisions(&self, post: u64) -> Vec<u64> {
+    fn latest_revision(&self, post: u64) -> Option<(u64, u64)> {
         let mut revisions: Vec<&Post> = self
             .content
             .posts
@@ -376,7 +376,8 @@ impl Site for Oracle {
             .filter(|revision| revision.parent == post && revision.post_type == "revision")
             .collect();
         revisions.sort_by(|a, b| (&b.date, b.id).cmp(&(&a.date, a.id)));
-        revisions.iter().map(|revision| revision.id).collect()
+        let count = revisions.len() as u64;
+        revisions.first().map(|revision| (revision.id, count))
     }
     fn table_prefix(&self) -> String {
         "wp_".into()
@@ -1183,27 +1184,26 @@ fn a_switched_person_cannot_change_the_user_s_password_or_address() {
     assert_ne!(sent(true, 1, "first_name=Ann").status, 403);
 }
 
-/// Where the category hierarchy is not stored, as on the default install,
-/// `_get_term_hierarchy()` writes it for a parent's terms or the terms with
-/// posts: those requests are answered 501.
+/// Where the category hierarchy is not stored, or is no array, as on the
+/// default install, `_get_term_hierarchy()` makes it from the terms: the
+/// lists answer as they do over a stored one, and write nothing.
 #[test]
-fn categories_that_would_write_are_not_served() {
+fn categories_without_a_stored_hierarchy_are_served() {
     let requests = [
         "/?rest_route=/wp/v2/categories&hide_empty=1",
         "/?rest_route=/wp/v2/categories&parent=39",
     ];
-    let stored = changed(&[("category_children", b"a:0:{}")]);
     let not_array = changed(&[("category_children", b"x")]);
     for target in requests {
-        assert_eq!(
-            get(content::default_install(), "visitor", target).status,
-            501
-        );
-        assert_eq!(get(not_array, "visitor", target).status, 501);
-        assert_eq!(get(stored, "visitor", target).status, 200);
+        for content in [content::default_install(), not_array] {
+            assert_eq!(get(content, "visitor", target).status, 200, "{target}");
+        }
     }
-    let tags = "/?rest_route=/wp/v2/tags&hide_empty=1";
-    assert_eq!(get(content::default_install(), "visitor", tags).status, 200);
+    // The terms the unstored hierarchy is made of are the default install's.
+    let served = get(content::default_install(), "visitor", requests[0]);
+    assert!(String::from_utf8_lossy(&served.body).contains("\"slug\":\"uncategorized\""));
+    let served = get(content::default_install(), "visitor", requests[1]);
+    assert_eq!(served.body, b"[]");
 }
 
 /// Settings as `get_option()` reads them, serialized or not, and as their

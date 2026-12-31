@@ -555,8 +555,8 @@ impl hyscribe_rest::Site for Rest<'_> {
         reads.wait(self.site.db.posts_of_type(post_type))
     }
 
-    fn revisions(&self, post: u64) -> Vec<u64> {
-        self.reads.reads.wait(self.site.db.revisions(post))
+    fn latest_revision(&self, post: u64) -> Option<(u64, u64)> {
+        self.reads.reads.wait(self.site.db.latest_revision(post))
     }
 
     fn image_size(&self, file: &str) -> Option<Option<(u32, u32)>> {

@@ -737,7 +737,14 @@ fn terms_action(asked: &Asked) -> Option<Vec<u8>> {
     if asked.is("action", "delete") && asked.request("delete_tags").is_some() {
         return Some(b"bulk-delete".to_vec());
     }
-    Some(asked.current_action(false)?.to_php_string())
+    let action = asked.current_action(false)?.to_php_string();
+    // A Delete of no term does nothing: the list is shown, or sent back to
+    // where it was when the request names that.
+    if action == b"delete" && asked.request("tag_ID").is_none() && !asked.filled("_wp_http_referer")
+    {
+        return None;
+    }
+    Some(action)
 }
 
 /// `trim( $_POST[ $name ] )` of the Quick Draft form, on the slashed value

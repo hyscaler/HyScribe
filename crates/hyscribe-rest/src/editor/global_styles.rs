@@ -186,8 +186,8 @@ fn post_response(context: &Context, params: &Params, post: &Post) -> Result<Resp
         crate::self_link(context, &mut response, &route);
         let about = context.rest_url("/wp/v2/types/wp_global_styles");
         response.add_link("about", about);
-        let revisions = context.site.revisions(post.id);
-        let count = i64::try_from(revisions.len()).unwrap_or_default();
+        let revisions = context.site.latest_revision(post.id);
+        let count = revisions.map_or(0, |(_, count)| i64::try_from(count).unwrap_or_default());
         let history = object([
             ("count", Value::Int(count)),
             (

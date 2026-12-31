@@ -443,7 +443,7 @@ async fn answers_for_another_taxonomy_are_php_s() {
 
 /// What PHP cannot go on with, or what is not ported, is refused before
 /// anything is written: taxonomies not written, arrays as fields, the rows
-/// of another screen, and a Delete of no term.
+/// of another screen.
 #[tokio::test]
 async fn unported_requests_write_nothing() {
     let unported =
@@ -472,8 +472,7 @@ async fn unported_requests_write_nothing() {
     let links = "action=add-link_category&newlink_category=X";
     assert!(unported(answer(ajax_add_terms, links).await));
     for (handler, post) in [
-        (delete as Handler, "taxonomy=post_tag"),
-        (delete, "taxonomy=nav_menu&tag_ID={tag}"),
+        (delete as Handler, "taxonomy=nav_menu&tag_ID={tag}"),
         (bulk_delete, "taxonomy=nav_menu&delete_tags[]={tag}"),
         (add_tag, "taxonomy=nav_menu&tag-name=X"),
         (add_tag, "taxonomy=post_tag&tag-name=X&slug[]=x"),
@@ -486,6 +485,29 @@ async fn unported_requests_write_nothing() {
             "{post}"
         );
     }
+}
+
+/// A Delete of no term writes nothing and sends the list back to the
+/// address it was asked at, to its page; the form's own fields are dropped.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_of_no_term_sends_the_list_back() {
+    let saves = super::super::tests::Scratch::load().await;
+    let site = &Unread::default();
+    let delete = handler("edit-tags", b"delete").unwrap();
+    for (get, to) in [
+        (
+            "action=delete&taxonomy=category&paged=3&_wp_http_referer=%2Fx&_wpnonce=n",
+            "/hs-admin/?paged=3",
+        ),
+        (
+            "action=delete&taxonomy=category&_wp_http_referer=%2Fx",
+            "/hs-admin/",
+        ),
+    ] {
+        let sent = saves.run((delete, site), (get, "")).await;
+        assert_eq!(location(sent), to, "{get}");
+    }
+    assert_eq!(saves.db.taxonomy_terms("category").await.unwrap().len(), 1);
 }
 
 /// A term added and one renamed show to the next read of the taxonomy.

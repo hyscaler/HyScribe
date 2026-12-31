@@ -120,11 +120,11 @@ fn image_sizes_are_registered() {
     );
 }
 
-/// Embedding what is not ported answers 501, enveloped or not, and a list
-/// with the post too: a private featured image whose description embeds a
-/// page of the site. A visitor, who may not see it, gets the post.
+/// A private featured image whose description holds the address of a page
+/// of the site is embedded, enveloped or not, and in a list, with that
+/// address as its link.
 #[test]
-fn embedding_what_is_not_ported() {
+fn embedding_a_description_with_an_own_address() {
     let sql = include_str!("../../../../reference/rest/media.sql").replace(
         "(9151,9101,'_thumbnail_id','9140')",
         "(9151,9101,'_thumbnail_id','9157')",
@@ -174,7 +174,7 @@ fn embedding_what_is_not_ported() {
         ("/wp/v2/posts", "author=702&_embed"),
     ];
     for (route, query) in requests {
-        assert_eq!(get("administrator", route, query), 501, "{route} {query}");
+        assert_eq!(get("administrator", route, query), 200, "{route} {query}");
     }
     assert_eq!(get("visitor", "/wp/v2/posts/9101", "_embed"), 200);
 }

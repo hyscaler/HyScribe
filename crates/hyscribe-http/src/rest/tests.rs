@@ -694,7 +694,8 @@ async fn posts_are_read_for_the_routes() {
         reads.act_as(1, Vec::new());
         let rest = Rest::new(reads, &plain, 1, None);
         let site: &dyn hyscribe_rest::Site = &rest;
-        assert_eq!(site.revisions(1), [105, 104]);
+        assert_eq!(site.latest_revision(1), Some((105, 2)));
+        assert_eq!(site.latest_revision(2), None);
         assert_eq!(site.nonce("wp_rest"), site.create_nonce());
         let blocks = site.posts_of_type("wp_block");
         assert_eq!(blocks.iter().map(|post| post.id).collect::<Vec<_>>(), [102]);

@@ -34,13 +34,13 @@ pub mod duotone;
 mod elements;
 mod embed;
 mod ext_blocks;
-pub use embed::embeds_own_site;
 pub use interactivity::{Derived, closure, merge_store};
 mod excerpt;
 pub use excerpt::{the_excerpt, wp_trim_words};
 pub use navigation::{
     Classic, Fallback, NavMenu, NavMenuArgs, Printed, hash_nav_menu_args, nav_menu_item_fields,
-    navigation_fallback, post_type_label, privacy_policy_url, taxonomy_label, wp_nav_menu,
+    navigation_fallback, post_type_archive_url, post_type_label, privacy_policy_url,
+    taxonomy_label, wp_nav_menu,
 };
 pub mod custom_css;
 pub mod export;

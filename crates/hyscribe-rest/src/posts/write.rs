@@ -18,7 +18,6 @@ use hyscribe_render::link::item_route;
 use hyscribe_render::rest::Rendering;
 
 use super::meta::MetaWrite;
-use super::prepare::embeds_own;
 use super::{Kind, get_post, is_sticky, prepare, render_request, set};
 use crate::hooks::pre_insert;
 use crate::request::{Arg, Invalid, Params};
@@ -446,11 +445,6 @@ fn plan_upload(context: &Context, params: &Params) -> Result<Plan, RestError> {
         refused,
         ..Upload::default()
     };
-    let described = Save {
-        content: upload.description.clone(),
-        ..Save::default()
-    };
-    answerable(context, &described, None, context.can("unfiltered_html"))?;
     let upload = pre_insert(context, "attachment", upload, params)?;
     let write = Write::Upload(Box::new(upload));
     Ok(Plan::new(context, write, Value::Null))
@@ -948,7 +942,6 @@ pub(crate) fn planned_save(
     (save.registered_meta, save.meta_error) = (writes, error);
     let save = pre_insert(context, kind.name(), save, params)?;
     let unfiltered_html = context.can("unfiltered_html");
-    answerable(context, &save, existing.as_ref(), unfiltered_html)?;
     // What the answer of an attachment reads of its file is not ported in
     // every case: found out before anything is written.
     if let (Kind::Attachment, Some(post)) = (kind, &existing) {
@@ -1170,24 +1163,6 @@ pub(crate) fn check_template(
     })
 }
 
-/// The answer after the save renders the content as stored, which must be
-/// ported: kses filters it unless the user may post unfiltered HTML.
-fn answerable(
-    context: &Context,
-    save: &Save,
-    existing: Option<&Post>,
-    unfiltered_html: bool,
-) -> Result<(), RestError> {
-    let stored = existing.map(|post| post.content.clone());
-    let content = save.content.clone().or(stored).unwrap_or_default();
-    let (content, _) = as_stored(context, unfiltered_html, content, b"");
-    let id = existing.map_or(0, |post| post.id);
-    if embeds_own(context, id, &content) {
-        return Err(RestError::not_ported());
-    }
-    Ok(())
-}
-
 /// `content` and `title` as `sanitize_post()` stores them: the title
 /// trimmed, and both filtered by kses unless the user may post unfiltered
 /// HTML.
@@ -1240,8 +1215,6 @@ fn plan_delete(context: &Context, params: &Params) -> Result<Plan, RestError> {
     } else if post.status == "trash" {
         let message = "The post has already been deleted.";
         return Err(RestError::status("rest_already_trashed", message, 410));
-    } else if embeds_own(context, post.id, &post.content) {
-        return Err(RestError::not_ported());
     } else {
         (Write::Trash(post.id), None)
     };

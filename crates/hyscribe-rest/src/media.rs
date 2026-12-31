@@ -18,7 +18,6 @@ use hyscribe_render::attachment::{attachment_url, image_downsize, is_image, meta
 use hyscribe_render::rest::Rendering;
 
 use crate::posts::args::id;
-use crate::posts::prepare::embeds_own;
 use crate::posts::{self, Kind};
 use crate::request::{Arg, Params, typed};
 use crate::response::{RestError, int, list, object, text};
@@ -375,11 +374,6 @@ pub(crate) fn fields(
 ) -> Result<Vec<(Key, Value)>, RestError> {
     let wants = |name: &str| fields.iter().any(|field| field == name.as_bytes());
     let reads = context.site.reads();
-    // A caption from an empty excerpt renders the content too.
-    let renders = wants("description") || wants("caption");
-    if renders && embeds_own(context, post.id, &post.content) {
-        return Err(RestError::not_ported());
-    }
     let file = context
         .site
         .post_meta(post.id, "_wp_attached_file")

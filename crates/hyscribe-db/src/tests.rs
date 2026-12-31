@@ -1037,7 +1037,7 @@ async fn every_query() -> Vec<DbError> {
         db.theme_posts("wp_template", "twentytwentyfive")
             .await
             .unwrap_err(),
-        db.revisions(1).await.unwrap_err(),
+        db.latest_revision(1).await.unwrap_err(),
         db.user_post_counts(&[1], true, 1).await.unwrap_err(),
         db.comments(1).await.unwrap_err(),
         db.older_comments(1, "").await.unwrap_err(),
@@ -2545,8 +2545,8 @@ async fn dashboard_reads() {
     assert_eq!(found, [1, 101, 103]);
     assert_eq!(ids(terms.posts_of_type("wp_block").await.unwrap()), [102]);
     // Newest first, the later saved first of those saved together.
-    assert_eq!(terms.revisions(1).await.unwrap(), [105, 104]);
-    assert!(terms.revisions(2).await.unwrap().is_empty());
+    assert_eq!(terms.latest_revision(1).await.unwrap(), Some((105, 2)));
+    assert_eq!(terms.latest_revision(2).await.unwrap(), None);
     let query = |order, author| StatusQuery {
         status: "publish",
         author,

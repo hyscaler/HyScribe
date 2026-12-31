@@ -152,28 +152,31 @@ fn post_type(site: &dyn Site, name: &str, id: i64) -> Result<Target, Skip> {
     Ok((title, Some(permalink(site, &found)), label))
 }
 
-/// An item of a post type's archive: the posts page or the home page for
-/// `post`; no other registered type has an archive.
-fn archive(site: &dyn Site, name: &str) -> Result<Target, Skip> {
-    let label = post_type_label(name, "archives").ok_or(Skip::Invalid)?;
-    let label = label.ok_or(Skip::NotPorted)?;
-    // The others have no archive: `get_post_type_archive_link()` is `false`.
-    let type_label = b"Post Type Archive".to_vec();
+/// `get_post_type_archive_link( $name )`: the posts page or the home page
+/// for `post`, else the archive an extension's type has, none without one
+/// (`false`).
+pub fn post_type_archive_url(site: &dyn Site, name: &str) -> Option<Vec<u8>> {
     if name != "post" {
-        return Ok((label, None, type_label));
+        return crate::permalinks::post_type_archive_link(site, name);
     }
     let option = |name: &str| Value::String(site.option(name).unwrap_or_default());
     let page_for_posts = option("page_for_posts");
-    let url = if option("show_on_front").to_php_string() == b"page" && !page_for_posts.is_empty() {
+    if option("show_on_front").to_php_string() == b"page" && !page_for_posts.is_empty() {
         // `get_permalink()` of a page that is gone is `false`.
         let posts = u64::try_from(page_for_posts.to_int()).ok();
-        posts
+        return posts
             .and_then(|id| site.post(id))
-            .map(|page| permalink(site, &page))
-    } else {
-        Some(site.home_url())
-    };
-    Ok((label, url, type_label))
+            .map(|page| permalink(site, &page));
+    }
+    Some(site.home_url())
+}
+
+/// An item of a post type's archive.
+fn archive(site: &dyn Site, name: &str) -> Result<Target, Skip> {
+    let label = post_type_label(name, "archives").ok_or(Skip::Invalid)?;
+    let label = label.ok_or(Skip::NotPorted)?;
+    let type_label = b"Post Type Archive".to_vec();
+    Ok((label, post_type_archive_url(site, name), type_label))
 }
 
 /// An item of a term: invalid when its taxonomy is not registered or its

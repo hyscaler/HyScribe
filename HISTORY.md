@@ -4,6 +4,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-30: Request lists, export dates and image filters
 
+- REST menu items: an archive's item takes its title from the labels of its type and its link from the type's archive, and an item of a type or taxonomy WordPress or an extension registers without showing it in REST names its labels, where each answered 501; an item of an unregistered type is invalid and still listed, and a custom link keeps its own empty title
+- REST term lists build the hierarchy of a taxonomy from its terms where `{taxonomy}_children` is not stored or not an array, as `_get_term_hierarchy()` does, in the one function the post filters by terms use as well; the option is not written
+- REST posts, media, revisions and abilities serve the rendered content of a post holding the address of one of the site's own pages, as the front end shows it, in reads and in the answer after a save
+- The version-history link of a post reads the newest revision and the count of them in one query, not every revision ID
+- A Delete in the terms list without a term does nothing and sends the list back where it was when the request names that, else the list is shown
 - Export Personal Data and Erase Personal Data fail the pending requests past `user_request_key_expiration` before they show, as WordPress does, where the site can be written; a site that cannot be written shows the list as it is
 - The cleanup of expired requests reads the site's zone as WordPress does. The export mail dates the deletion in UTC whatever the site's zone, as `date_i18n()` does with that moment, and `wp_privacy_export_expiration` is served there and in the cleanup of old export files. `wp_privacy_personal_data_export_page` and `wp_privacy_personal_data_erasure_page` are served and are sensitive hooks
 - Site Health recommends MySQL 8.4, and says in plain words which HyScribe version it is and which WordPress it stands in for

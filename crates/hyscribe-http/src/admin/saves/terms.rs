@@ -241,10 +241,13 @@ pub(super) fn delete<'a>(
 ) -> Saving<'a> {
     Box::pin(async move {
         let taxonomy = listed_taxonomy(asked, acting)?;
-        // Without a term the list is shown, which is not ported here.
-        let id = asked
-            .request("tag_ID")
-            .ok_or(Error::Unported("the list after a delete of no term"))?;
+        // Without a term nothing is deleted, and the list is sent back to
+        // the address it was asked at, without the form's own fields; one
+        // asked without `_wp_http_referer` is shown, not sent here.
+        let Some(id) = asked.request("tag_ID") else {
+            let keys: [&[u8]; 2] = [b"_wp_http_referer", b"_wpnonce"];
+            return Ok(sent(asked, &remove_query_arg(&keys, asked.uri)));
+        };
         // What it returns is not looked at.
         wp_delete_term(write, taxonomy.reference(), id_of(Some(id)))
             .await

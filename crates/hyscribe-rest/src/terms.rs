@@ -591,10 +591,10 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
         cast = i64::try_from(offset).unwrap_or(i64::MAX);
     }
     let tree = hierarchical && (query.nonempty || query.parent.is_some_and(|parent| parent > 0));
-    // `_get_term_hierarchy()` writes the hierarchy when it is not stored.
-    let hierarchy = match hierarchy(context, &query.taxonomy) {
-        None if tree => return Err(RestError::not_ported()),
-        hierarchy => hierarchy.unwrap_or_default(),
+    let hierarchy = if tree {
+        hierarchy(context, &query.taxonomy)?
+    } else {
+        Tree::new()
     };
     let childless = query
         .parent
@@ -658,12 +658,20 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
 /// The terms directly under each term that has any.
 pub(crate) type Tree = HashMap<u64, Vec<u64>>;
 
+/// The most terms the filters of a request ask for with those under them,
+/// and a hierarchy is read from where it is not stored, well under the
+/// values one query binds.
+pub(crate) const MAX_TERMS: usize = 5_000;
+
 /// `_get_term_hierarchy()` of a hierarchical taxonomy: the stored
-/// `{$taxonomy}_children`, each parent and its children, if an array.
-pub(crate) fn hierarchy(context: &Context, taxonomy: &str) -> Option<Tree> {
-    let stored = context.site.option(&format!("{taxonomy}_children"))?;
-    let Maybe::Value(Value::Array(parents)) = maybe_unserialize(&stored) else {
-        return None;
+/// `{$taxonomy}_children`, each parent and its children, if an array; else
+/// the one its terms make. PHP stores that one, which is left unwritten
+/// here, as in every read that needs it.
+pub(crate) fn hierarchy(context: &Context, taxonomy: &str) -> Result<Tree, RestError> {
+    let stored = context.site.option(&format!("{taxonomy}_children"));
+    let parents = match stored.as_deref().map(maybe_unserialize) {
+        Some(Maybe::Value(Value::Array(parents))) => parents,
+        _ => return unstored(context, taxonomy),
     };
     let ids = |children: &Value| {
         let children = children.as_array().unwrap_or_default();
@@ -678,7 +686,26 @@ pub(crate) fn hierarchy(context: &Context, taxonomy: &str) -> Option<Tree> {
         tree.entry(parent.unsigned_abs())
             .or_insert_with(|| ids(children));
     }
-    Some(tree)
+    Ok(tree)
+}
+
+/// The hierarchy that `_get_term_hierarchy()` makes of the terms of
+/// `taxonomy`, each parent's children in the order of their IDs.
+fn unstored(context: &Context, taxonomy: &str) -> Result<Tree, RestError> {
+    let every = TermQuery {
+        taxonomy: taxonomy.into(),
+        ..TermQuery::default()
+    };
+    if context.site.count_terms(&every) > MAX_TERMS as u64 {
+        return Err(RestError::not_ported());
+    }
+    let mut terms = context.site.terms(&every);
+    terms.sort_by_key(|term| term.id);
+    let mut tree = Tree::new();
+    for term in terms.iter().filter(|term| term.parent > 0) {
+        tree.entry(term.parent).or_default().push(term.id);
+    }
+    Ok(tree)
 }
 
 /// The terms of `tree` with one of `terms` that has posts under them, at any

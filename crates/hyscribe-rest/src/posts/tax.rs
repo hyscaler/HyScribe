@@ -12,12 +12,8 @@ use hyscribe_phpser::{Key, Value};
 use super::{Kind, strings};
 use crate::filters::entry;
 use crate::response::{int, list, object, text};
-use crate::terms::{Tree, hierarchical, hierarchy, once};
+use crate::terms::{MAX_TERMS, Tree, hierarchical, hierarchy, once};
 use crate::{Context, Params, RestError};
-
-/// The most terms the filters of a request ask for with those under them,
-/// well under the values one query binds.
-const MAX_TERMS: usize = 5_000;
 
 /// The most terms a post is asked to have all of: each post's are counted.
 const MAX_ALL: usize = 256;
@@ -189,10 +185,7 @@ fn test(context: &Context, asked: Asked, left: &mut usize) -> Result<Option<Term
     } = asked.filter;
     let mut twice = false;
     if asked.children {
-        let tree = match hierarchy(context, &taxonomy) {
-            Some(tree) => tree,
-            None => unstored(context, &taxonomy)?,
-        };
+        let tree = hierarchy(context, &taxonomy)?;
         (terms, twice) = with_children(&tree, &terms, *left).ok_or_else(RestError::not_ported)?;
     }
     let count = terms.len();
@@ -246,24 +239,6 @@ fn with_children(tree: &Tree, terms: &[u64], most: usize) -> Option<(Vec<u64>, b
         }
     }
     Some((found, twice))
-}
-
-/// The hierarchy of `taxonomy` that `_get_term_hierarchy()` reads from its
-/// terms where the option does not hold it, and which only PHP then stores.
-fn unstored(context: &Context, taxonomy: &str) -> Result<Tree, RestError> {
-    let every = TermQuery {
-        taxonomy: taxonomy.into(),
-        ..TermQuery::default()
-    };
-    if context.site.count_terms(&every) > MAX_TERMS as u64 {
-        return Err(RestError::not_ported());
-    }
-    let terms = context.site.terms(&every);
-    let mut tree = Tree::new();
-    for term in terms.iter().filter(|term| term.parent > 0) {
-        tree.entry(term.parent).or_default().push(term.id);
-    }
-    Ok(tree)
 }
 
 /// The formats `query` asks for, taken from it as a clause.

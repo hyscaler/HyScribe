@@ -20,6 +20,10 @@ pub(crate) struct Catalog {
     meta_caps: Vec<String>,
     /// The post meta keys extensions registered.
     pub(crate) metas: Vec<crate::RegisteredMeta>,
+    /// The arguments of the types and taxonomies not shown in REST, whose
+    /// fields are `false`: a menu item still names their labels.
+    hidden_types: Vec<(String, Value)>,
+    hidden_taxonomies: Vec<(String, Value)>,
 }
 
 struct Associated {
@@ -32,6 +36,7 @@ impl Catalog {
     pub(crate) fn over(site: &dyn Site) -> Catalog {
         let mut types = crate::types::post_types().to_vec();
         let mut meta_caps = Vec::new();
+        let (mut hidden_types, mut hidden_taxonomies) = (Vec::new(), Vec::new());
         let mut taxonomies: Vec<Associated> = crate::taxonomies::taxonomies()
             .iter()
             .map(|(name, fields)| Associated {
@@ -47,7 +52,11 @@ impl Catalog {
             match next {
                 Registered::PostType { name, args } => {
                     meta_caps.extend(meta_capabilities(&args));
-                    put(&mut types, &name, post_type(&name, &args));
+                    let fields = post_type(&name, &args);
+                    if matches!(fields, Value::Bool(false)) {
+                        hidden_types.push((name.clone(), args.clone()));
+                    }
+                    put(&mut types, &name, fields);
                     for taxonomy in strings(args.get_str("taxonomies")) {
                         associate(&mut taxonomies, &taxonomy, &name);
                     }
@@ -58,6 +67,9 @@ impl Catalog {
                     args,
                 } => {
                     let fields = taxonomy(&name, &args);
+                    if matches!(fields, Value::Bool(false)) {
+                        hidden_taxonomies.push((name.clone(), args));
+                    }
                     let next = Associated {
                         name: Key::String(name.into_bytes()),
                         fields,
@@ -99,7 +111,27 @@ impl Catalog {
             types,
             taxonomies,
             meta_caps,
+            hidden_types,
+            hidden_taxonomies,
         }
+    }
+
+    /// `get_post_type_object( $name )->labels` of a type an extension
+    /// registered and does not show in REST.
+    pub(crate) fn hidden_type_labels(&self, name: &str) -> Option<Value> {
+        let hidden = self.hidden_types.iter().rev();
+        let (_, args) = hidden.into_iter().find(|(hidden, _)| hidden == name)?;
+        let hierarchical = !raw(args, "hierarchical", Value::Bool(false)).is_empty();
+        Some(Value::Array(post_labels(name, args, hierarchical)))
+    }
+
+    /// `get_taxonomy( $name )->labels` of a taxonomy an extension registered
+    /// and does not show in REST.
+    pub(crate) fn hidden_taxonomy_labels(&self, name: &str) -> Option<Value> {
+        let hidden = self.hidden_taxonomies.iter().rev();
+        let (_, args) = hidden.into_iter().find(|(hidden, _)| hidden == name)?;
+        let hierarchical = !raw(args, "hierarchical", Value::Bool(false)).is_empty();
+        Some(Value::Array(taxonomy_labels(name, args, hierarchical)))
     }
 
     /// The taxonomies shown in REST of the post type `name`: their names and

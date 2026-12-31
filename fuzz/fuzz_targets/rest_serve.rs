@@ -149,8 +149,8 @@ impl Site for Fuzzed<'_> {
     fn post_meta(&self, post: u64, _: &str) -> Option<Vec<u8>> {
         (post == 1).then(|| self.content.to_vec())
     }
-    fn revisions(&self, post: u64) -> Vec<u64> {
-        (0..post).collect()
+    fn latest_revision(&self, post: u64) -> Option<(u64, u64)> {
+        post.checked_sub(1).map(|newest| (newest, post))
     }
     fn user(&self, id: u64) -> Option<User> {
         (id == 1).then(|| User {

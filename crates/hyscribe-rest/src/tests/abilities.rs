@@ -287,7 +287,7 @@ fn content_queries_of_posts_that_cannot_be_rendered() {
     let shown = asked(site, "subscriber", &query(9901, content), true);
     assert!(body(&shown).contains("Hidden"), "{}", body(&shown));
     let embeds = asked(site, "administrator", &query(9902, content), false);
-    assert_eq!(embeds.status, 501, "{}", body(&embeds));
+    assert_eq!(embeds.status, 200, "{}", body(&embeds));
     let dates = "&input[fields][]=date&input[fields][]=modified.gmt";
     let undated = asked(site, "administrator", &query(9903, dates), false);
     assert_eq!(undated.status, 200, "{}", body(&undated));

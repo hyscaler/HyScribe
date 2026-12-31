@@ -26,7 +26,7 @@ pub use nav_menu::{
 pub(crate) use nav_menu::{term_properties, wp_term};
 pub use refresh::hash_nav_menu_args;
 
-pub use item::{post_type_label, taxonomy_label};
+pub use item::{post_type_archive_url, post_type_label, taxonomy_label};
 
 use item::Skip;
 

@@ -1990,21 +1990,22 @@ impl Db {
         self.select(sql).await
     }
 
-    /// The IDs of `post`'s revisions, newest first, as
-    /// `wp_get_latest_revision_id_and_total_count()` reads them.
-    pub async fn revisions(&self, post: u64) -> Result<Vec<u64>, DbError> {
+    /// The newest revision of `post` and how many it has, none without any,
+    /// as `wp_get_latest_revision_id_and_total_count()` reads them.
+    pub async fn latest_revision(&self, post: u64) -> Result<Option<(u64, u64)>, DbError> {
         let sql = Sql::new(
-            "SELECT ID FROM {prefix}posts WHERE post_parent = ? AND post_type = 'revision' \
-             AND post_status = 'inherit' ORDER BY post_date DESC, ID DESC",
+            "SELECT ID, (SELECT COUNT(*) FROM {prefix}posts WHERE post_parent = ? \
+             AND post_type = 'revision' AND post_status = 'inherit') AS total \
+             FROM {prefix}posts WHERE post_parent = ? AND post_type = 'revision' \
+             AND post_status = 'inherit' ORDER BY post_date DESC, ID DESC LIMIT 1",
         );
-        let rows = sql.and(post).all(self).await?;
-        rows.iter()
-            .map(|row| {
-                let mut c = Columns::new(row);
-                let id = c.integer::<u64>("ID");
-                c.finish(id)
-            })
-            .collect()
+        let row = sql.and(post).and(post).optional(self).await?;
+        row.map(|row| {
+            let mut c = Columns::new(&row);
+            let found = (c.integer::<u64>("ID"), c.integer::<u64>("total"));
+            c.finish(found)
+        })
+        .transpose()
     }
 
     /// `wp_get_users_with_no_role()`: those whose `key` meta does not match

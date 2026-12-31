@@ -18,7 +18,7 @@
 //!
 //! Not ported: the `oembed_cache` posts of content without a post, and a new
 //! embed of the site's own posts, whose URL stays as it is unless PHP cached
-//! its embed ([`embeds_own_site`] tells); neither fetches.
+//! its embed; neither fetches.
 
 mod cache;
 mod oembed;
@@ -31,7 +31,6 @@ use crate::attachment::prepend::{AUDIO, VIDEO_TYPES};
 use crate::autop::replace_in_html_tags;
 use crate::formatting::{Next, contains};
 use crate::outbound::Size;
-use crate::shortcode::{escape_brackets_in_elements, replace_shortcodes, shortcode_parse_atts};
 use crate::shortcodes::given;
 use crate::site::Site;
 use crate::template::{Renderer, replace};
@@ -344,39 +343,6 @@ fn meta_target(site: &dyn Site, post: u64) -> u64 {
 fn own(site: &dyn Site, url: &[u8]) -> bool {
     let home = url_host(&site.home_url());
     home.is_some() && url_host(url) == home
-}
-
-/// Whether the `the_content` filters would embed a page of this site in
-/// `content` of the post `post` that PHP has not cached the embed of: what
-/// is not ported, so its URL stays as it is.
-pub fn embeds_own_site(site: &dyn Site, post: u64, content: &[u8]) -> bool {
-    let left = |url: &[u8], attr: &[(Key, Value)]| {
-        let url = replace(url, b"&amp;", b"&");
-        own(site, &url)
-            && handler(&url).is_none()
-            && site
-                .post_meta(post, &format!("_oembed_{}", cache_key(site, &url, attr).1))
-                .is_none_or(|cache| is_empty_string(&cache))
-    };
-    let mut found = false;
-    let rest = replace_shortcodes(
-        &escape_brackets_in_elements(content),
-        &[b"embed"],
-        &mut |shortcode| {
-            let attr = shortcode_parse_atts(shortcode.atts);
-            let url = embed_url(&attr, shortcode.content);
-            found |= !shortcode.escaped() && left(&url, &attr);
-            Vec::new()
-        },
-    );
-    let rest = replace_in_html_tags(&rest, b"\n", BREAK);
-    for matcher in [alone, paragraph] {
-        each(&rest, matcher, &mut |url| {
-            found |= left(url, &[]);
-            url.to_vec()
-        });
-    }
-    found
 }
 
 /// What stands for a line feed inside a tag while the lines are read.

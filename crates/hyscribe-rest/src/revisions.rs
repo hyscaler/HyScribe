@@ -15,7 +15,7 @@ use hyscribe_render::rest::Rendering;
 
 use crate::fields::{Properties, fields_for_response, filter_by_context, is_field_included};
 use crate::posts::args::id;
-use crate::posts::prepare::{UNSET, embeds_own, footnotes, properties, rfc3339, shown_footnotes};
+use crate::posts::prepare::{UNSET, footnotes, properties, rfc3339, shown_footnotes};
 use crate::posts::write::{Outcome, Plan, Write, Writing, planned_save, status_args};
 use crate::posts::{self, Kind, ids, render_request};
 use crate::request::{Arg, Params, Sanitize, arg, typed};
@@ -462,9 +462,6 @@ fn prepared_item(
     let fields = fields_for_response(params, &properties);
     let has = |field: &str| is_field_included(field, &fields);
     let renders = has("content.rendered");
-    if renders && embeds_own(context, revision.id, &revision.content) {
-        return Err(RestError::not_ported());
-    }
     let mut data: Vec<(Key, Value)> = Vec::new();
     let mut put = |name: &str, value: Value| data.push((Key::String(name.into()), value));
     // A part of an object, `raw` or `rendered`, when `_fields` wants it.

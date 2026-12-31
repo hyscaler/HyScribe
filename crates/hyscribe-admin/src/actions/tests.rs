@@ -479,6 +479,12 @@ fn actions_are_named_as_php_names_them() {
         ("options-privacy", "action=create-privacy-page", ""),
         ("edit-tags", "action=delete&delete_tags[]=2", "bulk-delete"),
         ("edit-tags", "action=-1", ""),
+        // A Delete of no term is no action, unless the list was sent from
+        // another address, which it is sent back to.
+        ("edit-tags", "action=delete", ""),
+        ("edit-tags", "action=delete&_wp_http_referer=", ""),
+        ("edit-tags", "action=delete&_wp_http_referer=%2Fx", "delete"),
+        ("edit-tags", "action=delete&tag_ID=2", "delete"),
         (
             "plugins",
             "action=deactivate-selected",
@@ -631,14 +637,19 @@ fn what_is_not_ported_goes_on() {
             Some(400),
         ),
         ("edit-tags.php?taxonomy=post_tag".into(), None, None),
-        ("edit-tags.php?action=delete".into(), None, Some(501)),
+        ("edit-tags.php?action=delete".into(), None, None),
         (
             "edit-tags.php?action=delete&taxonomy=nav_menu".into(),
             None,
-            Some(501),
+            None,
         ),
         (
             "edit-tags.php?action=delete&taxonomy=post_tag".into(),
+            None,
+            None,
+        ),
+        (
+            "edit-tags.php?action=delete&taxonomy=post_tag&_wp_http_referer=%2Fx".into(),
             None,
             Some(501),
         ),

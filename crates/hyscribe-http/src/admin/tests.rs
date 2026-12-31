@@ -3966,6 +3966,50 @@ async fn a_save_s_notice_belongs_to_the_extension_of_its_group() {
         .unwrap();
 }
 
+/// Site Health reads an installed theme's files from the themes folder of
+/// the running extensions, and none where the site runs no extensions or
+/// the folder is not there.
+#[tokio::test(flavor = "multi_thread")]
+async fn site_health_finds_an_installed_theme_in_the_themes_folder() {
+    use hyscribe_admin::site_health::HealthSite;
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    hyscribe_testkit::writes::run_sql(&db, TEST_PLUGIN_ACTIVE.to_string())
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let (bare, _) = logged_in(&db.name, other.path()).await;
+    let (site, _) = logged_in(&db.name, dir.path()).await;
+    let site = with_test_extension(site, dir.path());
+    let themes = dir.path().join("plugins");
+    std::fs::create_dir(themes.join("a-theme")).unwrap();
+    std::fs::write(themes.join("a-file"), "x").unwrap();
+    let handle = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let reads = LoginReads::new(&site, handle.clone(), now());
+        let admin = Admin::new(&reads, &site, hyscribe_model::User::default());
+        let folder = themes.join("a-theme").display().to_string();
+        assert_eq!(admin.theme_folder("a-theme"), Some(folder));
+        assert_eq!(admin.theme_folder("a-file"), None);
+        assert_eq!(admin.theme_folder("missing"), None);
+        let reads = LoginReads::new(&bare, handle, now());
+        let admin = Admin::new(&reads, &bare, hyscribe_model::User::default());
+        assert_eq!(admin.theme_folder("a-theme"), None);
+    })
+    .await
+    .unwrap();
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+}
+
 /// A save's notice is read within 30 seconds of it, not after.
 #[test]
 fn a_save_s_notice_goes_stale() {

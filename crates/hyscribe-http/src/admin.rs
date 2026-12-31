@@ -1426,6 +1426,10 @@ impl HealthSite for Admin<'_> {
             misses: stats.misses,
         }
     }
+    fn theme_folder(&self, slug: &str) -> Option<String> {
+        let folder = self.site.running.as_ref()?.themes.join(slug);
+        folder.is_dir().then(|| folder.display().to_string())
+    }
 }
 
 /// The `.env` file, the disk and the service of the `hyscribe/` folder the
@@ -2519,13 +2523,13 @@ fn screen(
             )?
         }
         "/hs-admin/site-health" if !admin.can("view_site_health_checks") => Answer::from_page(None),
-        // The Info tab of the bundled theme, and the Status tab with
+        // The Info tab of a theme the site has, and the Status tab with
         // HyScribe's own checks.
         "/hs-admin/site-health" => {
             let tab = only_argument(query, "tab")?;
-            let slug = admin.site.theme.slug().as_bytes();
-            let bundled = |name| PostsSite::option(admin, name).as_deref() == Some(slug);
-            if !bundled("stylesheet") || !bundled("template") {
+            let template = admin.active_theme().template_slug();
+            let whole = admin.site.option("template") == template && !admin.site.theme_fallback();
+            if !whole {
                 return None;
             }
             // An empty tab is the Status tab, as the Info tab links it.

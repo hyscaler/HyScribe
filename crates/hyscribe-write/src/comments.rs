@@ -13,7 +13,7 @@ mod filter;
 mod fired;
 mod text;
 
-pub use fired::wp_comment;
+pub use fired::{public_comment, wp_comment};
 
 use hyscribe_db::{CommentFields, DbError, Meta, Write};
 use hyscribe_model::hooks::Unrun;
@@ -26,7 +26,8 @@ use crate::posts::fired::{count_stored, counted_post};
 use crate::steps::{Steps, step};
 use crate::{MYSQL, wp_timezone};
 
-pub use allow::Refused;
+use allow::Source;
+pub use allow::{DUPLICATE, FLOOD, Refused};
 pub use filter::{CommentCookie, sanitize_comment_cookie};
 
 /// What the comment functions take from outside the database.
@@ -257,8 +258,28 @@ async fn pre_approved(
 pub async fn new_comment(
     write: &mut Write<'_>,
     context: Context<'_>,
+    comment: NewComment,
+    commenter: Commenter,
+) -> Result<Result<u64, Refused>, DbError> {
+    new(write, context, comment, commenter, Source::Post).await
+}
+
+/// The reply box calls wp_new_comment() without the WP_Error flag.
+pub async fn reply_comment(
+    write: &mut Write<'_>,
+    context: Context<'_>,
+    comment: NewComment,
+    commenter: Commenter,
+) -> Result<Result<u64, Refused>, DbError> {
+    new(write, context, comment, commenter, Source::Reply).await
+}
+
+async fn new(
+    write: &mut Write<'_>,
+    context: Context<'_>,
     mut comment: NewComment,
     commenter: Commenter,
+    source: Source,
 ) -> Result<Result<u64, Refused>, DbError> {
     let mut steps = Steps::new(write);
     if let Err(refused) = preprocess(&mut steps, &mut comment).await {
@@ -284,7 +305,8 @@ pub async fn new_comment(
     comment.date_gmt = Some(date_gmt);
     // An empty `comment_type` is `comment` from here on in PHP, which only
     // trackbacks and pingbacks tell apart; `insert()` names it.
-    let approved = allow::allow_comment(&mut steps, context, &comment, commenter, None).await;
+    let approved = allow::allow_comment(&mut steps, context, &comment, commenter, source, None);
+    let approved = approved.await;
     let approved = match approved {
         Ok(approved) => approved,
         Err(refused) => return steps.finish(Ok(Err(refused))),
@@ -316,7 +338,8 @@ pub async fn new_comment(
         .filter(!commenter.unfiltered_html, context.home, balance);
         let first = comment.approved.take();
         let first = first.as_deref();
-        match allow::allow_comment(&mut steps, context, &comment, commenter, first).await {
+        let retry = allow::allow_comment(&mut steps, context, &comment, commenter, source, first);
+        match retry.await {
             Ok(approved) => comment.approved = Some(approved),
             Err(refused) => return steps.finish(Ok(Err(refused))),
         }
@@ -341,7 +364,8 @@ pub async fn allow_and_insert_comment(
     commenter: Commenter,
 ) -> Result<Result<u64, Refused>, DbError> {
     let mut steps = Steps::new(write);
-    let approved = allow::allow_comment(&mut steps, context, &comment, commenter, None).await;
+    let approved =
+        allow::allow_comment(&mut steps, context, &comment, commenter, Source::Rest, None).await;
     let approved = match approved {
         Ok(approved) => approved,
         Err(refused) => return steps.finish(Ok(Err(refused))),
@@ -351,16 +375,17 @@ pub async fn allow_and_insert_comment(
     steps.finish(Ok(Ok(id)))
 }
 
-/// The REST API's create of a note: approved with no `wp_allow_comment()`,
+/// The REST API's create of a note or reaction: approved with no `wp_allow_comment()`,
 /// then `wp_insert_comment( wp_filter_comment() )`.
 pub async fn insert_note(
     write: &mut Write<'_>,
     context: Context<'_>,
     mut comment: NewComment,
     unfiltered_html: bool,
+    reaction: bool,
 ) -> Result<u64, DbError> {
     let mut steps = Steps::new(write);
-    comment.comment_type = "note".into();
+    comment.comment_type = if reaction { "reaction" } else { "note" }.into();
     comment.approved = Some("1".into());
     let id = filtered_insert(&mut steps, context, comment, unfiltered_html).await;
     steps.finish(Ok(id))

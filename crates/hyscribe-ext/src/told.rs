@@ -220,6 +220,13 @@ fn told_of_users<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option<C
         });
         return Some(Cow::Owned(given.collect()));
     }
+    if hook == "set_comment_cookies" {
+        let mut given = args.to_vec();
+        if let Some(account) = given.get_mut(1) {
+            *account = user(grants, std::mem::take(account), false);
+        }
+        return Some(Cow::Owned(given));
+    }
     if CHECKS.contains(&hook) {
         let given = args.iter().map(|arg| match arg {
             Value::Object { .. } => user(grants, arg.clone(), false),
@@ -253,6 +260,14 @@ fn told_of_users<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option<C
         });
         return Some(Cow::Owned(given.collect()));
     }
+    if !grants.comment_client && matches!(hook, "check_comment_flood" | "wp_is_comment_flood") {
+        let mut given = args.to_vec();
+        let ip = usize::from(hook == "wp_is_comment_flood");
+        if let Some(address) = given.get_mut(ip) {
+            *address = Value::String(Vec::new());
+        }
+        return Some(Cow::Owned(given));
+    }
     if COMMENT_FILTERS.contains(&hook) && !grants.comment_client {
         return Some(Cow::Owned(args.iter().map(without_ip).collect()));
     }
@@ -267,7 +282,11 @@ fn told_of_users<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option<C
 
 /// The filters handed a new comment's data, whose `comment_author_IP` is the
 /// commenter's address: given to an extension with `[comments] client` only.
-const COMMENT_FILTERS: [&str; 2] = ["preprocess_comment", "pre_comment_approved"];
+const COMMENT_FILTERS: [&str; 3] = [
+    "preprocess_comment",
+    "duplicate_comment_id",
+    "pre_comment_approved",
+];
 
 /// The commenter's address in a comment's data.
 const ADDRESS: &str = "comment_author_IP";

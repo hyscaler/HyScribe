@@ -5,8 +5,8 @@
 
 use hyscribe_db::{DbError, PostFields, Write};
 use hyscribe_kses::strip_tags;
-use hyscribe_model::hooks::{checked, died, do_action};
-use hyscribe_phpser::{Value, absint, is_empty_string, php_trim};
+use hyscribe_model::hooks::{checked, died, do_action, has_action, has_filter};
+use hyscribe_phpser::{Key, Value, absint, is_empty_string, php_trim};
 use hyscribe_render::formatting::is_email;
 use hyscribe_render::kses::wp_kses_data;
 use hyscribe_render::post::password_required;
@@ -18,7 +18,7 @@ use hyscribe_write::comments::{Commenter, Context, NewComment, Refused, new_comm
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Failure {
     Silent,
-    Died(u16, &'static str),
+    Died(u16, String),
     /// An extension's `wp_die()` on `pre_comment_on_post`: a status of 400
     /// or more and a message that passed `wp_kses_data()`.
     Refused(u16, String),
@@ -66,16 +66,22 @@ pub(super) async fn post(
         let comment = write.comment(parent).await?;
         let held = |approved: String| Value::String(approved.into_bytes()).to_int() == 0;
         if comment.is_none_or(|comment| held(comment.approved)) {
-            return Ok(Err(Failure::Died(403, REPLY)));
+            let hook = "comment_reply_to_unapproved_comment";
+            if has_action(hook) {
+                do_action(hook, &[&fields.post_id, &parent]);
+            }
+            return Ok(Err(Failure::Died(403, REPLY.into())));
         }
     }
     let post = match u64::try_from(fields.post_id) {
         Ok(id) => write.post(id).await?,
         Err(_) => None,
     };
-    Ok(Ok(post.filter(|post| {
-        !is_empty_string(post.comment_status.as_bytes())
-    })))
+    let post = post.filter(|post| !is_empty_string(post.comment_status.as_bytes()));
+    if post.is_none() && has_action("comment_id_not_found") {
+        do_action("comment_id_not_found", &[&fields.post_id]);
+    }
+    Ok(Ok(post))
 }
 
 /// Who comments and from where.
@@ -135,12 +141,16 @@ pub(super) async fn submit(
         post_type: &post.post_type,
         date_gmt: &post.date_gmt,
     };
-    let fire = |hook| do_action(hook, &[&fields.post_id]);
+    let fire = |hook| {
+        if has_action(hook) {
+            do_action(hook, &[&fields.post_id]);
+        }
+    };
     if !closing.comments_open(discussed) {
         fire("comment_closed");
         return Ok(Err(Failure::Died(
             403,
-            "Sorry, comments are closed for this item.",
+            "Sorry, comments are closed for this item.".into(),
         )));
     }
     if status == "trash" {
@@ -150,7 +160,7 @@ pub(super) async fn submit(
     if status != "publish" && status != "private" {
         fire("comment_on_draft");
         return Ok(Err(if poster.read_post {
-            Failure::Died(403, "Sorry, comments are not allowed for this item.")
+            Failure::Died(403, "Sorry, comments are not allowed for this item.".into())
         } else {
             Failure::Silent
         }));
@@ -193,29 +203,48 @@ pub(super) async fn submit(
         }
         None if set(write, "comment_registration").await? => {
             let message = "Sorry, you must be logged in to comment.";
-            return Ok(Err(Failure::Died(403, message)));
+            return Ok(Err(Failure::Died(403, message.into())));
         }
         None => 0,
     };
     if user_id == 0 && set(write, "require_name_email").await? {
         if fields.email.is_empty() || fields.author.is_empty() {
             let message = "<strong>Error:</strong> Please fill the required fields.";
-            return Ok(Err(Failure::Died(200, message)));
+            return Ok(Err(Failure::Died(200, message.into())));
         }
         if !is_email(&fields.email) {
             let message = "<strong>Error:</strong> Please enter a valid email address.";
-            return Ok(Err(Failure::Died(200, message)));
+            return Ok(Err(Failure::Died(200, message.into())));
         }
     }
-    if fields.content.is_empty() {
+    let hook = "allow_empty_comment";
+    let allow_empty = has_filter(hook) && {
+        let data = [
+            ("comment_post_ID", Value::Int(fields.post_id)),
+            ("comment_author", Value::String(fields.author.clone())),
+            ("comment_author_url", Value::String(fields.url.clone())),
+            ("comment_content", Value::String(fields.content.clone())),
+            ("comment_type", Value::String(b"comment".to_vec())),
+            (
+                "comment_parent",
+                Value::Int(fields.parent.unwrap_or_default().cast_signed()),
+            ),
+            ("user_id", Value::Int(user_id.cast_signed())),
+        ];
+        let data = data.map(|(key, value)| (Key::String(key.into()), value));
+        let args = vec![Value::Array(data.into())];
+        let answer = hyscribe_write::actions::check_filters(write, hook, Value::Bool(false), args);
+        matches!(answer, (Value::Bool(true), None))
+    };
+    if fields.content.is_empty() && !allow_empty {
         let message = "<strong>Error:</strong> Please type your comment text.";
-        return Ok(Err(Failure::Died(200, message)));
+        return Ok(Err(Failure::Died(200, message.into())));
     }
     let lengths = [&fields.author, &fields.email, &fields.url, &fields.content];
     if let Some((_, message)) =
         (lengths.iter().zip(MAX_LENGTHS)).find(|(f, (max, _))| f.len() > *max)
     {
-        return Ok(Err(Failure::Died(200, message.1)));
+        return Ok(Err(Failure::Died(200, message.1.into())));
     }
     let comment = NewComment {
         post_id: u64::try_from(fields.post_id).unwrap_or_default(),
@@ -237,20 +266,22 @@ pub(super) async fn submit(
 }
 
 /// `wp_allow_comment()`'s `WP_Error` for `refused`: its status and message.
-pub(crate) fn refusal(refused: Refused) -> (u16, &'static str) {
+pub(crate) fn refusal(refused: Refused) -> (u16, String) {
+    let clean = |text: String| String::from_utf8_lossy(&wp_kses_data(text.as_bytes())).into_owned();
     match refused {
-        Refused::Duplicate => (
-            409,
-            "Duplicate comment detected; it looks as though you&#8217;ve already said that!",
-        ),
-        Refused::Flood => (429, "You are posting comments too quickly. Slow down."),
+        Refused::Duplicate => (409, hyscribe_write::comments::DUPLICATE.into()),
+        Refused::DuplicateMessage(text) => (409, clean(text)),
+        Refused::Flood => (429, hyscribe_write::comments::FLOOD.into()),
+        Refused::FloodMessage(text) => (429, clean(text)),
         Refused::Unsaved => (
             500,
-            "<strong>Error:</strong> The comment could not be saved. Please try again later.",
+            "<strong>Error:</strong> The comment could not be saved. Please try again later."
+                .into(),
         ),
         Refused::Unchecked => (
             403,
-            "<strong>Error:</strong> The comment could not be checked. Please try again later.",
+            "<strong>Error:</strong> The comment could not be checked. Please try again later."
+                .into(),
         ),
     }
 }

@@ -544,6 +544,9 @@ fn finish(
 ) -> Result<Response, RestError> {
     let id = match outcome {
         Outcome::Written(id) => id,
+        Outcome::Failed(code, message, status) => {
+            return Err(RestError::status(code, &message, status));
+        }
         Outcome::Refused("comment_duplicate") => {
             let message =
                 "Duplicate comment detected; it looks as though you&#8217;ve already said that!";

@@ -12,7 +12,7 @@ use hyscribe_phpser::{Value, absint, add_query_arg, parse_str, php_trim, remove_
 use hyscribe_render::number_format;
 use hyscribe_write::Error;
 use hyscribe_write::comments::{
-    Commenter, Context, Moderation as Change, NewComment, delete_comment, new_comment,
+    Commenter, Context, Moderation as Change, NewComment, delete_comment, reply_comment,
     set_comment_status, spam_comment, trash_comment,
 };
 
@@ -711,14 +711,14 @@ pub(super) fn reply<'a>(
             empty_trash_days: site.constants().empty_trash_days,
         };
         // `wp_die()` of the refusal's message, without its status.
-        let id = new_comment(write, context, comment, commenter).await?;
+        let id = reply_comment(write, context, comment, commenter).await?;
         let id = id.map_err(|refused| {
             // `get_comment( false )` finds none: `wp_die( 1 )`.
             let message = match refused {
-                hyscribe_write::comments::Refused::Unsaved => "1",
+                hyscribe_write::comments::Refused::Unsaved => "1".into(),
                 refused => crate::comment_post::submit::refusal(refused).1,
             };
-            Stop::Died(Ajax::Text(message.into()))
+            Stop::Died(Ajax::Text(message))
         })?;
         let [approved, moderated, ..] = write.comment_counts(0).await?;
         let mut supplemental = counts_text(approved, moderated);

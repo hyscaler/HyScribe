@@ -1577,3 +1577,21 @@ fn block_hooks_follow_register_block_type_from_metadata() {
     let bytes = Value::Array(vec![(Key::String(b"blockHooks".to_vec()), bytes)]);
     assert_eq!(hook_positions("a/self", &bytes).count(), 0);
 }
+
+#[test]
+fn a_split_boolean_filter_keeps_its_input_except_at_the_callback_priority() {
+    let run = |range| filter_between("flood", true, &[Value::Int(3)], range);
+    assert!(run((10, 10)));
+    let (log, dispatch) = fixed(Value::Bool(false));
+    scoped(&dispatch, || {
+        assert!(run((i32::MIN, 9)));
+        assert!(!run((10, 10)));
+        assert!(run((11, i32::MAX)));
+    });
+    assert_eq!(
+        seen(&log),
+        [("flood".into(), Value::Bool(true), vec![Value::Int(3)])]
+    );
+    let (_, dispatch) = fixed(Value::Int(0));
+    assert!(scoped(&dispatch, || run((10, 10))));
+}

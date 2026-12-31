@@ -745,7 +745,16 @@ pub(crate) fn superglobals(
     let empty = || Value::Array(Vec::new());
     let (post, files, uploads) = match post.then(|| form(site, headers, body)).flatten() {
         Some(form) => form,
-        None if post => (crate::trackback::form(headers, body), empty(), Vec::new()),
+        None if post => {
+            let path = uri.split('?').next().unwrap_or_default();
+            let kind = headers.get(header::CONTENT_TYPE).map(HeaderValue::as_bytes);
+            let fields = kind
+                .filter(|_| path.ends_with(crate::comment_post::PATH))
+                .and_then(crate::multipart::boundary)
+                .and_then(|boundary| crate::multipart::comment_form(body, boundary));
+            let post = fields.unwrap_or_else(|| crate::trackback::form(headers, body));
+            (post, empty(), Vec::new())
+        }
         None => (empty(), empty(), Vec::new()),
     };
     let remote = crate::comment_post::client_addr(site, headers, peer);

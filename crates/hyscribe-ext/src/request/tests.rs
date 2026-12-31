@@ -1141,6 +1141,12 @@ fn a_failed_start_counts_remembered_hooks_as_unrun() -> Result<(), Fault> {
     request.action_between("pre_comment_on_post", &[], (i32::MIN, 10));
     request.action_between("pre_comment_on_post", &[], (11, i32::MAX));
     assert_eq!(request.unrun("pre_comment_on_post"), 2);
+    // A filter split in parts counts the failed start once, in its first.
+    let part = |range| request.filter_between("post_password_required", Value::Null, &[], range);
+    part((10, i32::MAX));
+    assert_eq!(request.unrun("post_password_required"), 1);
+    part((i32::MIN, 9));
+    assert_eq!(request.unrun("post_password_required"), 2);
 
     dispatch.uncrossed("rest_pre_dispatch", true);
     assert_eq!(request.unrun("rest_pre_dispatch"), 1);
@@ -1169,5 +1175,19 @@ fn a_failed_start_counts_remembered_hooks_as_unrun() -> Result<(), Fault> {
     })];
     let plain = Request::new(&host, &Arc::new(plain), TestSite::new());
     assert!(!Dispatch::decides_caps(&plain, &["ext_cap".into()]));
+    Ok(())
+}
+
+#[test]
+fn a_filter_split_around_core_runs_each_callback_once() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let run =
+        |range| request.filter_between("the_content", Value::String(b"x".to_vec()), &[], range);
+    assert_eq!(run((i32::MIN, 9)), Value::String(b"x".to_vec()));
+    assert_eq!(run((10, 10)), Value::String(b"x<!-- ext -->".to_vec()));
+    assert_eq!(run((11, i32::MAX)), Value::String(b"x".to_vec()));
     Ok(())
 }

@@ -315,7 +315,11 @@ fn a_comments_ip_address_is_told_under_its_grant_only() {
         ..Grants::default()
     };
     let holding = Grants::default();
-    for hook in ["preprocess_comment", "pre_comment_approved"] {
+    for hook in [
+        "preprocess_comment",
+        "duplicate_comment_id",
+        "pre_comment_approved",
+    ] {
         let args = [Value::Int(1), data.clone()];
         let given = told(&holding, hook, &args).unwrap();
         assert_eq!(given.as_ref(), [Value::Int(1), without.clone()], "{hook}");
@@ -630,4 +634,29 @@ fn a_user_is_given_the_extension_s_own_capabilities_alone() {
         answered(&grants, "user_has_cap", &given, Value::Null),
         held(&[("edit_posts", true), ("shop_own", true)])
     );
+}
+
+#[test]
+fn flood_checks_keep_the_address_slots_and_cookie_users_keep_their_grants() {
+    let ip = text("192.0.2.1");
+    let mut grants = Grants::default();
+    for hook in ["check_comment_flood", "wp_is_comment_flood"] {
+        let mut args = vec![ip.clone(), text(""), text("date"), Value::Bool(true)];
+        let mut expected = args.clone();
+        expected[0] = text("");
+        if hook == "wp_is_comment_flood" {
+            args.insert(0, Value::Bool(false));
+            expected.insert(0, Value::Bool(false));
+        }
+        grants.comment_client = false;
+        assert_eq!(told(&grants, hook, &args).unwrap().as_ref(), expected);
+        grants.comment_client = true;
+        assert_eq!(told(&grants, hook, &args).unwrap().as_ref(), args);
+    }
+    let args = [text("comment"), wp_user_of(4, b"reader"), Value::Bool(true)];
+    let given = told(&grants, "set_comment_cookies", &args).unwrap();
+    assert_eq!(given[0], args[0]);
+    assert_eq!(given[1], user(&grants, args[1].clone(), false));
+    assert_ne!(given[1], args[1]);
+    assert_eq!(given[2], args[2]);
 }

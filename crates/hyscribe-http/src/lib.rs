@@ -114,7 +114,8 @@ pub mod fuzzing {
     pub use crate::files::http_date;
     pub use crate::login::cookies;
     pub use crate::multipart::{
-        boundary as multipart_boundary, disposition_filename, read as multipart_form,
+        boundary as multipart_boundary, comment_form as multipart_comment_form,
+        disposition_filename, read as multipart_form,
     };
     pub use crate::page_cache::{Entry as PageCacheEntry, key_of as page_cache_key};
     pub use crate::redirect::{wp_sanitize_redirect, wp_validate_redirect};

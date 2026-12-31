@@ -184,10 +184,16 @@ fn basename(name: &[u8]) -> &[u8] {
 /// A part's field name, file name as sent, type and body.
 type Part<'a> = (Option<Vec<u8>>, Option<Vec<u8>>, Vec<u8>, &'a [u8]);
 
-/// One part, its headers read.
-fn part(raw: &[u8]) -> Option<Part<'_>> {
+/// One part, its headers read: `Some(None)` for a part with no
+/// `Content-Disposition`, which PHP skips.
+fn part(raw: &[u8]) -> Option<Option<Part<'_>>> {
     let (head, body) = split(raw, b"\r\n\r\n")?;
+    Some(headers(head, body))
+}
+
+fn headers<'a>(head: &[u8], body: &'a [u8]) -> Option<Part<'a>> {
     let (mut name, mut file, mut kind) = (None, None, Vec::new());
+    let mut disposed = false;
     for line in head.split(|&b| b == b'\n') {
         // PHP holds a header line as a C string, which a NUL ends.
         let line = line.split(|&b| b == 0).next().unwrap_or(line);
@@ -197,6 +203,7 @@ fn part(raw: &[u8]) -> Option<Part<'_>> {
         };
         let (header, value) = (header.trim_ascii(), value.trim_ascii());
         if header.eq_ignore_ascii_case(b"content-disposition") {
+            disposed = true;
             for (key, value) in params(value) {
                 if key.eq_ignore_ascii_case(b"name") {
                     name = Some(value.to_vec());
@@ -208,7 +215,47 @@ fn part(raw: &[u8]) -> Option<Part<'_>> {
             kind = value.to_vec();
         }
     }
-    Some((name, file, kind, body))
+    disposed.then_some((name, file, kind, body))
+}
+
+/// PHP accepts LF as well as CRLF and keeps ordinary fields up to EOF.
+/// Only the comment form uses this fallback. Uploads still need complete files.
+pub fn comment_form(body: &[u8], boundary: &[u8]) -> Option<Value> {
+    let marker = [b"--", boundary].concat();
+    let separator = [b"\n", &marker[..]].concat();
+    let mut rest = body;
+    let mut form = Form::default();
+    let mut read = false;
+    while let Some((line, after)) = split(rest, b"\n") {
+        rest = after;
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if line == marker {
+            let head = rest;
+            while let Some((line, after)) = split(rest, b"\n") {
+                rest = after;
+                if line.is_empty() || line == b"\r" {
+                    let head = head.get(..head.len() - rest.len())?;
+                    let bytes = match split(rest, &separator) {
+                        Some((bytes, _)) => {
+                            rest = rest.get(bytes.len() + 1..)?;
+                            bytes.strip_suffix(b"\r").unwrap_or(bytes)
+                        }
+                        None => std::mem::take(&mut rest),
+                    };
+                    read = true;
+                    match headers(head, bytes) {
+                        Some((Some(name), None, ..)) => form.fields.push((name, bytes)),
+                        Some((None, None, ..)) => return Some(form.post()),
+                        _ => {}
+                    }
+                    break;
+                }
+            }
+        } else if line.strip_prefix(&marker[..]) == Some(b"--") {
+            break;
+        }
+    }
+    read.then(|| form.post())
 }
 
 /// `get_filename_from_disposition()` of one `Content-Disposition` value:
@@ -243,9 +290,10 @@ pub fn read<'a>(body: &'a [u8], boundary: &[u8]) -> Option<Form<'a>> {
         let (raw, after) = split(rest.strip_prefix(b"\r\n")?, &separator)?;
         rest = after;
         match part(raw)? {
-            (None, None, ..) => break,
-            (Some(name), None, _, bytes) => form.fields.push((name, bytes)),
-            (name, Some(path), kind, bytes) => {
+            None => {}
+            Some((None, None, ..)) => break,
+            Some((Some(name), None, _, bytes)) => form.fields.push((name, bytes)),
+            Some((name, Some(path), kind, bytes)) => {
                 let field = name.unwrap_or_else(|| {
                     anonymous += 1;
                     (anonymous - 1).to_string().into_bytes()

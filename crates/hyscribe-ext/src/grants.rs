@@ -228,7 +228,7 @@ pub struct Grants {
     /// the types core keeps apart (`note`, `reaction`).
     pub comment_types: BTreeSet<String>,
     /// `[comments] client`: the commenter's IP address, which the comment
-    /// filters `preprocess_comment` and `pre_comment_approved` are given
+    /// filters and flood checks are given
     /// only under this grant, as the request's own client grant is (SDK
     /// 0.10, ADR 0034).
     pub comment_client: bool,
@@ -379,7 +379,8 @@ pub(crate) const DYNAMIC_REDIRECTS: &str =
     "the hosts the site's owner names, such as the one a shop keeps its downloads on";
 
 /// What the grant of `[comments] client` says in words.
-pub(crate) const COMMENT_CLIENT: &str = "the commenter's IP address, in a new comment's data for preprocess_comment and pre_comment_approved";
+pub(crate) const COMMENT_CLIENT: &str =
+    "the commenter's IP address, in a new comment's filters and flood checks";
 
 /// What the grant of `[capabilities] render_blocks` says in words.
 pub(crate) const RENDER_BLOCKS: &str = "its blocks have the blocks inside them rendered once for each item they list, and block markup of their own, showing only posts the reader may see";
@@ -1193,6 +1194,11 @@ pub(crate) const FORM_CHECKS: [&str; 6] = [
 /// let through; that send the editor elsewhere or choose the posts it lists;
 /// or whose answer decides a check: a grant of their own.
 const SENSITIVE: &[&str] = &[
+    "allow_empty_comment",
+    "comment_flood_filter",
+    "comment_post_redirect",
+    "duplicate_comment_id",
+    "wp_is_comment_flood",
     "after_password_reset",
     "authenticate",
     "customize_changeset_save_data",
@@ -1276,7 +1282,12 @@ const SENSITIVE: &[&str] = &[
 /// ([`Grants::made_sensitive`]).
 const MADE_SENSITIVE: [(&str, &[&str]); 2] =
     [("0.9", &MADE_SENSITIVE_9), ("0.10", &MADE_SENSITIVE_10)];
-const MADE_SENSITIVE_10: [&str; 30] = [
+const MADE_SENSITIVE_10: [&str; 35] = [
+    "allow_empty_comment",
+    "comment_flood_filter",
+    "comment_post_redirect",
+    "duplicate_comment_id",
+    "wp_is_comment_flood",
     "customize_changeset_save_data",
     "login_enqueue_scripts",
     "login_errors",

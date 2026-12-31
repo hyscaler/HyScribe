@@ -226,6 +226,11 @@ fn the_hooks_that_change_what_the_customizer_stores_are_sensitive() {
 #[test]
 fn hooks_around_the_checks_are_sensitive() {
     let around = [
+        "allow_empty_comment",
+        "comment_flood_filter",
+        "comment_post_redirect",
+        "duplicate_comment_id",
+        "wp_is_comment_flood",
         "rest_pre_dispatch",
         "rest_request_before_callbacks",
         "rest_dispatch_request",

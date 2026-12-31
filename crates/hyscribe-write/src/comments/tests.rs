@@ -1562,3 +1562,377 @@ fn a_refusal_has_wordpress_s_code() {
     assert_eq!(Refused::Flood.code(), "comment_flood");
     assert_eq!(Refused::Unsaved.code(), "comment_save_error");
 }
+
+#[derive(Default)]
+struct Checks {
+    answers: Vec<(&'static str, Value)>,
+    seen: std::sync::Mutex<Vec<(String, Vec<Value>)>>,
+    late: bool,
+    fail: bool,
+}
+
+impl hyscribe_model::hooks::Dispatch for Checks {
+    fn attached(&self, hook: &str) -> bool {
+        self.answers.iter().any(|(name, _)| *name == hook)
+    }
+
+    fn action(&self, hook: &str, args: &[Value]) {
+        self.seen.lock().unwrap().push((hook.into(), args.to_vec()));
+    }
+
+    fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
+        let mut all = vec![value];
+        all.extend_from_slice(args);
+        self.action(hook, &all);
+        let (_, answer) = self.answers.iter().find(|(name, _)| *name == hook).unwrap();
+        answer.clone()
+    }
+
+    fn filter_between(
+        &self,
+        hook: &str,
+        value: Value,
+        args: &[Value],
+        (from, to): (i32, i32),
+    ) -> Value {
+        let priority = if self.late { 11 } else { 10 };
+        if (from..=to).contains(&priority) {
+            self.filter(hook, value, args)
+        } else {
+            value
+        }
+    }
+
+    fn unrun(&self, hook: &str) -> u64 {
+        let seen = self.seen.lock().unwrap();
+        u64::from(self.fail && seen.iter().any(|(name, _)| name == hook))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn duplicate_hooks_precede_the_flood_check_and_keep_the_database_id_as_text() {
+    use std::sync::Arc;
+
+    rolled_back(async |write| {
+        let id = insert(write, submitted()).await;
+        let hooks = Arc::new(Checks {
+            answers: vec![
+                ("duplicate_comment_id", Value::Bool(true)),
+                ("comment_duplicate_trigger", Value::Null),
+                (
+                    "comment_duplicate_message",
+                    Value::String(b"Again".to_vec()),
+                ),
+                ("check_comment_flood", Value::Null),
+            ],
+            ..Checks::default()
+        });
+        let save = submit(write, submitted(), ADMIN);
+        let refused = hyscribe_model::hooks::within(Some(hooks.clone()), save).await;
+        assert_eq!(refused, Err(Refused::DuplicateMessage("Again".into())));
+        let seen = hooks.seen.lock().unwrap();
+        let names: Vec<_> = seen.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "duplicate_comment_id",
+                "comment_duplicate_trigger",
+                "comment_duplicate_message"
+            ]
+        );
+        assert_eq!(seen[0].1[0], Value::String(id.to_string().into_bytes()));
+        let data = &seen[0].1[1];
+        assert_eq!(data.get_str("comment_author_email"), None);
+        assert_eq!(data.get_str("comment_post_ID"), Some(&Value::Int(1)));
+        assert!(data.get_str("comment_author_IP").is_some());
+        assert_eq!(seen[1].1[0].get_str("comment_author_IP"), None);
+        assert_eq!(seen[2].1, [Value::String(allow::DUPLICATE.into())]);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_flood_filters_run_around_the_throttle_and_only_take_booleans() {
+    use std::sync::Arc;
+
+    rolled_back(async |write| {
+        let now = context().now;
+        let date = |time| format_unix(MYSQL, time, Zone::Utc);
+        let earlier = NewComment {
+            date_gmt: Some(date(now - 14)),
+            ..reader("1")
+        };
+        insert(write, earlier).await;
+        for (index, (late, fail, inner, outer, triggered, refused)) in [
+            (false, false, Value::Null, Value::Bool(false), true, true),
+            (
+                false,
+                false,
+                Value::Bool(false),
+                Value::Bool(false),
+                false,
+                false,
+            ),
+            (
+                false,
+                false,
+                Value::Bool(false),
+                Value::Bool(true),
+                false,
+                true,
+            ),
+            (
+                true,
+                false,
+                Value::Bool(true),
+                Value::Bool(false),
+                true,
+                false,
+            ),
+            (true, false, Value::Int(0), Value::Int(0), true, true),
+            (
+                true,
+                true,
+                Value::Bool(false),
+                Value::Bool(false),
+                true,
+                true,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let early = !late && outer == Value::Bool(true);
+            let hooks = Arc::new(Checks {
+                answers: vec![
+                    ("duplicate_comment_id", Value::Int(0)),
+                    ("check_comment_flood", Value::Null),
+                    ("wp_is_comment_flood", outer),
+                    ("comment_flood_filter", inner),
+                    ("comment_flood_trigger", Value::Null),
+                    ("comment_flood_message", Value::String(b"Wait".to_vec())),
+                ],
+                late,
+                fail,
+                ..Checks::default()
+            });
+            let comment = NewComment {
+                date_gmt: Some(date(now)),
+                content: format!("Comment {index}").into_bytes(),
+                ..submitted()
+            };
+            let save = submit(write, comment, Commenter::default());
+            let result = hyscribe_model::hooks::within(Some(hooks.clone()), save).await;
+            if fail {
+                assert_eq!(result, Err(Refused::Flood));
+            } else if refused {
+                assert_eq!(result, Err(Refused::FloodMessage("Wait".into())));
+            } else {
+                result.unwrap();
+            }
+            let seen = hooks.seen.lock().unwrap();
+            let names: Vec<_> = seen.iter().map(|(name, _)| name.as_str()).collect();
+            let mut expected = vec!["duplicate_comment_id", "check_comment_flood"];
+            if !late {
+                expected.push("wp_is_comment_flood");
+            }
+            if !early {
+                expected.push("comment_flood_filter");
+            }
+            if triggered {
+                expected.push("comment_flood_trigger");
+            }
+            if late {
+                expected.push("wp_is_comment_flood");
+            }
+            if refused {
+                expected.push("comment_flood_message");
+            }
+            assert_eq!(names, expected);
+            assert_eq!(
+                seen[1].1,
+                [
+                    Value::String(b"192.0.2.1".to_vec()),
+                    Value::String(Vec::new()),
+                    Value::String(date(now).into_bytes()),
+                    Value::Bool(true)
+                ]
+            );
+            let args = |hook: &str| &seen.iter().find(|(name, _)| name == hook).unwrap().1;
+            let given = args("wp_is_comment_flood");
+            assert_eq!(given[0], Value::Bool(late));
+            assert_eq!(&given[1..], seen[1].1.as_slice());
+            if !early {
+                let times = args("comment_flood_filter");
+                assert_eq!(times[0], Value::Bool(true));
+                assert_eq!(times[2], Value::Int(now));
+                if triggered {
+                    assert_eq!(args("comment_flood_trigger"), &times[1..]);
+                }
+            }
+        }
+    })
+    .await;
+}
+
+#[test]
+fn a_duplicate_filter_answers_with_a_boolean_or_a_number() {
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let cases = [
+        (Value::Bool(true), Some(true)),
+        (Value::Bool(false), Some(false)),
+        (Value::Int(7), Some(true)),
+        (Value::Int(0), Some(false)),
+        (text(""), Some(false)),
+        (text("12"), Some(true)),
+        (text("0"), Some(false)),
+        (text("a"), None),
+        (Value::String(vec![0xff]), None),
+        (Value::Null, None),
+    ];
+    for (answer, decided) in cases {
+        assert_eq!(allow::duplicate_id(&answer), decided, "{answer:?}");
+    }
+}
+
+#[test]
+fn a_public_comment_has_neither_email_nor_address() {
+    let row = hyscribe_db::CommentFields {
+        post_id: 3,
+        author_email: b"a@b.test".to_vec(),
+        author_ip: b"192.0.2.1".to_vec(),
+        content: b"Hi".to_vec(),
+        ..hyscribe_db::CommentFields::default()
+    };
+    let Value::Object { class, properties } = public_comment(9, &row) else {
+        panic!()
+    };
+    assert_eq!(class, b"WP_Comment");
+    let text = |text: &[u8]| Some(Value::String(text.to_vec()));
+    let property = |name| hyscribe_phpser::lookup(&properties, name).cloned();
+    assert_eq!(property("comment_ID"), text(b"9"));
+    assert_eq!(property("comment_post_ID"), text(b"3"));
+    assert_eq!(property("comment_content"), text(b"Hi"));
+    assert_eq!(property("comment_author_email"), None);
+    assert_eq!(property("comment_author_IP"), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_note_or_a_reaction_is_stored_approved_under_its_type() {
+    rolled_back(async |write| {
+        for (reaction, kind) in [(false, "note"), (true, "reaction")] {
+            let id = insert_note(write, context(), reader(""), false, reaction).await;
+            let row = write.comment(id.unwrap()).await.unwrap().unwrap();
+            assert_eq!(
+                (row.comment_type.as_str(), row.approved.as_str()),
+                (kind, "1")
+            );
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_is_stored_and_asks_the_flood_filter_without_wp_error() {
+    use std::sync::Arc;
+
+    rolled_back(async |write| {
+        let hooks = Arc::new(Checks {
+            answers: vec![
+                ("duplicate_comment_id", Value::Int(0)),
+                ("check_comment_flood", Value::Null),
+                ("wp_is_comment_flood", Value::Bool(false)),
+            ],
+            ..Checks::default()
+        });
+        let save = reply_comment(write, context(), submitted(), ADMIN);
+        let id = hyscribe_model::hooks::within(Some(hooks.clone()), save).await;
+        let row = write.comment(id.unwrap().unwrap()).await.unwrap().unwrap();
+        assert_eq!(row.content, b"A new comment.");
+        let seen = hooks.seen.lock().unwrap();
+        let flood = seen.iter().find(|(name, _)| name == "wp_is_comment_flood");
+        assert_eq!(flood.unwrap().1[4], Value::Bool(false));
+        let check = seen.iter().find(|(name, _)| name == "check_comment_flood");
+        assert_eq!(check.unwrap().1[3], Value::Bool(false));
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_rest_api_gives_the_duplicate_filter_its_own_data() {
+    use std::sync::Arc;
+
+    rolled_back(async |write| {
+        let keys = |data: &Value| match data {
+            Value::Array(entries) => entries
+                .iter()
+                .map(|(key, _)| String::from_utf8(key.to_php_string()).unwrap())
+                .collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        };
+        let date = Some("2026-01-02 03:04:05".to_string());
+        let base = ["comment_content", "comment_post_ID", "comment_parent"];
+        let more = ["comment_author_IP", "comment_agent"];
+        let tail = ["comment_author", "comment_author_url"];
+        for (user_id, date, middle) in [
+            (0, None, vec!["comment_type", "comment_date_gmt"]),
+            (
+                2,
+                date,
+                vec![
+                    "comment_date",
+                    "comment_date_gmt",
+                    "comment_type",
+                    "user_id",
+                ],
+            ),
+        ] {
+            let hooks = Arc::new(Checks {
+                answers: vec![("duplicate_comment_id", Value::Int(0))],
+                ..Checks::default()
+            });
+            let comment = NewComment {
+                user_id,
+                date,
+                date_gmt: Some("2026-01-02 03:04:05".into()),
+                ..submitted()
+            };
+            let save = allow_and_insert_comment(write, context(), comment, ADMIN);
+            let saved = hyscribe_model::hooks::within(Some(hooks.clone()), save).await;
+            saved.unwrap().unwrap();
+            let seen = hooks.seen.lock().unwrap();
+            let expected: Vec<&str> = [&base[..], &more, &middle, &tail].concat();
+            assert_eq!(keys(&seen[0].1[1]), expected);
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_duplicate_message_over_the_bound_leaves_the_default() {
+    use std::sync::Arc;
+
+    let most = hyscribe_model::form_errors::MOST_BYTES;
+    rolled_back(async |write| {
+        insert(write, submitted()).await;
+        for (length, kept) in [(most, true), (most + 1, false)] {
+            let message = "m".repeat(length);
+            let hooks = Arc::new(Checks {
+                answers: vec![(
+                    "comment_duplicate_message",
+                    Value::String(message.clone().into_bytes()),
+                )],
+                ..Checks::default()
+            });
+            let save = submit(write, submitted(), ADMIN);
+            let refused = hyscribe_model::hooks::within(Some(hooks), save).await;
+            let expected = if kept {
+                Refused::DuplicateMessage(message)
+            } else {
+                Refused::Duplicate
+            };
+            assert_eq!(refused, Err(expected));
+        }
+    })
+    .await;
+}

@@ -606,7 +606,8 @@ fn remove(state: &mut State, (hook, callback, priority): (String, u32, i32)) -> 
 
 /// Core's `the_content`, `wp_head` and publish callbacks an extension may
 /// take off and put back, at PHP's priorities: none of them a check.
-const CORE_FILTERS: [(&str, &str, i32); 15] = [
+const CORE_FILTERS: [(&str, &str, i32); 16] = [
+    ("set_comment_cookies", "wp_set_comment_cookies", 10),
     ("wp_head", "_wp_render_title_tag", 1),
     ("wp_head", "_block_template_render_title_tag", 1),
     ("wp_head", "feed_links_extra", 3),
@@ -625,7 +626,12 @@ const CORE_FILTERS: [(&str, &str, i32); 15] = [
 ];
 
 /// The hooks of [`CORE_FILTERS`] that are actions, granted as such.
-const CORE_ACTIONS: [&str; 3] = ["wp_head", "publish_post", "publish_page"];
+const CORE_ACTIONS: [&str; 4] = [
+    "wp_head",
+    "publish_post",
+    "publish_page",
+    "set_comment_cookies",
+];
 
 /// Core's callbacks (hook, function) WordPress no longer adds, which
 /// plugins still take off: `remove_filter()` answers false, and adding one

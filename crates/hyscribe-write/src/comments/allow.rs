@@ -5,23 +5,29 @@
 //! (`check_comment()` and `wp_check_comment_disallowed_list()`). PHP passes
 //! them slashed data, which the option checks match as it is.
 
-use hyscribe_db::DbError;
+use hyscribe_db::{DbError, Write};
 use hyscribe_kses::{str_contains, wp_strip_all_tags};
+use hyscribe_model::hooks;
 use hyscribe_phpser::{Value, addslashes, is_empty_string, php_trim, stripslashes};
 use hyscribe_render::date::{Zone, format_unix, stored_unix};
 use hyscribe_render::front_comment_text;
 
-use super::{Commenter, Context, NewComment, option, pre_approved};
+use super::{Commenter, Context, NewComment, fired, option, pre_approved};
 use crate::MYSQL;
+use crate::actions::{check_filters, fire, in_write};
 use crate::steps::{Steps, step};
 
 /// Why `wp_new_comment()` refused a comment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refused {
     /// `comment_duplicate`: the same comment is there already.
     Duplicate,
+    /// A duplicate with the message the filter supplied.
+    DuplicateMessage(String),
     /// `comment_flood`: less than 15 seconds after the commenter's last.
     Flood,
+    /// A flood with the message the filter supplied.
+    FloodMessage(String),
     /// `wp_new_comment()`'s false: a text the database would not take, even
     /// once stripped.
     Unsaved,
@@ -32,15 +38,28 @@ pub enum Refused {
 impl Refused {
     /// The code of its `WP_Error`; for `wp_new_comment()`'s false, the one
     /// `wp_handle_comment_submission()` makes of it.
-    pub fn code(self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
-            Refused::Duplicate => "comment_duplicate",
-            Refused::Flood => "comment_flood",
+            Refused::Duplicate | Refused::DuplicateMessage(_) => "comment_duplicate",
+            Refused::Flood | Refused::FloodMessage(_) => "comment_flood",
             Refused::Unsaved => "comment_save_error",
             Refused::Unchecked => "comment_not_checked",
         }
     }
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Source {
+    Post,
+    Reply,
+    Rest,
+}
+
+/// The default duplicate comment error.
+pub const DUPLICATE: &str =
+    "Duplicate comment detected; it looks as though you&#8217;ve already said that!";
+/// The default comment flood error.
+pub const FLOOD: &str = "You are posting comments too quickly. Slow down.";
 
 /// `wp_allow_comment()`: the approval (`0`, `1`, `spam` or `trash`), or why the
 /// comment is refused. `first` is the status it had when the comment, with its
@@ -50,6 +69,7 @@ pub(super) async fn allow_comment(
     context: Context<'_>,
     comment: &NewComment,
     commenter: Commenter,
+    source: Source,
     first: Option<&str>,
 ) -> Result<String, Refused> {
     let email = Some(&comment.author_email[..]).filter(|email| !is_empty_string(email));
@@ -58,21 +78,127 @@ pub(super) async fn allow_comment(
         &comment.author,
         &comment.content,
     );
-    if step!(steps, duplicate_comment(post, author, email, content)).is_some() {
-        return Err(Refused::Duplicate);
-    }
-    if !(commenter.manage_options || commenter.moderate_comments) {
-        let since = format_unix(MYSQL, context.now - 3600, Zone::Utc);
-        let user = (comment.user_id, &comment.author_ip[..]);
-        let email = addslashes(&comment.author_email);
-        if let Some(last) = step!(steps, last_comment_date(&since, user, &email)) {
-            let new = comment.date_gmt.as_deref().unwrap_or_default();
-            if stored_unix(new, Zone::Utc) - stored_unix(&last, Zone::Utc) < 15 {
-                return Err(Refused::Flood);
-            }
+    let found = step!(steps, duplicate_comment(post, author, email, content));
+    let data = || match source {
+        Source::Rest => fired::rest_data(comment),
+        _ => fired::given(comment, fired::added(comment, first)),
+    };
+    let mut duplicate = found.is_some();
+    let hook = "duplicate_comment_id";
+    if fired(hook) {
+        let id = found.map_or(Value::Null, |id| Value::String(id.to_string().into_bytes()));
+        let args = vec![data()];
+        let filter = async |w: &mut Write<'_>| Ok::<_, DbError>(check_filters(w, hook, id, args));
+        if let (answer, None) = steps.run(filter).await {
+            duplicate = duplicate_id(&answer).unwrap_or(duplicate);
         }
     }
+    if duplicate {
+        if fired("comment_duplicate_trigger") {
+            fire(steps, "comment_duplicate_trigger", vec![data()]).await;
+        }
+        let message = message(steps, "comment_duplicate_message", DUPLICATE).await;
+        return Err(message.map_or(Refused::Duplicate, Refused::DuplicateMessage));
+    }
+    let wp_error = source != Source::Reply;
+    let args = || {
+        vec![
+            Value::String(comment.author_ip.clone()),
+            Value::String(Vec::new()),
+            Value::String(comment.date_gmt.as_deref().unwrap_or_default().into()),
+            Value::Bool(wp_error),
+        ]
+    };
+    if fired("check_comment_flood") {
+        fire(steps, "check_comment_flood", args()).await;
+    }
+    let check = async |w: &mut Write<'_>| {
+        // check_comment_flood_db() registers the check after plugins at 10.
+        let hook = "wp_is_comment_flood";
+        let attached = fired(hook);
+        let early = attached && {
+            let args = args();
+            in_write(w, move || {
+                hooks::filter_between(hook, false, &args, (i32::MIN, 10))
+            })
+        };
+        let blocked = !early && throttle(w, context.now, comment, commenter).await?;
+        // In Ajax the database check dies before any later callbacks.
+        if !attached || blocked && !wp_error {
+            return Ok::<_, DbError>(blocked);
+        }
+        let args = args();
+        Ok(in_write(w, move || {
+            hooks::filter_between(hook, early || blocked, &args, (11, i32::MAX))
+        }))
+    };
+    if steps.run(check).await {
+        let message = message(steps, "comment_flood_message", FLOOD).await;
+        return Err(message.map_or(Refused::Flood, Refused::FloodMessage));
+    }
     Ok(check_comment_data(steps, context, comment, commenter, first).await)
+}
+
+pub(super) fn duplicate_id(answer: &Value) -> Option<bool> {
+    match answer {
+        Value::Bool(duplicate) => Some(*duplicate),
+        Value::Int(id) => Some(*id != 0),
+        Value::String(id) if id.is_empty() => Some(false),
+        Value::String(id) => std::str::from_utf8(id)
+            .ok()?
+            .parse::<u64>()
+            .ok()
+            .map(|n| n != 0),
+        _ => None,
+    }
+}
+
+async fn message(steps: &mut Steps<'_, '_, DbError>, hook: &str, default: &str) -> Option<String> {
+    if !fired(hook) {
+        return None;
+    }
+    let value = Value::String(default.into());
+    let filter = async |w: &mut Write<'_>| Ok::<_, DbError>(check_filters(w, hook, value, vec![]));
+    let (Value::String(text), None) = steps.run(filter).await else {
+        return None;
+    };
+    if text.len() > hyscribe_model::form_errors::MOST_BYTES {
+        return None;
+    }
+    String::from_utf8(text).ok()
+}
+
+async fn throttle(
+    write: &mut Write<'_>,
+    now: i64,
+    comment: &NewComment,
+    commenter: Commenter,
+) -> Result<bool, DbError> {
+    if commenter.manage_options || commenter.moderate_comments {
+        return Ok(false);
+    }
+    let since = format_unix(MYSQL, now - 3600, Zone::Utc);
+    let user = (comment.user_id, &comment.author_ip[..]);
+    let email = addslashes(&comment.author_email);
+    let Some(last) = write.last_comment_date(&since, user, &email).await? else {
+        return Ok(false);
+    };
+    let last = stored_unix(&last, Zone::Utc);
+    let new = stored_unix(comment.date_gmt.as_deref().unwrap_or_default(), Zone::Utc);
+    let mut blocked = new - last < 15;
+    let times = || vec![Value::Int(last), Value::Int(new)];
+    let hook = "comment_flood_filter";
+    if fired(hook) {
+        let args = times();
+        blocked = in_write(write, move || {
+            let early = hooks::filter_between(hook, false, &args, (i32::MIN, 9));
+            hooks::filter_between(hook, early || blocked, &args, (10, i32::MAX))
+        });
+    }
+    if blocked && fired("comment_flood_trigger") {
+        crate::actions::do_action(write, "comment_flood_trigger", times());
+    }
+    Ok(blocked)
 }
 
 /// `wp_check_comment_data()`: what the discussion options decide, as the

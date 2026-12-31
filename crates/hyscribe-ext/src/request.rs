@@ -932,14 +932,17 @@ impl Request {
             self.0.count_action(hook, args);
             self.0.count_failed(hook, None);
         }
+        let entries = self.between(hook, (from, to));
+        self.0
+            .fire(hook, &entries, &mut args.to_vec(), Fired::Action);
+    }
+
+    fn between(&self, hook: &str, (from, to): (i32, i32)) -> Vec<(usize, usize)> {
         let within = |entry: &&(usize, usize)| {
             let priority = self.0.extensions.hook(**entry).map(|h| h.priority);
             priority.is_some_and(|p| (from..=to).contains(&p))
         };
-        let chain = self.0.chain(hook).iter();
-        let entries: Vec<(usize, usize)> = chain.filter(within).copied().collect();
-        self.0
-            .fire(hook, &entries, &mut args.to_vec(), Fired::Action);
+        self.0.chain(hook).iter().filter(within).copied().collect()
     }
 
     /// Whether to prepare query vars and clauses for the main query.
@@ -1566,6 +1569,23 @@ impl hyscribe_model::hooks::Dispatch for Request {
 
     fn counted(&self, hook: &str, args: &[Value]) {
         self.0.count_action(hook, args);
+    }
+
+    fn filter_between(
+        &self,
+        hook: &str,
+        value: Value,
+        args: &[Value],
+        priorities: (i32, i32),
+    ) -> Value {
+        let entries = self.between(hook, priorities);
+        let mut all = vec![value];
+        all.extend_from_slice(args);
+        self.0.fire(hook, &entries, &mut all, Fired::Filter);
+        if priorities.0 == i32::MIN {
+            self.0.count_failed(hook, args.first());
+        }
+        all.swap_remove(0)
     }
 
     fn action_between(&self, hook: &str, args: &[Value], priorities: (i32, i32)) {

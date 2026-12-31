@@ -457,7 +457,7 @@ pub fn update_widget(write: &mut Write<'_>, base: &str, instances: [Value; 2]) -
 
 /// Runs `callbacks` on a blocking thread, the database work they send run
 /// in `write` on this one, and gives back what they answered.
-fn in_write<T: Send + 'static>(
+pub(crate) fn in_write<T: Send + 'static>(
     write: &mut Write<'_>,
     callbacks: impl FnOnce() -> T + Send + 'static,
 ) -> T {

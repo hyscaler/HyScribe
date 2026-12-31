@@ -16,8 +16,9 @@ use hyscribe_admin::assets::Urls;
 use hyscribe_admin::die::{page, page_with_back_link};
 use hyscribe_admin::login::READ_ONLY;
 use hyscribe_auth::caps::{CapPost, User as Capabilities, post_status};
-use hyscribe_db::{DbError, Unapproved, Write};
+use hyscribe_db::{CommentFields, DbError, Unapproved, Write};
 use hyscribe_kses::esc_url;
+use hyscribe_model::hooks;
 use hyscribe_phpser::{Value, add_query_arg, addslashes, is_empty_string};
 use hyscribe_render::site::Site as RenderSite;
 use hyscribe_write::comments::{CommentCookie, Commenter, Context, sanitize_comment_cookie};
@@ -48,7 +49,9 @@ pub(crate) struct Asked {
 /// only PHP reads (a multipart one this reader cannot take).
 pub fn read_form(content_type: &[u8], body: &[u8]) -> Option<Value> {
     let form = match crate::multipart::boundary(content_type) {
-        Some(boundary) => crate::multipart::read(body, boundary)?.post(),
+        Some(boundary) => crate::multipart::read(body, boundary)
+            .map(|form| form.post())
+            .or_else(|| crate::multipart::comment_form(body, boundary))?,
         None => {
             let mut headers = HeaderMap::new();
             if let Ok(kind) = HeaderValue::from_bytes(content_type) {
@@ -214,11 +217,8 @@ struct Saving<'a> {
 /// A saved comment: what its cookies and redirect show.
 struct Saved {
     id: u64,
-    author: Vec<u8>,
-    email: Vec<u8>,
-    url: Vec<u8>,
-    approved: String,
-    date_gmt: String,
+    comment: CommentFields,
+    account: Option<Value>,
     /// `get_comment_link()`.
     link: String,
 }
@@ -292,13 +292,18 @@ fn save<'w>(
         };
         let constants = reads.site.constants;
         let notices = comment_notices(&mut write, &mail_site, &commented, constants).await?;
+        let account = if hooks::has_action("set_comment_cookies") {
+            write
+                .user(saving.user)
+                .await?
+                .map(|(login, row)| hyscribe_write::users::wp_user(saving.user, &login, &row))
+        } else {
+            None
+        };
         let saved = Saved {
             id,
-            author: comment.author,
-            email: comment.author_email,
-            url: comment.author_url,
-            approved: comment.approved,
-            date_gmt: comment.date_gmt,
+            comment,
+            account,
             link,
         };
         let committed = write.commit().await;
@@ -444,35 +449,18 @@ fn redirect(
     saved: &Saved,
 ) -> Response {
     let consent = form.get_str("wp-comment-cookies-consent").is_some();
-    let mut to = match form.get_str("redirect_to") {
-        // `$_POST` is slashed.
-        Some(Value::String(to)) if !is_empty_string(to) => [
-            addslashes(to),
-            format!("#comment-{}", saved.id).into_bytes(),
-        ]
-        .concat(),
-        _ => saved.link.clone().into_bytes(),
-    };
-    if !consent && saved.approved == "0" && !is_empty_string(&saved.email) {
-        let id = saved.id.to_string();
-        let hash = reads
-            .reads
-            .wp_hash(saved.date_gmt.as_bytes())
-            .unwrap_or_default();
-        let args = [
-            (&b"unapproved"[..], Some(id.as_bytes())),
-            (b"moderation-hash", Some(hash.as_bytes())),
-        ];
-        to = add_query_arg(&args, &to);
-    }
     let mut headers = html_headers();
-    if user == 0 {
+    let shown = || hyscribe_write::comments::public_comment(saved.id, &saved.comment);
+    let mut set = || {
+        if user != 0 || hooks::core_removed("set_comment_cookies", "wp_set_comment_cookies", 10) {
+            return;
+        }
         let (hash, path) = (&names.hash, &names.path);
         let secure = site.home.starts_with("https:");
-        let url = esc_url(&saved.url);
+        let url = esc_url(&saved.comment.author_url);
         for (name, value) in [
-            ("comment_author", &saved.author),
-            ("comment_author_email", &saved.email),
+            ("comment_author", &saved.comment.author),
+            ("comment_author_email", &saved.comment.author_email),
             ("comment_author_url", &url),
         ] {
             let name = format!("{name}_{hash}");
@@ -485,6 +473,49 @@ fn redirect(
                 }
             };
             headers.push((header::SET_COOKIE, cookie));
+        }
+    };
+    if hooks::has_action("set_comment_cookies") {
+        let account = saved
+            .account
+            .clone()
+            .unwrap_or_else(|| hyscribe_model::form_errors::wp_user(user, None));
+        hooks::do_action_among(
+            "set_comment_cookies",
+            &[&shown(), &account, &consent],
+            vec![(10, Box::new(set))],
+        );
+    } else {
+        set();
+    }
+    let mut to = match form.get_str("redirect_to") {
+        // `$_POST` is slashed.
+        Some(Value::String(to)) if !is_empty_string(to) => [
+            addslashes(to),
+            format!("#comment-{}", saved.id).into_bytes(),
+        ]
+        .concat(),
+        _ => saved.link.clone().into_bytes(),
+    };
+    if !consent && saved.comment.approved == "0" && !is_empty_string(&saved.comment.author_email) {
+        let id = saved.id.to_string();
+        let hash = reads
+            .reads
+            .wp_hash(saved.comment.date_gmt.as_bytes())
+            .unwrap_or_default();
+        let args = [
+            (&b"unapproved"[..], Some(id.as_bytes())),
+            (b"moderation-hash", Some(hash.as_bytes())),
+        ];
+        to = add_query_arg(&args, &to);
+    }
+    if hooks::has_filter("comment_post_redirect") {
+        let comment = shown();
+        let (answer, ran) = hooks::checked("comment_post_redirect", || {
+            hooks::apply_filters("comment_post_redirect", to.clone(), &[&comment])
+        });
+        if ran.is_ok() && answer.len() <= 8192 {
+            to = answer;
         }
     }
     let to = wp_safe_redirect(site, &to, &reads.admin_url(""));

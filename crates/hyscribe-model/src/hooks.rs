@@ -49,6 +49,21 @@ pub trait Dispatch: Send + Sync {
     /// `do_action( $hook, ...$args )` of a hook no extension has a callback
     /// on, which `did_action()` still counts.
     fn counted(&self, _hook: &str, _args: &[Value]) {}
+    /// The inclusive priority range of a filter split around an asynchronous
+    /// core callback. A dispatcher without priorities runs at 10.
+    fn filter_between(
+        &self,
+        hook: &str,
+        value: Value,
+        args: &[Value],
+        (from, to): (i32, i32),
+    ) -> Value {
+        if (from..=to).contains(&10) {
+            self.filter(hook, value, args)
+        } else {
+            value
+        }
+    }
     /// The inclusive priority range of an action split around a core callback.
     /// Dispatchers without priorities run their callbacks at the default 10.
     fn action_between(&self, hook: &str, args: &[Value], (from, to): (i32, i32)) {
@@ -926,6 +941,19 @@ pub fn do_action(hook: &str, args: &[&dyn Any]) {
         (None, Some(given)) => count_unattached(hook, || given),
         (Some(dispatch), None) => dispatch.uncrossed(hook, false),
         (None, None) => {}
+    }
+}
+
+/// One part of a boolean filter with an asynchronous core callback.
+/// A failed callback or a value of another type preserves the decision.
+pub fn filter_between(hook: &str, value: bool, args: &[Value], priorities: (i32, i32)) -> bool {
+    let Some(dispatch) = attached(hook) else {
+        return value;
+    };
+    let run = || dispatch.filter_between(hook, Value::Bool(value), args, priorities);
+    match checked(hook, run) {
+        (Value::Bool(answer), Ok(())) => answer,
+        _ => value,
     }
 }
 

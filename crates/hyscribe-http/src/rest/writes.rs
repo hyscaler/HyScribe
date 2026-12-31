@@ -476,12 +476,20 @@ async fn comment_saved(
             manage_options: save.skip_flood,
             unfiltered_html: plan.unfiltered_html,
         };
-        if save.note {
-            insert_note(write, context, comment, plan.unfiltered_html).await?
+        if save.note || save.reaction {
+            insert_note(write, context, comment, plan.unfiltered_html, save.reaction).await?
         } else {
             match allow_and_insert_comment(write, context, comment, commenter).await? {
                 Ok(id) => id,
-                Err(refused) => return Ok(Outcome::Refused(refused.code())),
+                Err(refused) => {
+                    use hyscribe_write::comments::Refused;
+                    let code = refused.code();
+                    return Ok(match refused {
+                        Refused::DuplicateMessage(text) => Outcome::Failed(code, text, 409),
+                        Refused::FloodMessage(text) => Outcome::Failed(code, text, 400),
+                        _ => Outcome::Refused(code),
+                    });
+                }
             }
         }
     } else {

@@ -6960,3 +6960,29 @@ fn screens_compare_and_print() {
     assert_ne!(screen, other);
     assert!(format!("{screen:?}").contains("edit-page"));
 }
+
+#[test]
+fn comment_cookies_can_be_removed_and_restored_only_at_ten() {
+    use hyscribe_model::hooks::Dispatch;
+
+    let hook = "set_comment_cookies";
+    let function = "wp_set_comment_cookies";
+    let grants = crate::Grants {
+        actions: strings([hook]),
+        ..crate::Grants::default()
+    };
+    let (store, request, _site) = live_store(grants);
+    let change = |priority, remove| {
+        core_filter(
+            store.data(),
+            (hook.into(), function.into(), priority),
+            remove,
+        )
+    };
+    assert!(matches!(change(9, true), Err(SdkError::Invalid(_))));
+    assert_eq!(change(10, true), Ok(true));
+    assert!(request.core_removed(hook, function, 10));
+    assert_eq!(change(10, true), Ok(false));
+    assert_eq!(change(10, false), Ok(true));
+    assert!(!request.core_removed(hook, function, 10));
+}

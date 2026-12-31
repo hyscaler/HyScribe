@@ -274,3 +274,17 @@ fn files_are_counted_as_php_counts_them() {
         assert_eq!(balanced(field.as_bytes()), kept, "{field}");
     }
 }
+
+#[test]
+fn a_part_without_a_disposition_is_skipped_but_a_nameless_one_ends_the_form() {
+    let named = |name: &str| format!("Content-Disposition: form-data; name=\"{name}\"");
+    let mut body = part(&named("a"), b"1");
+    body.extend(part("X-Other: 1", b"skipped"));
+    body.extend(part(&named("b"), b"2"));
+    body.extend(part("Content-Disposition: form-data", b"ends"));
+    body.extend(part(&named("c"), b"3"));
+    body.extend_from_slice(b"--B--");
+    let form = read(&body, b"B").unwrap();
+    let names: Vec<&[u8]> = form.fields.iter().map(|(name, _)| &name[..]).collect();
+    assert_eq!(names, [b"a", b"b"]);
+}

@@ -19,6 +19,8 @@ use hyscribe_auth::caps::CapabilityData;
 use hyscribe_image::edit::Stopped;
 use hyscribe_image::history::parse;
 use hyscribe_model::Post;
+use hyscribe_model::hooks;
+use hyscribe_model::image_sizes::{MAX_ADDED, MAX_NAME};
 use hyscribe_phpser::{
     Key, Maybe, Value, absint, json_encode, maybe_unserialize, urlencode, wp_basename,
 };
@@ -248,6 +250,64 @@ fn query_attachments(admin: &Admin, asked: &Asked) -> Option<Response> {
 
 /// The sizes the media library shows of an image.
 pub(super) const SIZES: [&str; 3] = ["thumbnail", "medium", "large"];
+
+/// The site icon cropper attaches its callback after the plugins at 10.
+fn icon_sizes(mut value: Value, names: &[&str]) -> Value {
+    if let Value::Array(entries) = &mut value {
+        entries.retain(|(_, label)| {
+            label
+                .get_str("crop")
+                .is_some_and(|crop| *crop != Value::Null)
+        });
+        for name in names {
+            let side = name
+                .trim_start_matches("site_icon-")
+                .parse()
+                .unwrap_or_default();
+            let size = object(vec![
+                ("width", Value::Int(side)),
+                ("height", Value::Int(side)),
+                ("crop", Value::Bool(true)),
+            ]);
+            put(entries, name, size);
+        }
+    }
+    value
+}
+
+/// Only the keys select metadata. PHP adds the full size separately.
+fn chosen_sizes(names: &[&str]) -> Option<Vec<String>> {
+    let hook = "image_size_names_choose";
+    if !hooks::has_filter(hook) {
+        return None;
+    }
+    let sizes = object(vec![
+        ("thumbnail", text("Thumbnail")),
+        ("medium", text("Medium")),
+        ("large", text("Large")),
+        ("full", text("Full Size")),
+    ]);
+    let mut core: Vec<hooks::CoreFilter<'_>> = Vec::new();
+    if names != SIZES {
+        core.push((11, Box::new(|value| icon_sizes(value, names))));
+    }
+    let (answer, ran) = hooks::checked(hook, || hooks::apply_filters_among(hook, sizes, &[], core));
+    let entries = answer.as_array()?;
+    if ran.is_err() || entries.len() > MAX_ADDED + 4 {
+        return None;
+    }
+    let mut chosen = Vec::new();
+    for (key, _) in entries {
+        let name = String::from_utf8(key.to_php_string()).ok()?;
+        if name.len() > MAX_NAME {
+            return None;
+        }
+        if name != "full" && !chosen.contains(&name) {
+            chosen.push(name);
+        }
+    }
+    Some(chosen)
+}
 
 /// The post types of WordPress's own that no screen edits.
 const WITHOUT_SCREEN: [&str; 7] = [
@@ -569,7 +629,11 @@ fn image_fields(
         let file = file.map(Value::to_php_string).unwrap_or_default();
         text(hyscribe_kses::esc_url_raw(&[base, &file[..]].concat()))
     };
-    for name in names.iter().copied() {
+    let chosen = chosen_sizes(names);
+    let filtered = chosen
+        .as_ref()
+        .map(|sizes| sizes.iter().map(String::as_str).collect::<Vec<_>>());
+    for name in filtered.as_deref().unwrap_or(names).iter().copied() {
         let Some(size) = meta.get_path(&["sizes", name]) else {
             continue;
         };

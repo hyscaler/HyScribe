@@ -1311,3 +1311,293 @@ async fn private_peers_name_the_client_and_others_name_themselves() {
     assert_eq!(remote_addr(&site, &not_text), b"");
     assert_eq!(remote_addr(&site, &asked(&[], peer)), b"10.0.0.1");
 }
+
+#[test]
+fn multipart_fields_survive_line_endings_and_an_unfinished_last_part() {
+    let kind = b"multipart/form-data; boundary=\"B\"";
+    let body = "--B\nContent-Disposition: form-data; name=comment_post_ID\n\n1\n\
+                --B\r\nContent-Disposition: form-data; name=comment; filename=a\n\nfile\r\n\
+                --B\nContent-Disposition: form-data; name=comment\r\n\nfirst\r\nsecond";
+    let wanted = read_form(
+        FORM.as_bytes(),
+        b"comment_post_ID=1&comment=first%0D%0Asecond",
+    );
+    for end in ["", "\n--B", "\r\n--B--\n", "\n--B\nBad header"] {
+        let sent = format!("preamble --B\n{body}{end}");
+        assert_eq!(read_form(kind, sent.as_bytes()), wanted, "{end:?}");
+    }
+    assert_eq!(read_form(kind, b"--Bjunk"), None);
+    assert_eq!(read_form(kind, b"--B\nBad header"), None);
+    let empty = b"--B\nContent-Disposition: form-data; name=comment\n\n\n--B--";
+    assert_eq!(
+        read_form(kind, empty),
+        read_form(FORM.as_bytes(), b"comment=")
+    );
+    let array = b"--B\nContent-Disposition: form-data; name=redirect_to[]\n\nx\n--B--";
+    assert_eq!(read_form(kind, array), None);
+}
+
+#[test]
+fn multipart_parts_without_a_disposition_are_skipped_and_nameless_ones_end_the_form() {
+    let kind = b"multipart/form-data; boundary=B";
+    let field = |name: &str| format!("Content-Disposition: form-data; name={name}");
+    let body = format!(
+        "--B\n{}\n\n1\n--B\nX-A: 1\n\nskipped\n--B\n{}\n\n2\n--B\n\
+         Content-Disposition: form-data\n\nends\n--B\n{}\n\n3\n--B--\n",
+        field("a"),
+        field("b"),
+        field("c")
+    );
+    assert_eq!(
+        read_form(kind, body.as_bytes()),
+        read_form(FORM.as_bytes(), b"a=1&b=2")
+    );
+}
+
+#[derive(Default)]
+struct FormHooks {
+    seen: std::sync::Mutex<Vec<(String, Vec<Value>)>>,
+    remove: bool,
+    location: Vec<u8>,
+}
+
+impl hyscribe_model::hooks::Dispatch for FormHooks {
+    fn attached(&self, hook: &str) -> bool {
+        matches!(
+            hook,
+            "comment_reply_to_unapproved_comment"
+                | "comment_id_not_found"
+                | "comment_closed"
+                | "comment_on_draft"
+                | "comment_on_trash"
+                | "comment_on_password_protected"
+                | "allow_empty_comment"
+                | "set_comment_cookies"
+                | "comment_post_redirect"
+        )
+    }
+
+    fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
+        let mut all = vec![value];
+        all.extend_from_slice(args);
+        self.action(hook, &all);
+        match hook {
+            "allow_empty_comment" => Value::Bool(true),
+            "comment_post_redirect" => Value::String(self.location.clone()),
+            _ => unreachable!(),
+        }
+    }
+
+    fn action(&self, hook: &str, args: &[Value]) {
+        self.seen.lock().unwrap().push((hook.into(), args.to_vec()));
+    }
+
+    fn core_removed(&self, hook: &str, name: &str, priority: i32) -> bool {
+        self.remove
+            && (hook, name, priority) == ("set_comment_cookies", "wp_set_comment_cookies", 10)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn submission_actions_stop_at_the_first_refusal() {
+    let _turn = crate::admin::saves::tests::turn().await;
+    let _writes = crate::admin::tests::COMMENT_ROWS.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = logged_in("wordpress", dir.path()).await;
+    let writer = Writer::open(&fixture_database(), Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut conn = connect().await;
+    for (name, action, ids) in [
+        (
+            "reply-missing",
+            "comment_reply_to_unapproved_comment",
+            vec![1, 999],
+        ),
+        ("not-found", "comment_id_not_found", vec![999]),
+        ("closed", "comment_closed", vec![2]),
+        ("draft", "comment_on_draft", vec![3]),
+        ("trash", "comment_on_trash", vec![1]),
+        ("password", "comment_on_password_protected", vec![1]),
+        ("private", "", vec![]),
+        ("invalid-email", "", vec![]),
+    ] {
+        let case = cases().into_iter().find(|case| case.name == name).unwrap();
+        let mut tx = conn.begin().await.unwrap();
+        if case.setup != "-" {
+            sqlx::query(case.setup).execute(&mut *tx).await.unwrap();
+        }
+        let hooks = Arc::new(FormHooks::default());
+        let save = post((&site, &writer), &mut tx, (case.body, ""), None);
+        let response = hyscribe_model::hooks::within(Some(hooks.clone()), save).await;
+        assert_eq!(response.status().as_u16(), php(name).0);
+        tx.rollback().await.unwrap();
+        let seen = hooks.seen.lock().unwrap();
+        if action.is_empty() {
+            assert!(seen.is_empty(), "{name}");
+        } else {
+            let args: Vec<_> = ids.into_iter().map(Value::Int).collect();
+            assert_eq!(*seen, [(action.to_string(), args)], "{name}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cookie_action_precedes_the_redirect_and_the_destination_is_checked_last() {
+    let _turn = crate::admin::saves::tests::turn().await;
+    let _writes = crate::admin::tests::COMMENT_ROWS.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, login) = logged_in("wordpress", dir.path()).await;
+    let writer = Writer::open(&fixture_database(), Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut conn = connect().await;
+    for (user, consent, remove, location) in [
+        (0, false, true, "https://other.example/".to_string()),
+        (0, true, false, "/thanks here".into()),
+        (1, true, false, "x".repeat(8193)),
+    ] {
+        let hooks = Arc::new(FormHooks {
+            remove,
+            location: location.into_bytes(),
+            ..FormHooks::default()
+        });
+        let mut tx = conn.begin().await.unwrap();
+        let mut body = "comment_post_ID=1&author=O%27Neil&email=o%40example.test&redirect_to=/done"
+            .to_string();
+        if consent {
+            body.push_str("&wp-comment-cookies-consent=0&comment=It%27s+here");
+        }
+        let cookie = if user == 0 { "" } else { &login };
+        let save = post((&site, &writer), &mut tx, (&body, cookie), None);
+        let response = hyscribe_model::hooks::within(Some(hooks.clone()), save).await;
+        let (id, hash) = last_comment(&mut tx).await;
+        tx.rollback().await.unwrap();
+        assert_eq!(response.status(), StatusCode::FOUND);
+        let headers = response.headers();
+        assert_eq!(
+            headers.contains_key(header::SET_COOKIE),
+            user == 0 && !remove
+        );
+        let to = headers[header::LOCATION].to_str().unwrap();
+        let original = format!("/done#comment-{id}");
+        if remove {
+            assert!(to.ends_with("/hs-admin/"), "{to}");
+        } else if user == 0 {
+            assert_eq!(to, "/thanks%20here");
+        } else {
+            assert_eq!(to, original);
+        }
+        let seen = hooks.seen.lock().unwrap();
+        let names: Vec<_> = seen.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "allow_empty_comment",
+                "set_comment_cookies",
+                "comment_post_redirect"
+            ]
+        );
+        let data = &seen[0].1[1];
+        assert_eq!(seen[0].1[0], Value::Bool(false));
+        assert_eq!(
+            keys(data),
+            [
+                "comment_post_ID",
+                "comment_author",
+                "comment_author_url",
+                "comment_content",
+                "comment_type",
+                "comment_parent",
+                "user_id"
+            ]
+        );
+        assert_eq!(data.get_str("user_id"), Some(&Value::Int(user)));
+        if user == 0 {
+            assert_eq!(text_of(field(data, "comment_author")), "O'Neil");
+        }
+        assert_eq!(
+            text_of(field(data, "comment_content")),
+            if consent { "It's here" } else { "" }
+        );
+        let [comment, account, agreed] = &seen[1].1[..] else {
+            panic!()
+        };
+        assert_eq!(agreed, &Value::Bool(consent));
+        let Value::Object { class, properties } = account else {
+            panic!()
+        };
+        assert_eq!(class, b"WP_User");
+        assert_eq!(
+            hyscribe_phpser::lookup(properties, "ID"),
+            Some(&Value::Int(user))
+        );
+        let Some(Value::Object {
+            properties: row, ..
+        }) = hyscribe_phpser::lookup(properties, "data")
+        else {
+            panic!()
+        };
+        assert_eq!(
+            hyscribe_phpser::lookup(row, "user_login").is_some(),
+            user != 0,
+            "a signed in account is read, not named by its ID alone"
+        );
+        let Value::Object { class, properties } = comment else {
+            panic!()
+        };
+        assert_eq!(class, b"WP_Comment");
+        assert_eq!(
+            hyscribe_phpser::lookup(properties, "comment_author_email"),
+            None
+        );
+        assert_eq!(
+            hyscribe_phpser::lookup(properties, "comment_author_IP"),
+            None
+        );
+        assert_eq!(seen[2].1[1], *comment);
+        let given = if consent {
+            original
+        } else {
+            format!("/done?unapproved={id}&moderation-hash={hash}#comment-{id}")
+        };
+        assert_eq!(text_of(&seen[2].1[0]), given);
+    }
+}
+
+#[tokio::test]
+async fn comment_extensions_read_the_same_multipart_fields() {
+    let site = crate::tests::oracle_site().await;
+    let kind = "multipart/form-data; boundary=B";
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
+    let body = axum::body::Bytes::from_static(
+        b"--B\nContent-Disposition: form-data; name=comment\n\nhello\n--B\nNo name\n\nignored\n--B--\n",
+    );
+    let read = |uri| crate::extensions::superglobals(&site, (&headers, &body, None), (uri, true));
+    let (held, uploads) = read("/sub/wp-comments-post.php?x=y");
+    assert!(uploads.is_empty());
+    assert_eq!(held.post, read_form(kind.as_bytes(), &body).unwrap());
+    assert_eq!(
+        held.post,
+        read_form(FORM.as_bytes(), b"comment=hello").unwrap()
+    );
+    assert_eq!(read("/other").0.post, Value::Array(Vec::new()));
+}
+
+#[test]
+fn duplicate_and_flood_messages_keep_only_allowed_markup() {
+    use hyscribe_write::comments::Refused;
+    let message = "<strong>Stop</strong><script>x</script>";
+    let clean = "<strong>Stop</strong>".to_string();
+    assert_eq!(
+        submit::refusal(Refused::DuplicateMessage(message.into())),
+        (409, clean.clone())
+    );
+    assert_eq!(
+        submit::refusal(Refused::FloodMessage(message.into())),
+        (429, clean)
+    );
+}

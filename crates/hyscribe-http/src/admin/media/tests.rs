@@ -848,3 +848,67 @@ async fn image_previews_match_php() {
     }
     assert_eq!(compared, 16);
 }
+
+struct Choose(Value);
+
+impl hyscribe_model::hooks::Dispatch for Choose {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "image_size_names_choose"
+    }
+
+    fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
+        assert_eq!(hook, "image_size_names_choose");
+        assert!(args.is_empty());
+        assert_eq!(
+            json_encode(&value).unwrap(),
+            br#"{"thumbnail":"Thumbnail","medium":"Medium","large":"Large","full":"Full Size"}"#
+        );
+        self.0.clone()
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {
+        unreachable!()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_media_dialog_uses_the_filtered_keys_then_adds_full() {
+    use hyscribe_model::hooks::{Dispatch, scoped};
+
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = loaded().await;
+    let (site, _) = site(&db, dir.path(), false).await;
+    tokio::task::block_in_place(|| {
+        let reads =
+            crate::login::LoginReads::new(&site, tokio::runtime::Handle::current(), crate::now());
+        let user = reads.reads.wait(site.db.user(1)).unwrap();
+        let admin = super::Admin::reading(&reads, &site, user);
+        let post = admin.full_post(801).unwrap();
+        let sizes = |answer| {
+            let dispatch: Arc<dyn Dispatch> = Arc::new(Choose(answer));
+            let data = scoped(&dispatch, || super::prepare_for_js(&admin, &post));
+            assert_eq!(data.get_str("author"), Some(&Value::String(b"2".to_vec())));
+            let entries = data.get_str("sizes").unwrap().as_array().unwrap();
+            entries
+                .iter()
+                .map(|(key, _)| String::from_utf8(key.to_php_string()).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let choice = |names: &[&str]| {
+            Value::Array(
+                names
+                    .iter()
+                    .map(|name| (Key::String((*name).into()), Value::Null))
+                    .collect(),
+            )
+        };
+        let names = choice(&["full", "medium_large", "missing", "thumbnail"]);
+        assert_eq!(sizes(names), ["medium_large", "thumbnail", "full"]);
+        assert_eq!(sizes(choice(&[])), ["full"]);
+        let defaults = ["thumbnail", "medium", "large", "full"];
+        assert_eq!(sizes(Value::Bool(false)), defaults);
+        assert_eq!(sizes(choice(&[&"x".repeat(65)])), defaults);
+        assert_eq!(sizes(choice(&["large"; 37])), defaults);
+    });
+}

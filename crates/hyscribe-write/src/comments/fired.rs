@@ -17,6 +17,11 @@ pub fn wp_comment(id: u64, row: &CommentFields) -> Value {
     }
 }
 
+/// The saved comment given to the cookie and redirect hooks.
+pub fn public_comment(id: u64, row: &CommentFields) -> Value {
+    crate::actions::withheld(wp_comment(id, row), false)
+}
+
 /// `WP_Comment`'s public properties of a row, in their order.
 fn properties(id: u64, row: &CommentFields) -> Vec<(Key, Value)> {
     let text = |text: &[u8]| Value::String(text.to_vec());
@@ -99,6 +104,36 @@ pub(super) fn given(comment: &NewComment, added: Vec<(Key, Value)>) -> Value {
     data.retain(|(key, _)| *key != Key::String(b"comment_author_email".to_vec()));
     data.extend(added);
     Value::Array(data)
+}
+
+/// The REST controller passes unslashed fields and adds no legacy user_ID.
+pub(super) fn rest_data(comment: &NewComment) -> Value {
+    let text = |bytes: &[u8]| Value::String(bytes.to_vec());
+    let mut data = vec![
+        ("comment_content", text(&comment.content)),
+        ("comment_post_ID", Value::Int(comment.post_id.cast_signed())),
+        ("comment_parent", Value::Int(comment.parent.cast_signed())),
+        ("comment_author_IP", text(&comment.author_ip)),
+        ("comment_agent", text(&comment.agent)),
+    ];
+    let gmt = comment.date_gmt.as_deref().unwrap_or_default();
+    let gmt = ("comment_date_gmt", text(gmt.as_bytes()));
+    let kind = ("comment_type", text(b"comment"));
+    if let Some(date) = &comment.date {
+        data.push(("comment_date", text(date.as_bytes())));
+        data.extend([gmt, kind]);
+    } else {
+        data.extend([kind, gmt]);
+    }
+    if comment.user_id != 0 {
+        data.push(("user_id", Value::Int(comment.user_id.cast_signed())));
+    }
+    data.push(("comment_author", text(&comment.author)));
+    data.push(("comment_author_url", text(&comment.author_url)));
+    let entries = data
+        .into_iter()
+        .map(|(key, value)| (Key::String(key.into()), value));
+    Value::Array(entries.collect())
 }
 
 /// The keys `wp_new_comment()` adds to `$commentdata`: the dates, then,

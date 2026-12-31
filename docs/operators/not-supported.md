@@ -54,7 +54,7 @@ Where an extension adds a check to these forms it differs from PHP's in a few pl
 
 Posting a comment works in primary mode, with comment paging on or off, from a URL-encoded or a `multipart/form-data` body, and the commenter cookies (`comment_author_*`) fill the comment form and show a visitor their own held comments, as WordPress does. These answer 501:
 
-- A multipart body whose parts HyScribe's reader cannot take
+- A multipart body of which no part can be taken (a boundary with nothing complete after it); line feeds alone, a last part with no closing boundary and a part with no `Content-Disposition` are read as PHP reads them
 - A `redirect_to` sent as an array
 
 A comment refused by an extension's check is not a 501: it shows the page core's own refusals show, titled "Comment Submission Failure", whatever title the extension gives.

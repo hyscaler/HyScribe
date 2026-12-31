@@ -2394,6 +2394,30 @@ fn comes_to(
     (plan.map(|plan| plan.write), served.status, text_of(&served))
 }
 
+/// A duplicate or flood message an extension filtered answers with it,
+/// under the status PHP gives each: 409 and 400.
+#[test]
+fn a_filtered_duplicate_or_flood_message_is_the_answer() {
+    let site = noted();
+    let asked = Asked::new(
+        "administrator",
+        "POST",
+        "/wp/v2/comments",
+        r#"{"post":1,"content":"x"}"#,
+    );
+    for (code, status) in [("comment_duplicate", 409), ("comment_flood", 400)] {
+        let outcome = Outcome::Failed(code, "Slow <b>down</b>".into(), status);
+        let (plan, served) = on(&site, &asked, outcome);
+        assert!(plan.is_some());
+        assert_eq!(served.status, status);
+        let body = text_of(&served);
+        assert!(
+            body.contains(code) && body.contains("Slow <b>down<\\/b>"),
+            "{body}"
+        );
+    }
+}
+
 /// A comment is refused as `create_item()` refuses it, in PHP's order, and
 /// planned for an editor, who moderates without managing options.
 #[test]

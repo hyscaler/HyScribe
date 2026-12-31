@@ -8,7 +8,9 @@
 
 #![no_main]
 
-use hyscribe_http::fuzzing::{disposition_filename, multipart_boundary, multipart_form};
+use hyscribe_http::fuzzing::{
+    disposition_filename, multipart_boundary, multipart_comment_form, multipart_form,
+};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -16,6 +18,7 @@ fuzz_target!(|data: &[u8]| {
     let (kind, body) = data.split_at(split);
     let _ = disposition_filename(data);
     let boundary = multipart_boundary(kind).unwrap_or(b"fuzz");
+    let _ = multipart_comment_form(body, boundary);
     if let Some(form) = multipart_form(body, boundary) {
         assert!(form.files.iter().filter(|file| !file.path.is_empty()).count() <= 20);
         for file in &form.files {

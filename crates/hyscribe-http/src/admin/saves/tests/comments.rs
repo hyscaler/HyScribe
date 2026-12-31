@@ -695,3 +695,54 @@ async fn a_moderation_shows_to_the_next_read() {
     let (was, now) = hyscribe_testkit::cache::through(&saves.db, approved, unapprove).await;
     assert_eq!((was.as_deref(), now.as_deref()), (Some("1"), Some("0")));
 }
+
+struct ReplyChecks;
+
+impl hyscribe_model::hooks::Dispatch for ReplyChecks {
+    fn attached(&self, hook: &str) -> bool {
+        matches!(
+            hook,
+            "wp_is_comment_flood" | "comment_flood_message" | "allow_empty_comment"
+        )
+    }
+
+    fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
+        match hook {
+            "wp_is_comment_flood" => {
+                assert_eq!(value, Value::Bool(false));
+                assert_eq!(args.len(), 4);
+                assert_eq!(args[1], Value::String(Vec::new()));
+                assert_eq!(args[3], Value::Bool(false));
+                Value::Bool(true)
+            }
+            "comment_flood_message" => {
+                assert!(args.is_empty());
+                Value::String(b"<script>no</script><strong>Wait</strong>".to_vec())
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {
+        unreachable!()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_passes_false_for_wp_error_and_filters_the_refusal() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let site = oracle_site().await;
+    let reads = LoginReads::new(&site, Handle::current(), 0);
+    let admin = admin(&site, &reads);
+    let mut write = writer.begin().await.unwrap();
+    let post = fields("comment_post_ID=1&comment_ID=1&content=Reply");
+    let asked = asked("/hs-admin/admin-ajax", &[], &post);
+    let reply = super::super::comments::reply(&mut write, &asked, &admin);
+    let result = hyscribe_model::hooks::within(Some(std::sync::Arc::new(ReplyChecks)), reply).await;
+    let Err(Stop::Died(Ajax::Text(message))) = result else {
+        panic!()
+    };
+    assert_eq!(message, "<strong>Wait</strong>");
+    assert_eq!(write.post_comment_ids(1).await.unwrap(), [1]);
+}

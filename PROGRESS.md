@@ -4,6 +4,7 @@ Last updated: 2026-12-31
 
 ## Current phase
 
+**Toolbar mark (2026-12-31).** The HyScribe mark in the toolbar has a menu: About HyScribe, Get Involved, and links to the site, the documentation and the issue tracker, on admin screens and on the site's pages ([ADR 0008](docs/adr/0008-hs-admin-emulates-wp-admin.md)).
 **Site Icon and Themes (2026-12-31).** Block and classic themes print the Site Icon on `wp_head`. The Themes grid and details dialog show Live Preview only with a link.
 **Personal data forms (2026-12-31).** The Export and Erase lists accept new requests, send confirmation links, retry delivery, mark requests complete and remove requests. The list shows the result of each action.
 

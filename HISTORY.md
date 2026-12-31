@@ -2,6 +2,9 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-31: A menu under the mark
+
+- The HyScribe mark in the toolbar, on admin screens and on pages of the site, opens a menu as the WordPress logo does: About HyScribe and Get Involved (for who may read), and links to the site, the documentation and the issue tracker. The mark still links to the Dashboard ([ADR 0008](docs/adr/0008-hs-admin-emulates-wp-admin.md), amendment of 2026-12-31)
 ## 2026-12-31: Fixes after v0.2.15
 
 - Front pages now show the Site Icon, including changes in a Customizer preview. The favicon redirect uses the filtered icon URL. The Themes grid and details dialog omit Live Preview when a theme has no preview link

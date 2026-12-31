@@ -710,10 +710,40 @@ impl Bar {
     }
 
     /// In place of `wp_admin_bar_wp_menu()`'s WordPress logo menu, a
-    /// HyScribe item linked to the Dashboard (ADR 0008).
+    /// HyScribe item linked to the Dashboard (ADR 0008), with About and Get
+    /// Involved for who may read, and the links of `hyscribe-external`.
     fn hyscribe_item(&mut self, site: &dyn BarSite) {
         let mark = format!("{ICON}<span class=\"screen-reader-text\">HyScribe Dashboard</span>");
-        self.add("hyscribe", "", mark, site.admin_url(""), Meta::default());
+        let meta = Meta {
+            menu_title: "About HyScribe".into(),
+            ..Meta::default()
+        };
+        self.add("hyscribe", "", mark, site.admin_url(""), meta);
+        if site.can("read") {
+            for (id, title, path) in [
+                ("about", "About HyScribe", "about.php"),
+                ("contribute", "Get Involved", "contribute.php"),
+            ] {
+                let href = site.admin_url(path);
+                self.add(id, "hyscribe", title.into(), href, Meta::default());
+            }
+        }
+        for (id, title, href) in [
+            ("hyscribe-site", "HyScribe.org", "https://hyscribe.org/"),
+            (
+                "documentation",
+                "Documentation",
+                "https://docs.hyscribe.com",
+            ),
+            (
+                "feedback",
+                "Report an Issue",
+                "https://github.com/hyscaler/HyScribe/issues",
+            ),
+        ] {
+            let node = Meta::default();
+            self.add(id, "hyscribe-external", title.into(), href.into(), node);
+        }
     }
 
     /// `WP_Admin_Bar::render()`, for `browser`, with a link to skip it when
@@ -834,6 +864,7 @@ pub fn admin_bar(site: &dyn BarSite, browser: &Browser, view: Option<BarView>) -
     }
     // wp_admin_bar_add_secondary_groups().
     bar.extensions(&mut pending, 200);
+    bar.add_group("hyscribe-external", "hyscribe", "ab-sub-secondary");
     bar.add_group("top-secondary", "", "ab-top-secondary");
     bar.extensions(&mut pending, 9991);
     bar.my_account_item(site);
@@ -943,6 +974,7 @@ pub fn front_bar(site: &dyn BarSite, browser: &Browser, page: &FrontPage) -> Str
         bar.add("edit", "", (*title).into(), href.clone(), meta);
     }
     bar.extensions(&mut pending, 200);
+    bar.add_group("hyscribe-external", "hyscribe", "ab-sub-secondary");
     bar.add_group("top-secondary", "", "ab-top-secondary");
     bar.extensions(&mut pending, 9991);
     bar.my_account_item(site);

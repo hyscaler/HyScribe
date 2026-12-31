@@ -102,21 +102,85 @@ add_action( 'admin_head', 'hyscribe_look_icon' );
 add_action( 'login_head', 'hyscribe_look_icon', 99 );
 
 // A HyScribe item with the small mark in place of the WordPress logo menu: a
-// link to the Dashboard. The mark is the icon's :before, as the admin bar's
-// stylesheet takes every icon's own background image away.
+// link to the Dashboard, with About and Get Involved where the person may
+// read, and the group of links to HyScribe's own sites. The mark is the
+// icon's :before, as the admin bar's stylesheet takes every icon's own
+// background image away.
 add_action(
 	'admin_bar_menu',
 	function ( $bar ) {
 		$bar->remove_node( 'wp-logo' );
+		// Core's items of the logo menu share ids with HyScribe's: add_node()
+		// would keep their place in the list.
+		foreach ( array( 'about', 'contribute', 'wporg', 'documentation', 'learn', 'support-forums', 'feedback' ) as $id ) {
+			$bar->remove_node( $id );
+		}
 		$bar->add_node(
 			array(
 				'id'    => 'hyscribe',
 				'title' => '<span class="ab-icon" aria-hidden="true"></span><span class="screen-reader-text">HyScribe Dashboard</span>',
 				'href'  => admin_url(),
+				'meta'  => array( 'menu_title' => 'About HyScribe' ),
+			)
+		);
+		if ( current_user_can( 'read' ) ) {
+			$bar->add_node(
+				array(
+					'parent' => 'hyscribe',
+					'id'     => 'about',
+					'title'  => 'About HyScribe',
+					'href'   => admin_url( 'about.php' ),
+				)
+			);
+			$bar->add_node(
+				array(
+					'parent' => 'hyscribe',
+					'id'     => 'contribute',
+					'title'  => 'Get Involved',
+					'href'   => admin_url( 'contribute.php' ),
+				)
+			);
+		}
+		$bar->add_node(
+			array(
+				'parent' => 'hyscribe-external',
+				'id'     => 'hyscribe-site',
+				'title'  => 'HyScribe.org',
+				'href'   => 'https://hyscribe.org/',
+			)
+		);
+		$bar->add_node(
+			array(
+				'parent' => 'hyscribe-external',
+				'id'     => 'documentation',
+				'title'  => 'Documentation',
+				'href'   => 'https://docs.hyscribe.com',
+			)
+		);
+		$bar->add_node(
+			array(
+				'parent' => 'hyscribe-external',
+				'id'     => 'feedback',
+				'title'  => 'Report an Issue',
+				'href'   => 'https://github.com/hyscaler/HyScribe/issues',
 			)
 		);
 	},
 	11
+);
+// The group of the external links, where core adds its secondary groups.
+add_action(
+	'admin_bar_menu',
+	function ( $bar ) {
+		$bar->add_group(
+			array(
+				'parent' => 'hyscribe',
+				'id'     => 'hyscribe-external',
+				'meta'   => array( 'class' => 'ab-sub-secondary' ),
+			)
+		);
+	},
+	200
 );
 // No links to the screens hs-admin answers 501 for (Add Theme, the site
 // editor of a theme that does not run, a classic theme's block widgets

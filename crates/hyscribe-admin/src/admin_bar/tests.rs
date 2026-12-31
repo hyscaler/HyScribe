@@ -274,7 +274,138 @@ fn nodes_have_their_icons() {
     icon("comments", "core-admin/comment");
     icon("new-content", "core-admin/plus");
     // The WordPress logo's place keeps HyScribe's own mark.
-    assert!(bar.contains("id='wp-admin-bar-hyscribe'><a class='ab-item' role=\"menuitem\" href='https://www.example.test/hs-admin/'><span class=\"ab-icon\" aria-hidden=\"true\"></span>"));
+    assert!(bar.contains("id='wp-admin-bar-hyscribe' class=\"menupop\"><a class='ab-item' role=\"menuitem\" aria-expanded=\"false\" href='https://www.example.test/hs-admin/'><span class=\"ab-icon\" aria-hidden=\"true\"></span>"));
+}
+
+/// The HyScribe item's list, up to the site's name that follows it.
+fn mark_menu(bar: &str) -> &str {
+    let start = bar.find("id='wp-admin-bar-hyscribe'").unwrap();
+    let end = bar.find("id='wp-admin-bar-site-name'").unwrap();
+    bar.get(start..end).unwrap()
+}
+
+fn mark_item(id: &str, title: &str, href: &str) -> String {
+    format!(
+        "<li role='group' id='wp-admin-bar-{id}'><a class='ab-item' role=\"menuitem\" href='{href}'>{title}</a></li>"
+    )
+}
+
+/// The mark has a menu as the WordPress logo has: About and Get Involved in
+/// its list, the links of `hyscribe-external` in a secondary one after it,
+/// on admin screens and on the front end.
+#[test]
+fn the_mark_has_a_menu() {
+    let about = mark_item(
+        "about",
+        "About HyScribe",
+        &format!("https://www.example.test/hs-admin/{}", link("about.php")),
+    );
+    let contribute = mark_item(
+        "contribute",
+        "Get Involved",
+        &format!(
+            "https://www.example.test/hs-admin/{}",
+            link("contribute.php")
+        ),
+    );
+    let external = [
+        mark_item("hyscribe-site", "HyScribe.org", "https://hyscribe.org/"),
+        mark_item(
+            "documentation",
+            "Documentation",
+            "https://docs.hyscribe.com",
+        ),
+        mark_item(
+            "feedback",
+            "Report an Issue",
+            "https://github.com/hyscaler/HyScribe/issues",
+        ),
+    ]
+    .concat();
+    let expected = format!(
+        "<div class=\"ab-sub-wrapper\"><ul role='menu' aria-label='About HyScribe' id='wp-admin-bar-hyscribe-default' class=\"ab-submenu\">{about}{contribute}</ul><ul role='menu' aria-label='About HyScribe' id='wp-admin-bar-hyscribe-external' class=\"ab-sub-secondary ab-submenu\">{external}</ul></div></li>"
+    );
+    let page = FrontPage {
+        theme: PageTheme::Block("theme//index"),
+        edit: None,
+        url: b"https://www.example.test/",
+    };
+    let bars = [
+        admin_bar(&fake(), &agent(b""), None),
+        front_bar(&fake(), &agent(b""), &page),
+    ];
+    for bar in &bars {
+        let menu = mark_menu(bar);
+        assert!(menu.contains("<span class=\"screen-reader-text\">HyScribe Dashboard</span></a>"));
+        assert!(menu.contains(&expected), "{menu}");
+    }
+}
+
+/// Without `read` the mark keeps its link and its external links, and has
+/// no About or Get Involved.
+#[test]
+fn the_marks_screens_need_read() {
+    let site = Fake {
+        read: false,
+        ..fake()
+    };
+    let page = FrontPage {
+        theme: PageTheme::Block("theme//index"),
+        edit: None,
+        url: b"https://www.example.test/",
+    };
+    let bars = [
+        admin_bar(&site, &agent(b""), None),
+        front_bar(&site, &agent(b""), &page),
+    ];
+    for bar in &bars {
+        let menu = mark_menu(bar);
+        assert!(menu.contains("href='https://www.example.test/hs-admin/'>"));
+        assert!(!menu.contains("wp-admin-bar-about") && !menu.contains("wp-admin-bar-contribute"));
+        assert!(!menu.contains("wp-admin-bar-hyscribe-default"));
+        assert!(menu.contains("id='wp-admin-bar-hyscribe-external'"));
+        assert!(menu.contains("id='wp-admin-bar-feedback'"));
+    }
+}
+
+/// An extension's items under `hyscribe` or `hyscribe-external` are in those
+/// lists, before core's of the same list when they run before it.
+#[test]
+fn extensions_add_to_the_marks_menu() {
+    let node = |id: &str, parent: &str, priority: i32| ExtNode {
+        id: id.into(),
+        parent: parent.into(),
+        title: format!("T {id}"),
+        href: format!("/{id}/"),
+        priority,
+        class: String::new(),
+    };
+    let site = Fake {
+        nodes: vec![
+            node("early", "hyscribe", 0),
+            node("late", "hyscribe", 100),
+            node("elsewhere", "hyscribe-external", 100),
+        ],
+        ..fake()
+    };
+    let page = FrontPage {
+        theme: PageTheme::Block("theme//index"),
+        edit: None,
+        url: b"https://www.example.test/",
+    };
+    let bars = [
+        admin_bar(&site, &agent(b""), None),
+        front_bar(&site, &agent(b""), &page),
+    ];
+    for bar in &bars {
+        let menu = mark_menu(bar);
+        let at = |id: &str| menu.find(&format!("id='wp-admin-bar-{id}'")).unwrap();
+        assert!(at("early") < at("about") && at("about") < at("late"));
+        assert!(
+            at("late") < at("hyscribe-external") && at("hyscribe-external") < at("hyscribe-site")
+        );
+        assert!(at("hyscribe-site") < at("feedback") && at("feedback") < at("elsewhere"));
+    }
 }
 
 fn agent(user_agent: &[u8]) -> Browser<'_> {

@@ -286,6 +286,11 @@ pub fn extension_notices(errors: &[(String, String, String, String)]) -> String 
 /// the notices it kept. Only read here: the page view's writes delete
 /// them in primary mode, as PHP does.
 pub fn options_head(site: &dyn PostsSite, errors: &str, uri: &str) -> String {
+    format!("{errors}{}", notices(&saved_errors(site, uri)))
+}
+
+/// The unexpired `settings_errors` entries, before PHP filters by setting.
+pub fn saved_errors(site: &dyn PostsSite, uri: &str) -> Vec<(Key, Value)> {
     let query = uri.split_once('?').map_or("", |(_, query)| query);
     let args = hyscribe_phpser::parse_str(query.as_bytes());
     let updated = args
@@ -300,7 +305,7 @@ pub fn options_head(site: &dyn PostsSite, errors: &str, uri: &str) -> String {
         hyscribe_phpser::Maybe::Value(Value::Array(kept)) => kept,
         _ => Vec::new(),
     });
-    format!("{errors}{}", notices(&kept.unwrap_or_default()))
+    kept.unwrap_or_default()
 }
 
 /// What a Settings screen adds to the frame.

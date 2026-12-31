@@ -3927,29 +3927,89 @@ fn unviewed(php: &str) -> String {
     php.replacen(view, "</span>", 1)
 }
 
-/// An extension's page takes `settings-updated` beside `page` only under
-/// Settings, where a save sends it back; elsewhere the extra argument
-/// leaves the page to the screen, as `admin.php` does.
+/// A save's notice belongs to the extension that registered its group, and
+/// to no other extension's page.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_save_s_notice_belongs_to_the_extension_of_its_group() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    hyscribe_testkit::writes::run_sql(&db, TEST_PLUGIN_ACTIVE.to_string())
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = logged_in(&db.name, dir.path()).await;
+    let site = with_test_extension(site, dir.path());
+    let request = &site.running.as_ref().unwrap().request;
+    let group = b"hyscribe_test".to_vec();
+    let owners = request.group_owners(&group);
+    assert!(!owners.is_empty());
+    let place = request.index(&owners[0]).unwrap();
+    let saved = |group: &[u8], owners: Vec<String>| SettingsReturn {
+        user: 1,
+        until: 0,
+        group: group.to_vec(),
+        owners,
+        errors: Vec::new(),
+    };
+    assert!(saved(&group, owners.clone()).owns(request, place));
+    assert!(!saved(&group, owners.clone()).owns(request, place + 1));
+    assert!(!saved(&group, vec!["other".into()]).owns(request, place));
+    assert!(!saved(b"hyscribe_other", owners).owns(request, place));
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+}
+
+/// A save's notice is read within 30 seconds of it, not after.
 #[test]
-fn only_settings_pages_take_settings_updated() {
-    let query = "page=ext&settings-updated=true";
-    assert_eq!(
-        page_argument("options-general", query).as_deref(),
-        Some("ext")
-    );
-    assert_eq!(page_argument("admin", query), None);
-    assert_eq!(page_argument("tools", query), None);
-    assert_eq!(page_argument("admin", "page=ext").as_deref(), Some("ext"));
-    // Any other argument is the page's own to read.
-    let query = "page=ext&tab=general&list%5B%5D=1";
-    assert_eq!(page_argument("admin", query).as_deref(), Some("ext"));
-    assert_eq!(
-        page_argument("tools", "tab=general&page=ext").as_deref(),
-        Some("ext")
-    );
+fn a_save_s_notice_goes_stale() {
+    let saved = SettingsReturn {
+        user: 1,
+        until: 100,
+        group: Vec::new(),
+        owners: Vec::new(),
+        errors: Vec::new(),
+    };
+    assert!(saved.fresh(99));
+    assert!(saved.fresh(100));
+    assert!(!saved.fresh(101));
+}
+
+#[test]
+fn a_replaced_transient_is_not_the_saved_group_s_notice() {
+    let saved = SettingsReturn {
+        user: 1,
+        until: 30,
+        group: b"shop".to_vec(),
+        owners: vec!["shop".into()],
+        errors: vec![Value::Int(1)],
+    };
+    assert!(saved.matches(&[(Key::Int(0), Value::Int(1))]));
+    assert!(!saved.matches(&[(Key::Int(0), Value::Int(2))]));
+    assert!(!saved.matches(&[]));
+}
+
+/// `page` names an extension's page, and any other argument, a
+/// `settings-updated` too, is the page's own to read.
+#[test]
+fn a_page_is_asked_with_any_other_argument() {
+    for query in [
+        "page=ext",
+        "page=ext&settings-updated=true",
+        "page=ext&tab=general&list%5B%5D=1",
+        "tab=general&page=ext",
+    ] {
+        assert_eq!(page_argument(query).as_deref(), Some("ext"), "{query}");
+    }
     // No page, one that is a list, or one that is not text, is no page.
     for query in ["tab=general", "page%5B%5D=ext", "page=%FF"] {
-        assert_eq!(page_argument("admin", query), None, "{query}");
+        assert_eq!(page_argument(query), None, "{query}");
     }
 }
 

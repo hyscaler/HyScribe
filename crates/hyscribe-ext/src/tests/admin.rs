@@ -73,6 +73,37 @@ fn pages_and_settings_are_registered_in_init() -> Result<(), Fault> {
 }
 
 #[test]
+fn saved_notices_follow_the_group_and_the_page_owner() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    assert_eq!(request.group_owners(b"hyscribe_test"), ["ext"]);
+    assert!(request.group_owners(b"other").is_empty());
+    let error = (
+        "general".to_string(),
+        "settings_updated".to_string(),
+        "Settings saved.".to_string(),
+        "success".to_string(),
+    );
+    let entry = Value::Array(vec![
+        (Key::String(b"setting".to_vec()), text("general")),
+        (Key::String(b"code".to_vec()), text("settings_updated")),
+        (Key::String(b"message".to_vec()), text("Settings saved.")),
+        (Key::String(b"type".to_vec()), text("success")),
+    ]);
+    request.returned_errors(0, &[entry]);
+    assert!(request.0.settings_errors(1, "").is_empty());
+    assert!(!request.read_returned_errors());
+    assert!(request.0.settings_errors(0, "ext_title").is_empty());
+    assert!(request.read_returned_errors());
+    assert_eq!(
+        request.0.settings_errors(0, "general"),
+        std::slice::from_ref(&error)
+    );
+    assert_eq!(request.0.settings_errors(0, ""), [error]);
+    Ok(())
+}
+
+#[test]
 fn a_page_prints_what_its_callback_answers() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let site = TestSite::new();

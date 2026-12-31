@@ -341,7 +341,7 @@ async fn widgets_retrieved(
 pub(super) fn viewed(
     admin: &mut Admin,
     writer: &Writer,
-    view: View,
+    mut view: View,
     render: &dyn Fn(&Admin) -> Response,
 ) -> Response {
     let handle = Handle::current();
@@ -402,6 +402,9 @@ pub(super) fn viewed(
     };
     admin.draft = drafted.as_ref().and_then(|(_, id)| *id);
     let response = render(admin);
+    if let Some(running) = &admin.site.running {
+        view.settings |= running.request.read_returned_errors();
+    }
     let page = response.status() == StatusCode::OK;
     let kept = page || response.status() == StatusCode::FOUND && view.synced.mode.is_some();
     // Only a page, or `?mode=`'s redirect, is kept.

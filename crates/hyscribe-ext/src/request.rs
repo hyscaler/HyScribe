@@ -248,6 +248,7 @@ pub(crate) struct Shared {
     rendering: AtomicBool,
     /// `$wp_settings_errors`: each extension's own entries, by its place.
     settings_errors: Mutex<Vec<(usize, SettingsError)>>,
+    returned: Mutex<ReturnedErrors>,
     /// The main query while its hooks run (ADR 0033).
     pub(crate) main_query: Mutex<Option<MainQuery>>,
     /// The conditions the main queries of the request took so far.
@@ -269,6 +270,15 @@ pub(crate) struct Shared {
 /// An `add_settings_error()` entry: the setting, the code, the message and
 /// the type.
 pub(crate) type SettingsError = (String, String, String, String);
+
+/// Notices from `options.php` are separate from the quota for errors
+/// the extension itself adds on this request.
+#[derive(Default)]
+struct ReturnedErrors {
+    owner: Option<usize>,
+    errors: Vec<SettingsError>,
+    read: bool,
+}
 
 /// The most bytes one request may write to the files its extensions keep.
 const MAX_WRITTEN: u64 = 16 << 20;
@@ -367,6 +377,7 @@ impl Request {
             core_removed: Mutex::default(),
             rendering: AtomicBool::new(false),
             settings_errors: Mutex::default(),
+            returned: Mutex::default(),
             main_query: Mutex::default(),
             main_conditions: Arc::default(),
             nonce_passed: AtomicBool::new(false),
@@ -1007,6 +1018,44 @@ impl Request {
         printed
     }
 
+    /// The plugins that registered a setting in `group`. Their places in
+    /// the active list may change between a save and the return to a page.
+    pub fn group_owners(&self, group: &[u8]) -> Vec<String> {
+        self.0
+            .extensions
+            .list
+            .iter()
+            .filter(|ext| ext.settings().iter().any(|s| s.group.as_bytes() == group))
+            .map(|ext| ext.slug().to_string())
+            .collect()
+    }
+
+    /// The saved group's notices for the page of its owner `ext`.
+    pub fn returned_errors(&self, ext: usize, errors: &[Value]) {
+        let entries = errors.iter().map(|error| {
+            let field = |name| {
+                let value = error.get_str(name).map(Value::to_php_string);
+                String::from_utf8_lossy(&value.unwrap_or_default()).into_owned()
+            };
+            (
+                field("setting"),
+                field("code"),
+                field("message"),
+                field("type"),
+            )
+        });
+        *lock(&self.0.returned) = ReturnedErrors {
+            owner: Some(ext),
+            errors: entries.collect(),
+            read: false,
+        };
+    }
+
+    /// PHP deletes the transient on the first call to `get_settings_errors()`.
+    pub fn read_returned_errors(&self) -> bool {
+        lock(&self.0.returned).read
+    }
+
     /// The active extensions' settings (`register_setting()`), in load
     /// order, then in the order registered.
     pub fn settings(&self) -> Vec<Setting> {
@@ -1353,8 +1402,16 @@ impl Shared {
     pub(crate) fn settings_errors(&self, me: usize, setting: &str) -> Vec<SettingsError> {
         let errors = lock(&self.settings_errors);
         let own = errors.iter().filter(|(at, _)| *at == me);
-        let named = own.filter(|(_, error)| setting.is_empty() || error.0 == setting);
-        named.map(|(_, error)| error.clone()).collect()
+        let mut returned = lock(&self.returned);
+        let saved = if returned.owner == Some(me) {
+            returned.read = true;
+            returned.errors.as_slice()
+        } else {
+            &[]
+        };
+        let all = own.map(|(_, error)| error).chain(saved);
+        let named = all.filter(|error| setting.is_empty() || error.0 == setting);
+        named.cloned().collect()
     }
 
     /// Marks the answer as one visitor's ([`Sending::personal`]).

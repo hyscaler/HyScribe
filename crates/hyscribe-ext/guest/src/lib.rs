@@ -6316,12 +6316,17 @@ fn top_page(_: Vec<Value>) -> Answer {
     ))
 }
 
-/// Its submenu page.
+/// Its submenu page, which in the `notices` state prints the notices an
+/// `options.php` save left, as a page outside Settings must.
 fn sub_page(_: Vec<Value>) -> Answer {
-    text(
-        "<div class=\"wrap\"><h1>HyScribe Test Tools</h1><p id=\"ext-sub\">ext-sub</p></div>"
-            .into(),
-    )
+    let notices = match switched().as_deref() {
+        Some("notices") => admin::settings_errors(""),
+        _ => Vec::new(),
+    };
+    let notices = String::from_utf8_lossy(&notices);
+    text(format!(
+        "<div class=\"wrap\"><h1>HyScribe Test Tools</h1><p id=\"ext-sub\">ext-sub</p>{notices}</div>"
+    ))
 }
 
 /// The settings page under Settings: a form of the settings API, as the

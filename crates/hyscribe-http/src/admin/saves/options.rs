@@ -427,6 +427,19 @@ pub(super) fn update<'a>(
         if errors.0.is_empty() {
             errors.add("general", "settings_updated", "Settings saved.", "success");
         }
+        if let Some(running) = site.running() {
+            let owners = running.request.group_owners(&page);
+            if !owners.is_empty() {
+                let saved = crate::admin::SettingsReturn {
+                    user: asked.user,
+                    until: asked.now + 30,
+                    group: page,
+                    owners,
+                    errors: errors.0.clone(),
+                };
+                *crate::extensions::lock(&running.fields.saved) = Some(std::sync::Arc::new(saved));
+            }
+        }
         errors.keep(write).await?;
         let home = home_url(write).await?;
         let host = hyscribe_kses::url_host(home.as_bytes()).unwrap_or_default();

@@ -2219,7 +2219,11 @@ add_action(
 			'manage_options',
 			'hyscribe-test-sub',
 			function () {
-				echo '<div class="wrap"><h1>HyScribe Test Tools</h1><p id="ext-sub">ext-sub</p></div>';
+				echo '<div class="wrap"><h1>HyScribe Test Tools</h1><p id="ext-sub">ext-sub</p>';
+				if ( 'notices' === get_option( 'ext_hooks' ) ) {
+					settings_errors();
+				}
+				echo '</div>';
 			}
 		);
 		add_options_page(

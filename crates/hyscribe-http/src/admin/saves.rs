@@ -80,6 +80,10 @@ pub(crate) trait Acting: ActionSite {
     fn user_can(&self, user: u64, cap: &str) -> bool;
     /// `wp_create_nonce( $action )` for the current user.
     fn create_nonce(&self, action: &str) -> String;
+    /// The extensions' request, where the site has extensions.
+    fn running(&self) -> Option<&crate::extensions::Running> {
+        None
+    }
     /// The capability constants of the configuration.
     fn constants(&self) -> Constants;
     /// The configured `SECRET_KEY` where `wp_salt()` takes it.
@@ -157,6 +161,9 @@ pub(super) trait Mailed {
 }
 
 impl Acting for Admin<'_> {
+    fn running(&self) -> Option<&crate::extensions::Running> {
+        self.site.running.as_ref()
+    }
     fn form_renders(&self) -> bool {
         self.form_shown
     }

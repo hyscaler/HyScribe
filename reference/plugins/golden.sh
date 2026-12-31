@@ -122,6 +122,7 @@ state() {
     x26vars) active="a:1:{i:0;s:31:\"$file\";}" hooks=vars ;;
     x28admin) active="a:1:{i:0;s:31:\"$file\";}" hooks=admin ;;
     x29die | x29die-plain | x29redirect | x29away) active="a:1:{i:0;s:31:\"$file\";}" hooks=${1#x29} ;;
+    xnotice) active="a:1:{i:0;s:31:\"$file\";}" hooks=notices ;;
     x31forms) active="a:1:{i:0;s:31:\"$file\";}" hooks=forms ;;
     x31media) active="a:1:{i:0;s:31:\"$file\";}" title="Hello World" hooks=media ;;
     x31mediapost) active="a:1:{i:0;s:31:\"$file\";}" title="Hello World" hooks=media-post ;;
@@ -279,6 +280,23 @@ for asked in x30save:administrator:hyscribe_test x30editor:editor:hyscribe_test 
   fi
   sql < "$OPTIONS"
 done
+# A page that is not under Settings, saved through options.php: the page is
+# served with settings-updated and its callback's settings_errors() prints the
+# notice once.
+state xnotice
+page="admin.php?page=hyscribe-test-sub"
+back="/wp-admin/$page&settings-updated=true"
+status=$(curl -s -D "$TMP.h" -o "$TMP" -w '%{http_code}' -b hyscribe_role=administrator \
+  --data-raw "option_page=hyscribe_test&action=update&_wpnonce=$(nonce hyscribe_test-options)&_wp_http_referer=%2Fwp-admin%2Fadmin.php%3Fpage%3Dhyscribe-test-sub&ext_title=Hello" "$BASE/wp-admin/options.php")
+[ "$status" = 302 ]
+grep -Fiq "Location: $back" "$TMP.h"
+status=$(curl -s -o "$TMP" -w '%{http_code}' -b hyscribe_role=administrator "$BASE$back")
+[ "$status" = 200 ]
+[ "$(grep -Fc '<strong>Settings saved.</strong>' "$TMP")" = 1 ]
+status=$(curl -s -o "$TMP" -w '%{http_code}' -b hyscribe_role=administrator "$BASE$back")
+[ "$status" = 200 ]
+if grep -Fq '<strong>Settings saved.</strong>' "$TMP"; then exit 1; fi
+sql < "$OPTIONS"
 # Forms posted to the extension's own page (SDK 0.9, x31forms): the page
 # read and posted as urlencoded and multipart forms, its own nonce and
 # capability, the note saved with a settings notice and the redirect back

@@ -2543,6 +2543,83 @@ async fn the_extension_s_settings_save_as_php() {
     assert_eq!(seen, 5);
 }
 
+/// A settings group saved through `options.php` from an extension's page
+/// that is not under Settings (`reference/plugins/golden.sh`, `xnotice`):
+/// the page is served with `settings-updated`, prints the notice only where
+/// its callback calls `settings_errors()`, and only once, and a page asked
+/// with `settings-updated` before any save has none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_outside_settings_shows_the_notice_of_a_save() {
+    use crate::admin::tests::{SAVES, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let mut write = writer.begin().await.unwrap();
+    let hooks = Value::String(b"notices".to_vec());
+    update_option(&mut write, "ext_hooks", &hooks, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    // The notice as PHP prints it on the settings page after the same save.
+    let golden = include_str!("../../../../tests/golden/extension-admin.tsv");
+    let saved = golden
+        .lines()
+        .find(|line| line.starts_with("x30saved\t"))
+        .unwrap();
+    let html = hyscribe_testkit::unhex(saved.split('\t').nth(4).unwrap());
+    let html = String::from_utf8(html).unwrap();
+    let (before, after) = html
+        .split_once("id=\"setting-error-settings_updated\"")
+        .unwrap();
+    let (_, opening) = before.rsplit_once("<div").unwrap();
+    let (text, _) = after.split_once("</div>").unwrap();
+    let notice = format!("<div{opening}id=\"setting-error-settings_updated\"{text}</div>");
+    let tools = "/hs-admin/admin?page=hyscribe-test-sub";
+    let back = format!("{tools}&settings-updated=true");
+    let bare = page_of(live(&site, &back, &cookies).await).await;
+    assert!(bare.contains("id=\"ext-sub\""), "{bare}");
+    assert!(!bare.contains("Settings saved."));
+    let given = session_nonce(&site, &cookies, "hyscribe_test-options").await;
+    let body = format!(
+        "option_page=hyscribe_test&action=update&_wpnonce={given}&_wp_http_referer=%2Fhs-admin%2Fadmin%3Fpage%3Dhyscribe-test-sub&ext_title=Hello"
+    );
+    let response = posted(&site, "/hs-admin/options", &cookies, body).await;
+    assert_eq!(response.status(), 302);
+    let to = response.headers()[axum::http::header::LOCATION]
+        .to_str()
+        .unwrap();
+    assert!(to.ends_with(&back), "{to}");
+    let page = page_of(live(&site, &back, &cookies).await).await;
+    assert!(page.contains(&format!("<p id=\"ext-sub\">ext-sub</p>{notice}")));
+    assert_eq!(page.matches("Settings saved.").count(), 1);
+    let again = page_of(live(&site, &back, &cookies).await).await;
+    assert!(!again.contains("Settings saved."));
+    // Another page of the plugin, or one that prints no notices, shows none.
+    let top = "/hs-admin/admin?page=hyscribe-test-top&settings-updated=true";
+    let page = page_of(live(&site, top, &cookies).await).await;
+    assert!(page.contains("id=\"ext-top\""));
+    assert!(!page.contains("Settings saved."));
+}
+
 /// Forms posted to the test extension's top page (`x31` of
 /// `reference/plugins/golden.sh`, `ext_hooks` forms), as the plugin it
 /// stands in for serves them: the page's `$_GET`, `$_POST` and `$_FILES`

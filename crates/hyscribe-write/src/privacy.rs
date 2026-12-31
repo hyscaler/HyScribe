@@ -9,11 +9,86 @@ use std::net::Ipv6Addr;
 
 use hyscribe_db::{Meta, Write};
 use hyscribe_model::hooks::do_action;
+use hyscribe_model::{PostQuery, StatusFilter};
 use hyscribe_phpser::{Key, Value, array_merge, wp_basename};
+use hyscribe_render::formatting::{is_email, sanitize_email};
 
 use crate::Error;
 use crate::options::{delete_metadata, get_metadata, update_metadata};
 use crate::posts::{Context, wp_update_post};
+
+/// `wp_create_user_request()` for the two Tools forms. A confirmed
+/// request is still incomplete, but an expired one only blocks the form
+/// until the list's cleanup changes its status.
+pub async fn create_user_request(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    email: &[u8],
+    action: &[u8],
+    pending: bool,
+) -> Result<u64, Error> {
+    let email = sanitize_email(email);
+    let action = hyscribe_kses::sanitize_key(action);
+    if !is_email(&email) {
+        return Err(Error::Refused("Invalid email address."));
+    }
+    if !matches!(
+        action.as_str(),
+        "export_personal_data" | "remove_personal_data"
+    ) {
+        return Err(Error::Refused("Invalid action name."));
+    }
+    let author = write.user_id_by_email(&email).await?.unwrap_or_default();
+    let query = PostQuery {
+        post_types: vec!["user_request".into()],
+        names: vec![action.clone()],
+        title: Some(String::from_utf8_lossy(&email).into_owned()),
+        statuses: ["request-pending", "request-confirmed"]
+            .into_iter()
+            .map(|status| StatusFilter {
+                status: status.into(),
+                author: None,
+                post_type: None,
+            })
+            .collect(),
+        ..PostQuery::default()
+    };
+    if write.count_query_posts(&query).await? != 0 {
+        return Err(Error::Refused(
+            "An incomplete personal data request for this email address already exists.",
+        ));
+    }
+    let args = crate::posts::PostArgs {
+        author: Some(author),
+        name: Some(action.into_bytes()),
+        title: email,
+        content: b"[]".to_vec(),
+        status: if pending {
+            "request-pending"
+        } else {
+            "request-confirmed"
+        }
+        .into(),
+        post_type: "user_request".into(),
+        ..crate::posts::PostArgs::default()
+    };
+    crate::posts::wp_insert_post(write, ctx, args).await
+}
+
+/// `wp_generate_user_request_key()`. Only the mail takes the clear key.
+pub async fn generate_user_request_key(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    id: u64,
+) -> Result<String, Error> {
+    let key = hyscribe_auth::generate_password(20, false).map_err(Error::Random)?;
+    let pending = |args: &mut crate::posts::PostArgs| {
+        args.status = "request-pending".into();
+        args.password = hyscribe_auth::wp_fast_hash(key.as_bytes()).into_bytes();
+    };
+    wp_update_post(write, ctx, id, &pending).await?;
+    Ok(key)
+}
 
 /// A confirmed request the site's admin is to be told of.
 #[derive(Debug, PartialEq, Eq)]

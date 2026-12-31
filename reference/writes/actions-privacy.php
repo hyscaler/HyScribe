@@ -49,7 +49,47 @@ $privacy_requests = function () {
 	return $ids;
 };
 
-return array(
+$forms = array();
+foreach ( array( 'add', 'confirmed', 'retry', 'resend', 'complete', 'delete' ) as $case ) {
+	$forms[ "admin-privacy-$case" ] = array(
+		'setup'  => function () use ( $case ) {
+			require_once ABSPATH . 'wp-admin/includes/admin.php';
+			add_filter( 'pre_wp_mail', '__return_true' );
+			if ( in_array( $case, array( 'add', 'confirmed' ), true ) ) {
+				return 0;
+			}
+			return wp_create_user_request( 'visitor@example.test', 'export_personal_data', array(), 'confirmed' );
+		},
+		'action' => function ( $id ) use ( $case ) {
+			if ( ! $id ) {
+				$kind = 'add' === $case ? 'export' : 'remove';
+				$_POST = array(
+					'action'                                => "add_{$kind}_personal_data_request",
+					'type_of_action'                        => "{$kind}_personal_data",
+					'username_or_email_for_privacy_request' => 'add' === $case ? 'visitor@example.test' : 'admin',
+					'_wpnonce'                              => wp_create_nonce( 'personal-data-request' ),
+				);
+				if ( 'add' === $case ) {
+					$_POST['send_confirmation_email'] = '1';
+				}
+			} elseif ( 'retry' === $case ) {
+				$_POST = array( 'privacy_action_email_retry' => array( $id => '' ), '_wpnonce' => wp_create_nonce( 'bulk-privacy_requests' ) );
+			} else {
+				$_POST = array( 'action' => $case, 'request_id' => array( $id ), '_wpnonce' => wp_create_nonce( 'bulk-privacy_requests' ) );
+			}
+			$_REQUEST = $_POST;
+			_wp_personal_data_handle_actions();
+			_wp_personal_data_cleanup_requests();
+			if ( isset( $_REQUEST['request_id'] ) ) {
+				set_current_screen( 'export-personal-data' );
+				$table = _get_list_table( 'WP_Privacy_Data_Export_Requests_List_Table', array( 'plural' => 'privacy_requests', 'singular' => 'privacy_request' ) );
+				$table->process_bulk_action();
+			}
+		},
+	);
+}
+
+return $forms + array(
 	// The confirmation link: each request, a post that is no request, and a
 	// pending request under a negative ID, whose status wp_update_post() leaves.
 	'login-confirm-request' => array(

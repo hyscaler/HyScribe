@@ -1266,3 +1266,321 @@ fn an_exporter_s_integer_key_stays_one() {
     let key = Key::String(b"wordpress-user".to_vec());
     assert_eq!(key_value(&key), Value::String(b"wordpress-user".to_vec()));
 }
+
+/// wp-admin/includes/privacy-tools.php:73 and
+/// class-wp-privacy-requests-table.php:228, in settings_errors() order.
+fn form_notices(case: &str) -> String {
+    let who = "username_or_email_for_privacy_request";
+    let retry = "privacy_action_email_retry";
+    let bulk = "bulk_action";
+    let duplicate = "An incomplete personal data request for this email address already exists.";
+    let messages = match case {
+        "pending" => vec![(who, true, "Confirmation request initiated successfully.")],
+        "duplicate" | "confirmed" => vec![(who, false, duplicate)],
+        "login" => vec![(who, true, "Request added successfully.")],
+        "unknown" => vec![(
+            who,
+            false,
+            "Unable to add this request. A valid email address or username must be supplied.",
+        )],
+        "invalid" => vec![
+            ("action_type", false, "Invalid personal data action."),
+            (who, false, "Invalid action name."),
+        ],
+        "retry" => vec![(retry, true, "Confirmation request sent again successfully.")],
+        "invalid-retry" => vec![(retry, false, "Invalid personal data request.")],
+        "failed-retry" => vec![(
+            retry,
+            false,
+            "Unable to send personal data export confirmation email.",
+        )],
+        "resend" => vec![
+            (bulk, false, "1 confirmation request failed to resend."),
+            (bulk, true, "2 confirmation requests re-sent successfully."),
+        ],
+        "failed-resend" => vec![(bulk, false, "2 confirmation requests failed to resend.")],
+        "complete" => vec![(bulk, true, "1 request marked as complete.")],
+        "complete-many" => vec![(bulk, true, "2 requests marked as complete.")],
+        "complete-none" => vec![(bulk, true, "0 requests marked as complete.")],
+        "delete" => vec![(bulk, true, "1 request deleted successfully.")],
+        "delete-many" => vec![
+            (bulk, false, "1 request failed to delete."),
+            (bulk, true, "2 requests deleted successfully."),
+        ],
+        _ => panic!("{case}"),
+    };
+    messages.into_iter().map(|(code, success, message)| {
+        let kind = if success { "success" } else { "error" };
+        format!("<div class=\"notice notice-{kind} is-dismissible settings-error\" id=\"setting-error-{code}\"><p><strong>{message}</strong></p></div>")
+    }).collect()
+}
+
+/// The list after the save, including the rows just added, changed or removed.
+fn form_rows(page: &str) -> Vec<String> {
+    let mut rows = Vec::new();
+    for row in page.split("<tr id=\"request-").skip(1) {
+        let status = row
+            .split_once("class=\"status-")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        let mailto = row.split_once("<a href=\"mailto:").unwrap().1;
+        let email = mailto
+            .split_once("\">")
+            .unwrap()
+            .1
+            .split_once("</a>")
+            .unwrap()
+            .0;
+        rows.push(format!("{status}:{email}"));
+    }
+    rows.sort();
+    rows
+}
+
+/// Each confirmation carries the new key, never its hash. wp-includes/user.php:4943,5100.
+async fn check_link(writer: &Writer, mail: &hyscribe_mail::Mail) {
+    let body = std::str::from_utf8(&mail.message).unwrap();
+    let link = body
+        .split_once("/wp-login.php?action=confirmaction&request_id=")
+        .unwrap()
+        .1;
+    let (id, rest) = link.split_once("&confirm_key=").unwrap();
+    let key = rest.lines().next().unwrap();
+    assert_eq!(key.len(), 20);
+    assert!(key.bytes().all(|b| b.is_ascii_alphanumeric()));
+    let mut write = writer.begin().await.unwrap();
+    let row = write.post(id.parse().unwrap()).await.unwrap().unwrap();
+    assert_eq!(row.status, "request-pending");
+    assert_eq!(row.title, mail.to);
+    assert_eq!(
+        row.password,
+        hyscribe_auth::wp_fast_hash(key.as_bytes()).as_bytes()
+    );
+    let description = match row.name.as_slice() {
+        b"export_personal_data" => "Export Personal Data",
+        b"remove_personal_data" => "Erase Personal Data",
+        _ => panic!("unknown action"),
+    };
+    assert_eq!(
+        mail.subject,
+        format!("[HyScribe Default Install] Confirm Action: {description}").as_bytes()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn privacy_forms_match_php() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    execute(
+        &db,
+        include_str!("../../../../../reference/privacy-requests/content.sql"),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, mails) = writing(&db, dir.path()).await;
+    let admin = logged_in(&site, "admin").await;
+    let add = nonce(&site, &admin, "personal-data-request".into(), crate::now()).await;
+    let bulk = nonce(&site, &admin, "bulk-privacy_requests".into(), crate::now()).await;
+    let list = include_str!("../../../../../reference/privacy-requests/forms.list");
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/privacy-forms.tsv");
+    let recorded = path
+        .exists()
+        .then(|| std::fs::read_to_string(path).unwrap());
+    let mut screens = Vec::new();
+    for line in list.lines().filter(|line| !line.starts_with('#')) {
+        let parts: Vec<_> = line.split_whitespace().collect();
+        let [case, screen, method, form, fields] = parts[..] else {
+            panic!("{line}")
+        };
+        mails.fail(case.starts_with("failed-"));
+        let token = if form == "add" { &add } else { &bulk };
+        let body = format!("{fields}&_wpnonce={token}");
+        let mut uri = format!("/hs-admin/{screen}-personal-data");
+        let form = if method == "GET" {
+            uri.push('?');
+            uri.push_str(&body);
+            None
+        } else {
+            Some((FORM, body.as_str()))
+        };
+        let response = send(&site, method, &uri, &admin, form).await;
+        assert_eq!(response.status().as_u16(), 200, "{case}");
+        let page = page_of(response).await;
+        let notices = page
+            .split_once("<hr class=\"wp-header-end\" />")
+            .unwrap()
+            .1
+            .split_once("<form action=")
+            .unwrap()
+            .0
+            .trim();
+        assert_eq!(notices, form_notices(case), "{case}");
+        let rows = form_rows(&page);
+        let visible = |value: &str| rows.iter().any(|row| row == value);
+        match case {
+            "pending" | "duplicate" => assert!(visible("request-pending:visitor@example.test")),
+            "login" | "confirmed" => {
+                assert!(visible("request-confirmed:admin@default-install.test"))
+            }
+            "retry" => assert!(visible("request-pending:failed@example.test")),
+            "failed-retry" => assert!(visible("request-pending:erase-failed@example.test")),
+            "resend" => assert!(visible("request-pending:done@example.test")),
+            "complete" => assert!(visible("request-completed:pending@example.test")),
+            "complete-many" => assert!(visible("request-completed:erase-confirmed@example.test")),
+            "delete" => assert!(!visible("request-completed:pending@example.test")),
+            "delete-many" => assert!(!visible("request-completed:erase-confirmed@example.test")),
+            _ => assert!(!rows.is_empty()),
+        }
+        let sent = mails.taken();
+        let count = match case {
+            "pending" | "retry" | "failed-retry" => 1,
+            "resend" | "failed-resend" => 2,
+            _ => 0,
+        };
+        assert_eq!(sent.len(), count, "{case}");
+        for mail in sent {
+            check_link(site.writer.as_ref().unwrap(), &mail).await;
+        }
+        let hex = golden_field(notices);
+        screens.push(format!("{case}\t{hex}\t{}", rows.join(",")));
+    }
+    assert_eq!(screens.len(), 16);
+    if let Some(php) = recorded {
+        assert_eq!(screens, php.lines().collect::<Vec<_>>());
+    }
+    let stored = "SELECT CONCAT_WS('|', post_author, post_title, post_name, post_content, post_status, comment_status, ping_status, LENGTH(post_password)) FROM wp_posts WHERE ID > 874 AND post_type = 'user_request'";
+    assert_eq!(
+        rows(&db, stored).await,
+        [
+            "0|visitor@example.test|export_personal_data|[]|request-pending|closed|closed|49",
+            "1|admin@default-install.test|remove_personal_data|[]|request-confirmed|closed|closed|0"
+        ]
+    );
+    let meta = "SELECT CONCAT_WS('|', post_id, meta_key) FROM wp_postmeta WHERE post_id IN (861, 871, 872) OR post_id > 874";
+    assert_eq!(rows(&db, meta).await, Vec::<String>::new());
+}
+
+/// wp-admin/export-personal-data.php runs the form, cleanup, then the
+/// table. An expired duplicate blocks the first submission only.
+#[tokio::test(flavor = "multi_thread")]
+async fn privacy_checks_and_cleanup_surround_the_form() {
+    let _saves = SAVES.lock().await;
+    let db = database().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, mails) = writing(&db, dir.path()).await;
+    let admin = logged_in(&site, "admin").await;
+    let shadow = self::site(&db, dir.path(), "").await;
+    let path = "/hs-admin/export-personal-data";
+    let add = nonce(&site, &admin, "personal-data-request".into(), crate::now()).await;
+    let bulk = nonce(&site, &admin, "bulk-privacy_requests".into(), crate::now()).await;
+    let fields = "action=add_export_personal_data_request&type_of_action=export_personal_data&username_or_email_for_privacy_request=bulk&send_confirmation_email=0";
+    let body = format!("{fields}&_wpnonce={add}");
+    let refused = send(&site, "POST", path, &admin, Some((FORM, fields))).await;
+    assert_eq!(refused.status().as_u16(), 403);
+    let refused = send(&shadow, "POST", path, &admin, Some((FORM, &body))).await;
+    assert_eq!(refused.status().as_u16(), 501);
+    let pending = ["7704|request-pending|key", "7712|request-pending|key"];
+    assert_eq!(rows(&db, EXPIRED).await, pending);
+    let post = async |body: &str| {
+        let response = send(&site, "POST", path, &admin, Some((FORM, body))).await;
+        assert_eq!(response.status().as_u16(), 200);
+        page_of(response).await
+    };
+    let page = post(&body).await;
+    assert!(page.contains(&form_notices("duplicate")));
+    assert_eq!(
+        rows(&db, EXPIRED).await,
+        ["7704|request-failed|", "7712|request-failed|"]
+    );
+    assert!(mails.taken().is_empty());
+    mails.fail(true);
+    let page = post(&body).await;
+    assert!(page.contains(&form_notices("pending")));
+    assert_eq!(mails.taken().len(), 1);
+    mails.fail(false);
+    let retry = format!(
+        "privacy_action_email_retry[7704]=&request_id=7704,7704,1&action=complete&_wpnonce={bulk}"
+    );
+    let page = post(&retry).await;
+    assert!(page.contains(&(form_notices("retry") + &form_notices("complete"))));
+    let sent = mails.taken();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].to, b"bulk@example.test");
+    let complete = "SELECT CONCAT_WS('|', post_status, LENGTH(post_password), meta_key) FROM wp_posts JOIN wp_postmeta ON post_id=ID WHERE ID=7704";
+    assert_eq!(
+        rows(&db, complete).await,
+        ["request-completed|49|_wp_user_request_completed_timestamp"]
+    );
+    let page = post(&format!("action=delete&request_id=1,99999&_wpnonce={bulk}")).await;
+    assert!(page.contains("2 requests failed to delete."));
+    assert!(!page.contains("deleted successfully."));
+    assert_eq!(
+        rows(&db, "SELECT post_type FROM wp_posts WHERE ID = 1").await,
+        ["post"]
+    );
+    let page = post(&format!(
+        "action=complete&filter_action=1&request_id=7701&_wpnonce={bulk}"
+    ))
+    .await;
+    assert!(!page.contains("setting-error-bulk_action"));
+    assert!(page.contains("id=\"request-7701\" class=\"status-request-confirmed\""));
+    let page = post(&format!(
+        "action=add_export_personal_data_request&_wpnonce={add}"
+    ))
+    .await;
+    assert_eq!(page.matches("Invalid personal data action.").count(), 2);
+    assert!(page.contains(&form_notices("unknown")));
+    let page = post(&format!(
+        "action=add_export_personal_data_request&type_of_action=export_personal_data&_wpnonce={add}"
+    ))
+    .await;
+    assert_eq!(page.matches("Invalid personal data action.").count(), 1);
+    let page = post(&format!("action=add_export_personal_data_request&username_or_email_for_privacy_request=a%40example.test&_wpnonce={add}")).await;
+    assert_eq!(page.matches("Invalid personal data action.").count(), 2);
+    assert!(page.contains("Invalid action name."));
+    assert!(mails.taken().is_empty());
+}
+
+/// The key and a later cleanup write commit together, or no mail leaves.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_cleanup_discards_the_confirmation_mail() {
+    let _saves = SAVES.lock().await;
+    let db = database().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, mails) = writing(&db, dir.path()).await;
+    let admin = logged_in(&site, "admin").await;
+    let add = nonce(&site, &admin, "personal-data-request".into(), crate::now()).await;
+    let body = format!(
+        "action=add_export_personal_data_request&type_of_action=export_personal_data&username_or_email_for_privacy_request=rollback%40example.test&send_confirmation_email=1&_wpnonce={add}"
+    );
+    execute(&db, "CREATE TRIGGER stop_cleanup BEFORE UPDATE ON wp_posts FOR EACH ROW BEGIN IF NEW.post_status = 'request-failed' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused'; END IF; END").await;
+    let response = send(
+        &site,
+        "POST",
+        "/hs-admin/export-personal-data",
+        &admin,
+        Some((FORM, &body)),
+    )
+    .await;
+    execute(&db, "DROP TRIGGER stop_cleanup").await;
+    assert_eq!(response.status().as_u16(), 500);
+    assert!(mails.taken().is_empty());
+    assert!(
+        rows(
+            &db,
+            "SELECT post_title FROM wp_posts WHERE post_title = 'rollback@example.test'"
+        )
+        .await
+        .is_empty()
+    );
+}

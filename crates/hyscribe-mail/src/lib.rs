@@ -27,9 +27,9 @@
 //!   application password creation, which is not ported
 //! - [`request_confirmed`]: the confirmation link of a personal data request
 //!   (`login/reset.rs`)
-//! - not sent yet: the personal data requests' [`user_request`],
-//!   [`erasure_fulfilled`] and [`export_ready`], whose actions are not ported
-//!   (they answer 501)
+//! - [`user_request_named`]: a new or repeated confirmation request
+//!   (`admin/saves/requests.rs`), [`erasure_fulfilled`] and [`export_ready`]
+//!   on completing the work (`admin/privacy.rs`)
 
 mod attachment;
 mod comments;
@@ -50,7 +50,9 @@ pub use ext_hooks::ExtHooks;
 pub use headers::{Headers, breaks_line, parse as parse_headers};
 pub use hooks::{Hooks, NoHooks};
 pub use mailer::{Mailer, Outgoing, Recipient};
-pub use privacy::{Action, erasure_fulfilled, export_ready, request_confirmed, user_request};
+pub use privacy::{
+    Action, erasure_fulfilled, export_ready, request_confirmed, user_request, user_request_named,
+};
 pub use unsubscribe::Unsubscribe;
 pub use users::{
     User, admin_email_changed, application_password_created, email_change_request, email_changed,

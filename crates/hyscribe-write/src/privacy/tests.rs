@@ -316,3 +316,101 @@ async fn an_export_and_an_erasure_return_each_database_error() {
     })
     .await;
 }
+
+/// wp-includes/user.php:4846 and 5100: what a request is stored as, who it
+/// belongs to, what refuses it, and the key only its hash is kept of.
+#[tokio::test]
+async fn a_request_is_created_and_keyed_as_php_does() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let ctx = Context {
+        now: 1_800_000_000,
+        ..ctx()
+    };
+    let export: &[u8] = b"export_personal_data";
+    let refused = |result: Result<u64, Error>| match result {
+        Err(Error::Refused(message)) => message,
+        other => panic!("{other:?}"),
+    };
+    let visitor = b"Visitor@example.test";
+    let id = create_user_request(&mut write, &ctx, visitor, export, true)
+        .await
+        .unwrap();
+    let post = write.post(id).await.unwrap().unwrap();
+    assert_eq!(post.status, "request-pending");
+    assert_eq!(post.post_type, "user_request");
+    assert_eq!((post.author, &post.title[..]), (0, &visitor[..]));
+    assert_eq!((&post.name[..], &post.content[..]), (export, &b"[]"[..]));
+    assert_eq!(post.date, "2027-01-15 08:00:00");
+    assert_eq!(post.date_gmt, "2027-01-15 08:00:00");
+    assert!(post.password.is_empty());
+    let duplicate = "An incomplete personal data request for this email address already exists.";
+    for (email, action, pending) in [
+        (&b"visitor@example.test"[..], export, true),
+        (visitor, export, false),
+    ] {
+        let again = create_user_request(&mut write, &ctx, email, action, pending).await;
+        assert_eq!(refused(again), duplicate);
+    }
+    // A post of another type with the same name, title and status is no request.
+    let decoy = PostArgs {
+        title: b"decoy@example.test".to_vec(),
+        name: Some(export.to_vec()),
+        status: "request-pending".into(),
+        post_type: "post".into(),
+        ..PostArgs::default()
+    };
+    wp_insert_post(&mut write, &ctx, decoy).await.unwrap();
+    let made = create_user_request(&mut write, &ctx, b"decoy@example.test", export, true).await;
+    assert_eq!(
+        write.post(made.unwrap()).await.unwrap().unwrap().post_type,
+        "user_request"
+    );
+    let erase: &[u8] = b"remove_personal_data";
+    let other = create_user_request(&mut write, &ctx, visitor, erase, true).await;
+    assert!(other.unwrap() > id);
+    let invalid = create_user_request(&mut write, &ctx, b"bad@", export, true).await;
+    assert_eq!(refused(invalid), "Invalid email address.");
+    let invalid = create_user_request(&mut write, &ctx, visitor, b"other", true).await;
+    assert_eq!(refused(invalid), "Invalid action name.");
+    let key = generate_user_request_key(&mut write, &ctx, id)
+        .await
+        .unwrap();
+    assert_eq!(key.len(), 20);
+    assert!(key.bytes().all(|byte| byte.is_ascii_alphanumeric()));
+    let keyed = write.post(id).await.unwrap().unwrap();
+    assert_eq!(keyed.status, "request-pending");
+    assert_eq!(
+        keyed.password,
+        hyscribe_auth::wp_fast_hash(key.as_bytes()).as_bytes()
+    );
+    completed_request(&mut write, &ctx, id).await.unwrap();
+    let admin = b"admin@default-install.test";
+    let owned = create_user_request(&mut write, &ctx, admin, export, false)
+        .await
+        .unwrap();
+    let owned = write.post(owned).await.unwrap().unwrap();
+    assert_eq!(
+        (owned.author, owned.status.as_str()),
+        (1, "request-confirmed")
+    );
+    let completed = create_user_request(&mut write, &ctx, visitor, export, true).await;
+    assert!(completed.unwrap() > id);
+}
+
+/// Every failed statement of creating and keying a request fails it.
+#[tokio::test]
+async fn creating_and_keying_a_request_return_each_database_error() {
+    let request = b"reader@example.test";
+    fails_at_each_step(
+        async |_: &mut Write<'_>| (),
+        async |write, ()| {
+            let id =
+                create_user_request(write, &ctx(), request, b"export_personal_data", true).await?;
+            generate_user_request_key(write, &ctx(), id).await?;
+            Ok(())
+        },
+    )
+    .await;
+}

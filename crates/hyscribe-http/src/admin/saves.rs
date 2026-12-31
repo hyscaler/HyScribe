@@ -40,6 +40,7 @@ pub(crate) mod plugins;
 pub(super) mod post_lock;
 pub(crate) mod posts;
 pub(super) use posts::update_post_meta;
+pub(super) mod requests;
 pub(super) mod screen;
 pub(crate) mod terms;
 pub(crate) mod themes;

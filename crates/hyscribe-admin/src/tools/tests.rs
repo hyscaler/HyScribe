@@ -169,10 +169,9 @@ fn addresses_are_escaped_as_php_escapes_them() {
 }
 
 /// A pending request of any age is listed as it is (the write that marks it
-/// failed is the host's, before the view); an action's argument is not
-/// ported.
+/// failed is the host's, before the view); an action goes through its own checks.
 #[test]
-fn old_requests_are_listed_and_actions_are_not_ported() {
+fn old_requests_are_listed_and_actions_need_their_checks() {
     let path = "/hs-admin/export-personal-data";
     let canonical = format!("{SITE}{path}");
     let request = request(&canonical, path, &BROWSER);
@@ -244,4 +243,52 @@ fn erasing_needs_deleting_users() {
     ));
     let answer = privacy_requests(&role, Requests::Export, &RequestsArgs::default(), &request);
     assert!(matches!(answer, Some(Answer::Page(_))));
+}
+
+/// `prepare_items()` reads its arguments from `$_REQUEST`, a body's before
+/// the query's, and the notices the save left come with them.
+#[test]
+fn a_list_after_a_save_keeps_its_arguments_and_notices() {
+    let fields = |query: &str| match hyscribe_phpser::parse_str(query.as_bytes()) {
+        hyscribe_phpser::Value::Array(fields) => fields,
+        _ => Vec::new(),
+    };
+    let get = fields("filter-status=request-pending&orderby=requester&order=desc&s=get&paged=2");
+    let post = fields("s=post");
+    let asked = crate::actions::Asked {
+        get: &get,
+        post: &post,
+        referer: None,
+        uri: b"/wp-admin/",
+        home: SITE,
+        user: 1,
+        now: 0,
+        ip: b"",
+        agent: b"",
+        form: None,
+    };
+    let notice = (
+        "bulk_action".into(),
+        "bulk_action".into(),
+        "Done.".into(),
+        "success".into(),
+    );
+    let args = RequestsArgs::after_action(&asked, &[notice]);
+    assert_eq!(args.filter.as_deref(), Some("request-pending"));
+    assert_eq!(args.orderby.as_deref(), Some("requester"));
+    assert_eq!(args.order.as_deref(), Some("desc"));
+    assert_eq!(args.search.as_deref(), Some("post"));
+    assert_eq!(args.paged.as_deref(), Some("2"));
+    assert!(args.notices.contains("id=\"setting-error-bulk_action\""));
+    assert!(args.notices.contains("<strong>Done.</strong>"));
+    let bare = RequestsArgs::after_action(
+        &crate::actions::Asked {
+            get: &[],
+            post: &[],
+            ..asked
+        },
+        &[],
+    );
+    assert!(bare.filter.is_none() && bare.search.is_none() && bare.paged.is_none());
+    assert!(bare.orderby.is_none() && bare.order.is_none() && bare.notices.is_empty());
 }

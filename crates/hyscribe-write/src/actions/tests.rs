@@ -2761,3 +2761,32 @@ async fn widget_updates_run_inside_an_action() {
     })
     .await;
 }
+
+#[test]
+fn a_request_s_title_is_an_address_in_both_post_actions() {
+    let field = |name: &str, value| (Key::String(name.as_bytes().to_vec()), text_value(value));
+    let post = |properties| Value::Object {
+        class: b"WP_Post".to_vec(),
+        properties,
+    };
+    for kind in ["user_request", "post"] {
+        let mut row = vec![
+            field("post_type", kind),
+            field("post_status", "request-pending"),
+        ];
+        let mut kept = row.clone();
+        row.push(field("post_title", "person@example.test"));
+        if kind == "post" {
+            kept.clone_from(&row);
+        }
+        row.push(field("post_password", "hash"));
+        assert_eq!(
+            redacted("pre_post_insert", vec![Value::Array(row.clone())]),
+            Some(vec![Value::Array(kept.clone())])
+        );
+        assert_eq!(
+            redacted("save_post", vec![Value::Int(2), post(row)]),
+            Some(vec![Value::Int(2), post(kept)])
+        );
+    }
+}

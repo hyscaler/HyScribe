@@ -311,6 +311,8 @@ pub(crate) struct Admin<'a> {
     again: Option<Again>,
     /// What "Use This Page" saved, which the Privacy screen is shown with.
     privacy: Option<hyscribe_admin::settings::PrivacySaved>,
+    /// The list and notices after a personal data form or row action.
+    requests: Option<RequestsArgs>,
     /// Whether the profile form of the user a save is for can be shown again,
     /// read before the save runs.
     form_shown: bool,
@@ -377,6 +379,7 @@ impl<'a> Admin<'a> {
             shared: None,
             again: None,
             privacy: None,
+            requests: None,
             form_shown: true,
         }
     }
@@ -3069,14 +3072,20 @@ pub(crate) fn screen(
         }
         "/hs-admin/widgets" => widgets(admin, query, &request)?,
         "/hs-admin/customize" => customize::customize(admin, query, &request)?,
-        // Their actions are not ported.
         "/hs-admin/export-personal-data" | "/hs-admin/erase-personal-data" => {
             let requests = match path {
                 "/hs-admin/export-personal-data" => Requests::Export,
                 _ => Requests::Erase,
             };
-            let args = RequestsArgs::parse(query)?;
-            let answer = privacy_requests(admin, requests, &args, &request);
+            let parsed;
+            let args = match &admin.requests {
+                Some(args) => args,
+                None => {
+                    parsed = RequestsArgs::parse(query)?;
+                    &parsed
+                }
+            };
+            let answer = privacy_requests(admin, requests, args, &request);
             return answer.map(|answer| served(admin, answer));
         }
         // Their arguments and actions are not ported, but the Themes
@@ -3406,6 +3415,19 @@ fn saves_user_form(screen: &str, action: &[u8]) -> bool {
 /// The answer to an action past its checks: 501 without a handler, shadow
 /// mode's `wp_die()` without a writer, else the handler's in one action.
 fn save(admin: &mut Admin, screen: &str, asked: &Asked) -> Saved {
+    if matches!(screen, "export-personal-data" | "erase-personal-data") {
+        let Some(writer) = &admin.site.writer else {
+            return Saved::Done(not_ported());
+        };
+        let saved = saves::requests::save(writer, asked, admin);
+        return match Handle::current().block_on(saved) {
+            Ok(args) => {
+                admin.requests = Some(args);
+                Saved::Again
+            }
+            Err(err) => Saved::Done(failed(admin, err)),
+        };
+    }
     let action = hyscribe_admin::actions::action(screen, asked);
     let Some(handler) = saves::handler(screen, &action) else {
         return Saved::Done(not_ported());
@@ -4042,7 +4064,9 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                 let render = |admin: &Admin| {
                     // A POST no action claims is an extension's page's alone; a
                     // refused user form is its screen again.
-                    let shown = admin.again.is_some() || admin.privacy.is_some();
+                    let shown = admin.again.is_some()
+                        || admin.privacy.is_some()
+                        || admin.requests.is_some();
                     let answered = match post && !shown {
                         true => posted(admin, uri.path(), &requested, (&url, &origin, &browser)),
                         false => screen(admin, uri.path(), &requested, &url, &origin, &browser),
@@ -4054,6 +4078,7 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                         let query = uri.query().unwrap_or_default();
                         // `export-personal-data.php` runs it before its list.
                         if !post
+                            && admin.requests.is_none()
                             && views::cleans_requests(&admin, uri.path(), query)
                             && let Err(err) = views::requests_cleaned(&admin, writer)
                         {

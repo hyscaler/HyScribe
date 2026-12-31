@@ -50,6 +50,7 @@ pub struct RequestsArgs {
     pub(super) order: Option<String>,
     pub(super) search: Option<String>,
     pub(super) paged: Option<String>,
+    pub(super) notices: String,
 }
 
 impl RequestsArgs {
@@ -69,6 +70,23 @@ impl RequestsArgs {
             *slot = Some(value);
         }
         Some(args)
+    }
+
+    /// `prepare_items()` reads the list arguments from `$_REQUEST` after
+    /// a save. The row links also carry an array of IDs in the query.
+    pub fn after_action(
+        asked: &crate::actions::Asked,
+        errors: &[(String, String, String, String)],
+    ) -> Self {
+        let field = |name| asked.request(name).and_then(Value::as_bytes).map(text);
+        Self {
+            filter: field("filter-status"),
+            orderby: field("orderby"),
+            order: field("order"),
+            search: field("s"),
+            paged: field("paged"),
+            notices: crate::settings::extension_notices(errors),
+        }
     }
 
     /// `sanitize_text_field()` of an argument, empty when not given.

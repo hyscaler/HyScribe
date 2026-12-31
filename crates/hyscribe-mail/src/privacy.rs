@@ -35,6 +35,32 @@ pub fn user_request(
     request_id: u64,
     confirm_key: &[u8],
 ) -> Mail {
+    let name: &[u8] = match action {
+        Action::Export => b"export_personal_data",
+        Action::Erase => b"remove_personal_data",
+    };
+    user_request_named(site, email, name, request_id, confirm_key)
+}
+
+/// A resend takes the action from the stored post, even for an old
+/// request whose action is not one of the two the forms create.
+pub fn user_request_named(
+    site: &Site<'_>,
+    email: &[u8],
+    name: &[u8],
+    request_id: u64,
+    confirm_key: &[u8],
+) -> Mail {
+    let description = match name {
+        b"export_personal_data" => Action::Export.description().to_vec(),
+        b"remove_personal_data" => Action::Erase.description().to_vec(),
+        other => [b"Confirm the \"".as_slice(), other, b"\" action"].concat(),
+    };
+    let description = hyscribe_model::hooks::apply_filters(
+        "user_request_action_description",
+        description,
+        &[&name.to_vec()],
+    );
     let title = site.title();
     let id = request_id.to_string();
     let args: [(&[u8], Option<&[u8]>); 3] = [
@@ -55,14 +81,14 @@ Regards,\n\
 All at ###SITENAME###\n\
 ###SITEURL###",
         &[
-            (b"DESCRIPTION", action.description()),
+            (b"DESCRIPTION", &description),
             (b"CONFIRM_URL", &esc_url_raw(&link)),
             (b"EMAIL", email),
             (b"SITENAME", &title),
             (b"SITEURL", &esc_url_raw(site.home)),
         ],
     );
-    let what = [&b"Confirm Action: "[..], action.description()].concat();
+    let what = [&b"Confirm Action: "[..], &description].concat();
     mail(email, subject(&title, &what), message)
 }
 

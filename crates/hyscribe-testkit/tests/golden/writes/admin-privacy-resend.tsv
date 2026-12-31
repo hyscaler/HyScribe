@@ -1,0 +1,5 @@
+# The rows PHP WordPress writes for the action admin-privacy-resend (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-31 11:59:45 to 2026-12-31 11:59:45 UTC.
+# %wp_posts:1% is 8.
+wp_posts	%wp_posts:1%	~	post_password		%fasthash%
+wp_posts	%wp_posts:1%	~	post_status	request-confirmed	request-pending

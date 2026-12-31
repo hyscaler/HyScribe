@@ -422,6 +422,7 @@ impl RequestsForm<'_> {
             &[
                 ("view", table_view(site)),
                 ("url", text(&esc_url(url.as_bytes()))),
+                ("notices", args.notices.clone()),
                 ("request_nonce", site.nonce("personal-data-request")),
                 ("views", requests::views(site, self.screen.file, listing)),
                 ("search", self.search_box(has_items)),

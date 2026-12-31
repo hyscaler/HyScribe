@@ -356,3 +356,19 @@ fn decoding_matches_php() {
     }
     assert_eq!(golden.lines().count(), 19);
 }
+
+/// wp-includes/user.php:4908 also describes an older, unknown action.
+#[test]
+fn a_resend_names_the_stored_action() {
+    let mail = user_request_named(&site("plain"), ODD.email, b"old_action", REQUEST, b"key");
+    assert_eq!(
+        mail.subject,
+        br#"[HyScribe Default Install] Confirm Action: Confirm the "old_action" action"#
+    );
+    assert!(
+        String::from_utf8(mail.message)
+            .unwrap()
+            .contains("     Confirm the \"old_action\" action\n")
+    );
+    assert!(!Hooks::opens(&ExtHooks, "wp_send_user_request"));
+}

@@ -509,6 +509,12 @@ fn actions_are_named_as_php_names_them() {
             "deactivate-selected",
         ),
         ("plugins", "action=-1", ""),
+        (
+            "export-personal-data",
+            "action=resend&request_id[]=1",
+            "privacy-requests",
+        ),
+        ("erase-personal-data", "x=1", "privacy-requests"),
     ] {
         // `post.php`'s and `comment.php`'s Delete buttons are posted.
         let (get, post) = match query.split_once("&deletepost") {
@@ -2635,4 +2641,95 @@ fn edit_php_redirects_comments_without_an_action() {
         form: None,
     };
     assert_eq!(edit_comment_redirect(&asked), Some(7));
+}
+
+/// wp-admin/includes/privacy-tools.php:73 and class-wp-privacy-requests-table.php:228.
+#[test]
+fn personal_data_forms_check_the_screen_then_the_right_nonce() {
+    let admin = role("administrator");
+    let manager = role("editor+manage_options");
+    let bulk = nonce("bulk-privacy_requests");
+    let add = nonce("personal-data-request");
+    for (screen, action) in [
+        ("export-personal-data.php", "export"),
+        ("erase-personal-data.php", "remove"),
+    ] {
+        let form = format!("action=add_{action}_personal_data_request");
+        let retry = "privacy_action_email_retry[12]=";
+        let selected = "action=delete&request_id[]=12";
+        for (body, right, wrong) in [
+            (form.as_str(), &add, &bulk),
+            (retry, &bulk, &add),
+            (selected, &bulk, &add),
+        ] {
+            let signed = format!("{body}&{right}");
+            assert_eq!(outcome(&admin, screen, Some(&signed)), Some(501));
+            assert_eq!(
+                outcome(&admin, screen, Some(&format!("{body}&{wrong}"))),
+                Some(403)
+            );
+            assert_eq!(outcome(&role("editor"), screen, Some(&signed)), Some(403));
+            assert_eq!(
+                outcome(&manager, screen, Some(&signed)),
+                Some(if action == "export" { 501 } else { 500 })
+            );
+        }
+        assert_eq!(
+            outcome(&admin, &format!("{screen}?{selected}&{bulk}"), None),
+            Some(501)
+        );
+        assert_eq!(
+            outcome(&admin, screen, Some(&format!("{form}&{add}&request_id=12"))),
+            Some(403)
+        );
+        assert_eq!(
+            outcome(&admin, screen, Some(&format!("{form}&{retry}&{bulk}"))),
+            Some(501)
+        );
+        assert_eq!(
+            outcome(&admin, screen, Some("action=-1&request_id[]=9")),
+            Some(403)
+        );
+        assert_eq!(outcome(&admin, screen, Some("action=complete")), Some(501));
+        assert_eq!(outcome(&admin, screen, None), None);
+        assert_eq!(outcome(&admin, &format!("{screen}?{form}"), None), None);
+    }
+}
+
+/// wp-admin/includes/privacy-tools.php:95 and
+/// class-wp-privacy-requests-table.php:230: an Add form, unless a Retry
+/// button was pressed, and the rows selected from the body or the query.
+#[test]
+fn personal_data_arguments_are_read_as_php_reads_them() {
+    let asked = |get: &str, post: &str| {
+        let (get, post) = (fields(get), fields(post));
+        let asked = Asked {
+            get: &get,
+            post: &post,
+            referer: None,
+            uri: b"/wp-admin/",
+            home: HOME,
+            user: 1,
+            now: 0,
+            ip: b"",
+            agent: b"",
+            form: None,
+        };
+        (asked.adds_request(), asked.request_ids())
+    };
+    let add = "action=add_export_personal_data_request";
+    assert_eq!(asked("", add), (true, vec![]));
+    assert!(asked("", "action=add_remove_personal_data_request").0);
+    assert!(asked("", "action=Add_Export_Personal_Data_Request").0);
+    assert!(!asked(add, "").0);
+    let retry = "privacy_action_email_retry[5]=&action=add_remove_personal_data_request";
+    assert!(!asked("", retry).0);
+    assert!(!asked("", "action=resend").0);
+    assert!(!asked("", "x=1").0);
+    assert_eq!(asked("", "request_id[]=3&request_id[]=4").1, [3, 4]);
+    assert_eq!(asked("request_id[0]=9", "").1, [9]);
+    assert_eq!(asked("request_id=7,x,7,8", "").1, [7, 0, 8]);
+    assert_eq!(asked("request_id[0]=9", "request_id[]=2").1, [2]);
+    assert_eq!(asked("request_id=0", "").1, [0]);
+    assert_eq!(asked("request_id=", "").1, Vec::<u64>::new());
 }

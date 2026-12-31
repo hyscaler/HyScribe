@@ -156,9 +156,29 @@ impl Asked<'_> {
         validated.filter(|referer| !referer.is_empty())
     }
 
+    /// The Add form, which PHP skips when a Retry button was pressed.
+    pub fn adds_request(&self) -> bool {
+        let action = self
+            .post("action")
+            .and_then(Value::as_bytes)
+            .unwrap_or_default();
+        self.post("privacy_action_email_retry").is_none()
+            && matches!(
+                sanitize_key(action).as_str(),
+                "add_export_personal_data_request" | "add_remove_personal_data_request"
+            )
+    }
+
+    /// The selected rows of a personal data requests table.
+    pub fn request_ids(&self) -> Vec<u64> {
+        self.request("request_id")
+            .map(hyscribe_phpser::wp_parse_id_list)
+            .unwrap_or_default()
+    }
+
     /// `WP_List_Table::current_action()` when it is not empty, `delete_all`
     /// for a list that empties a status.
-    fn current_action(&self, delete_all: bool) -> Option<Value> {
+    pub fn current_action(&self, delete_all: bool) -> Option<Value> {
         if delete_all
             && ["delete_all", "delete_all2"]
                 .iter()
@@ -360,6 +380,9 @@ pub fn admin(site: &dyn ActionSite, screen: &str, asked: &Asked, post: bool) -> 
         "options" => options(site, asked),
         "options-permalink" => permalinks(site, asked)?,
         "options-privacy" => privacy(site, asked)?,
+        "export-personal-data" | "erase-personal-data" => {
+            personal_data(site, asked, screen == "erase-personal-data")?
+        }
         "themes" => themes(site, asked)?,
         "plugins" => plugins(site, asked)?,
         "revision" => restore(site, asked)?,
@@ -990,6 +1013,7 @@ pub fn action(screen: &str, asked: &Asked) -> Vec<u8> {
         // Those two handlers' checks run only for their own arguments.
         "options" if [&b"adminhash"[..], b"dismiss"].contains(&&asked.action()[..]) => Vec::new(),
         "options-privacy" => privacy_action(asked).unwrap_or_default(),
+        "export-personal-data" | "erase-personal-data" => b"privacy-requests".to_vec(),
         "plugins" => plugins_action(asked).unwrap_or_default(),
         // `$_GET`'s, as the checks read it: a body cannot name another.
         "themes" => (asked.get("action"))
@@ -1232,6 +1256,43 @@ fn permalinks(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
         return Some(Err(no_access()));
     }
     Some(referer(site, asked, "update-permalink"))
+}
+
+/// The two forms share a screen. Retry takes precedence over Add, and
+/// checked rows go through the table's nonce even when no action was chosen.
+fn personal_data(site: &dyn ActionSite, asked: &Asked, erase: bool) -> Option<Checked> {
+    let retry = asked.post("privacy_action_email_retry").is_some();
+    let action = asked
+        .post("action")
+        .and_then(Value::as_bytes)
+        .unwrap_or_default();
+    let add = asked.adds_request();
+    let bulk = !asked.request_ids().is_empty();
+    if !retry && !add && !bulk && !matches!(action, b"resend" | b"complete" | b"delete" | b"-1") {
+        return None;
+    }
+    let cap = if erase {
+        "erase_others_personal_data"
+    } else {
+        "export_others_personal_data"
+    };
+    if !site.current_user_can(cap, &[]) {
+        return Some(Err(no_access()));
+    }
+    if erase && !site.current_user_can("delete_users", &[]) {
+        return Some(Err(died(
+            500,
+            "Sorry, you are not allowed to erase personal data on this site.",
+        )));
+    }
+    if add && let Err(error) = referer(site, asked, "personal-data-request") {
+        return Some(Err(error));
+    }
+    Some(if retry || bulk {
+        referer(site, asked, "bulk-privacy_requests")
+    } else {
+        Ok(())
+    })
 }
 
 /// `options-privacy.php`'s `$_POST['action']`, when not empty.

@@ -101,9 +101,19 @@ const ROLES: [&[u8]; 5] = [b"caps", b"cap_key", b"roles", b"allcaps", b"role"];
 /// `value` without the [`WITHHELD`] fields, nor with `user` a user's
 /// [`ROLES`], at any depth: a `WP_User` holds its row in `data`.
 pub(crate) fn withheld(value: Value, user: bool) -> Value {
+    // A privacy request stores the address in its title, including in
+    // pre_post_insert's array and the WP_Post of the closing actions.
+    let request = match &value {
+        Value::Object { properties, .. } | Value::Array(properties) => {
+            hyscribe_phpser::lookup(properties, "post_type").and_then(Value::as_bytes)
+                == Some(b"user_request")
+        }
+        _ => false,
+    };
     let keep = |(key, _): &(Key, Value)| {
         !matches!(key, Key::String(name) if WITHHELD.contains(&&name[..])
-            || user && ROLES.contains(&&name[..]))
+            || user && ROLES.contains(&&name[..])
+            || request && name == b"post_title")
     };
     let strip = |entries: Vec<(Key, Value)>| {
         let kept = entries.into_iter().filter(keep);

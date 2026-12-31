@@ -23,7 +23,9 @@ NONCES=$(mktemp)
 sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress; }
 cleanup() {
   rm -f "$TMP" "$TMP.head" "$NONCES"
-  echo "DELETE FROM wp_posts WHERE ID BETWEEN 861 AND 874; DELETE FROM wp_postmeta WHERE meta_id BETWEEN 861 AND 866;" | sql
+  echo "DELETE FROM wp_postmeta WHERE post_id BETWEEN 861 AND 874;
+    DELETE FROM wp_posts WHERE ID BETWEEN 861 AND 874 OR
+      (post_type = 'user_request' AND ID > 874 AND post_title IN ('visitor@example.test','admin@default-install.test'));" | sql
   "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-as-role.php" "$MU/hyscribe-variants.php"
   "$ROOT/reference/admin-look/look.sh" remove || true
 }
@@ -93,3 +95,30 @@ php "$ROOT/reference/admin-page/fragments.php" "$OUT" '<tr id="request-' '</tr>'
   > "$ROOT/crates/hyscribe-admin/tests/golden/privacy-requests-escape.tsv"
 rm -f "$OUT"
 wc -l "$ROOT/crates/hyscribe-admin/tests/golden/privacy-requests-escape.tsv"
+
+# The notices and the visible requests after each submission. The IDs of
+# newly added requests depend on the database's auto increment counter.
+echo "UPDATE wp_posts SET post_title = 'done@example.test' WHERE ID = 863;
+  UPDATE wp_posts SET post_title = 'erase-done@example.test' WHERE ID = 873;" | sql
+OUT="$ROOT/crates/hyscribe-http/tests/golden/privacy-forms.tsv"
+: > "$OUT"
+while read -r name screen method form fields; do
+  [[ "$name" == \#* || -z "$name" ]] && continue
+  action=bulk-privacy_requests
+  if [ "$form" = add ]; then action=personal-data-request; fi
+  nonce=$(awk -v action="$action" '$2 == action { print $1 }' "$NONCES")
+  args=()
+  if [ "$method" = GET ]; then args=(-G); fi
+  curl -fsS "${args[@]}" -b "hyscribe_role=administrator; hyscribe_variant=form-$name" \
+    --data-raw "$fields&_wpnonce=$nonce" "$BASE/wp-admin/$screen-personal-data.php" > "$TMP"
+  php -r '
+    $page = file_get_contents( $argv[1] );
+    preg_match_all( "~<div class=\"notice [^\"]*settings-error\" id=\"setting-error-[^\"]+\">.*?</div>~s", $page, $messages );
+    preg_match_all( "~<tr id=\"request-[0-9]+\" class=\"status-([^\"]+)\">.*?<a href=\"mailto:[^\"]+\">([^<]*)</a>~s", $page, $rows, PREG_SET_ORDER );
+    if ( ! $messages[0] || ! $rows ) { exit( 1 ); }
+    $items = array_map( fn( $row ) => $row[1] . ":" . $row[2], $rows );
+    sort( $items, SORT_STRING );
+    echo $argv[2], "\t", bin2hex( implode( "", $messages[0] ) ), "\t", implode( ",", $items ), "\n";
+  ' "$TMP" "$name" >> "$OUT"
+done < "$ROOT/reference/privacy-requests/forms.list"
+wc -l "$OUT"

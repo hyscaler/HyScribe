@@ -15,3 +15,6 @@ if ( 'j9hidden' === $hyscribe_variant ) {
 		add_filter( "get_user_option_manage{$hyscribe_kind}-personal-datacolumnshidden", fn() => array( 'status', 'next_steps' ) );
 	}
 }
+if ( str_starts_with( $hyscribe_variant, 'form-' ) ) {
+	add_filter( 'pre_wp_mail', fn() => ! str_starts_with( $hyscribe_variant, 'form-failed-' ) );
+}

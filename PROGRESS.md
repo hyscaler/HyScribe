@@ -5,6 +5,7 @@ Last updated: 2026-12-31
 ## Current phase
 
 **Site Icon and Themes (2026-12-31).** Block and classic themes print the Site Icon on `wp_head`. The Themes grid and details dialog show Live Preview only with a link.
+**Personal data forms (2026-12-31).** The Export and Erase lists accept new requests, send confirmation links, retry delivery, mark requests complete and remove requests. The list shows the result of each action.
 
 **Admin saves and hooks (2026-12-30).** Reading, Media and profile email changes follow the WordPress forms. Extensions can filter Quick Edit taxonomies, stop a move to the trash, follow comment restoration and filter rendered GUIDs in feeds and REST responses.
 **Themes and media (2026-12-31).** The admin migrates pre-3.4 theme settings. Links widgets and malformed sidebar entries no longer cause repeated switch callbacks. The Media Library list and grid share media states, player overrides preserve false and zero, and the lightbox handles null dimensions.

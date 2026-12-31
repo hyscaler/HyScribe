@@ -470,6 +470,23 @@ require '/var/www/html/wp-load.php';
 		}
 	};
 	$flows = array(
+		'privacy-add' => function () {
+			wp_set_current_user( 1 );
+			$_POST = array(
+				'action'                                => 'add_export_personal_data_request',
+				'type_of_action'                        => 'export_personal_data',
+				'username_or_email_for_privacy_request' => 'visitor@example.test',
+				'send_confirmation_email'               => '1',
+				'_wpnonce'                              => wp_create_nonce( 'personal-data-request' ),
+			);
+			$_REQUEST = $_POST;
+			_wp_personal_data_handle_actions();
+		},
+		'privacy-resend' => function () {
+			wp_set_current_user( 1 );
+			$id = wp_create_user_request( 'visitor@example.test', 'export_personal_data', array(), 'confirmed' );
+			_wp_privacy_resend_request( $id );
+		},
 		'edit-user-password' => function () use ( $odd_user, $edit ) {
 			wp_set_current_user( 1 );
 			$edit( $odd_user(), "o'neil@example.test", 'another password' );

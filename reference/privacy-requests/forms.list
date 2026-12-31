@@ -1,0 +1,17 @@
+# case screen method nonce fields, in order over content.sql
+pending export POST add action=add_export_personal_data_request&type_of_action=export_personal_data&username_or_email_for_privacy_request=visitor%40example.test&send_confirmation_email=1
+duplicate export POST add action=add_export_personal_data_request&type_of_action=export_personal_data&username_or_email_for_privacy_request=VISITOR%40example.test
+login erase POST add action=add_remove_personal_data_request&type_of_action=remove_personal_data&username_or_email_for_privacy_request=admin
+confirmed erase POST add action=add_remove_personal_data_request&type_of_action=remove_personal_data&username_or_email_for_privacy_request=admin%40default-install.test&send_confirmation_email=1
+unknown export POST add action=add_export_personal_data_request&type_of_action=export_personal_data&username_or_email_for_privacy_request=bad%40address
+invalid erase POST add action=add_remove_personal_data_request&type_of_action=unknown&username_or_email_for_privacy_request=visitor%40example.test
+retry export POST bulk privacy_action_email_retry[864]=&action=-1
+invalid-retry erase POST bulk privacy_action_email_retry[99999]=
+failed-retry erase POST bulk privacy_action_email_retry[874]=
+resend export POST bulk action=resend&request_id[]=862&request_id[]=862&request_id[]=863&request_id[]=99999
+failed-resend erase POST bulk action=resend&request_id[]=871&request_id[]=872
+complete export GET bulk action=complete&request_id%5B0%5D=861
+complete-many erase POST bulk action=complete&request_id[]=871&request_id[]=872&request_id[]=99999
+complete-none erase POST bulk action=complete&request_id[]=99999
+delete export GET bulk action=delete&request_id%5B0%5D=861
+delete-many erase POST bulk action=delete&request_id[]=871&request_id[]=872&request_id[]=99999

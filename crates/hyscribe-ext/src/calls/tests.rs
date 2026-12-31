@@ -653,6 +653,15 @@ fn a_page_s_parent_is_a_menu() {
     assert_eq!(add_page(state, page("f", Some("f"))), refused("f"));
     assert_eq!(add_page(state, page("f", Some("../x"))), refused("../x"));
     assert_eq!(add_page(state, page("f", Some("other.php"))), Ok(()));
+    // A submenu page named like its own menu is that menu's first entry,
+    // once; a page that is itself a submenu entry is no menu for one.
+    assert_eq!(add_page(state, page("c", Some("c"))), Ok(()));
+    let added = Err(SdkError::Invalid("page c is added".into()));
+    assert_eq!(add_page(state, page("c", Some("c"))), added);
+    assert_eq!(add_page(state, page("c", None)), added);
+    assert_eq!(add_page(state, page("d", Some("d"))), refused("d"));
+    // Another menu's slug is no excuse for the same slug under it.
+    assert_eq!(add_page(state, page("c", Some("other.php"))), added);
 }
 
 /// A route is refused at registration unless its namespace is granted,
@@ -6985,6 +6994,34 @@ fn comment_cookies_can_be_removed_and_restored_only_at_ten() {
     assert_eq!(change(10, true), Ok(false));
     assert_eq!(change(10, false), Ok(true));
     assert!(!request.core_removed(hook, function, 10));
+}
+
+/// The image block's lightbox is a filter of `render_block_core/image` at 15,
+/// taken off and put back as a filter, at that priority only.
+#[test]
+fn the_image_lightbox_is_a_filter_at_15() {
+    use hyscribe_model::hooks::Dispatch;
+
+    let hook = "render_block_core/image";
+    let function = "block_core_image_render_lightbox";
+    let grants = crate::Grants {
+        filters: strings([hook]),
+        ..crate::Grants::default()
+    };
+    let (store, request, _site) = live_store(grants);
+    let change = |priority, remove| {
+        core_filter(
+            store.data(),
+            (hook.into(), function.into(), priority),
+            remove,
+        )
+    };
+    assert!(matches!(change(10, true), Err(SdkError::Invalid(_))));
+    assert_eq!(change(15, true), Ok(true));
+    assert!(request.core_removed(hook, function, 15));
+    assert_eq!(change(15, true), Ok(false));
+    assert_eq!(change(15, false), Ok(true));
+    assert!(!request.core_removed(hook, function, 15));
 }
 
 #[test]

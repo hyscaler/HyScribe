@@ -1814,7 +1814,7 @@ async fn page(
             Value::Array(Vec::new())
         };
         let requested = uri.path_and_query().map_or("", |uri| uri.as_str());
-        extensions::hold_login_superglobals(&site, (&headers, &body, peer), (requested, post));
+        extensions::hold_login_superglobals(&site, (&headers, &body, peer), (requested, &method));
         let asked = login::Asked {
             post,
             query: uri.query().map(String::from),
@@ -1833,7 +1833,7 @@ async fn page(
             return refused;
         }
         let asked = uri.path_and_query().map_or("", |uri| uri.as_str());
-        extensions::hold_superglobals(&site, (&headers, &body, peer), (asked, post));
+        extensions::hold_superglobals(&site, (&headers, &body, peer), (asked, &method));
         let asked = comment_post::Asked {
             post,
             headers,
@@ -1940,7 +1940,7 @@ async fn page(
     // `parse_request`, which no PHP file of WordPress's but `index.php` fires,
     // over the request's superglobals; a form posted to a page it handles is then served as a GET.
     let asked = original.path_and_query().map_or("", |uri| uri.as_str());
-    extensions::hold_superglobals(&site, (&headers, &body, peer), (asked, post));
+    extensions::hold_superglobals(&site, (&headers, &body, peer), (asked, &method));
     front::set_query_vars(&site, &query, &added);
     let mut viewer = viewer::current(&site, &headers, post).await;
     // `wp-settings.php` sets the current user before `WP::parse_request()`

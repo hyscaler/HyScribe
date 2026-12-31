@@ -770,6 +770,9 @@ struct State {
     template_styles: Option<Vec<String>>,
     /// The styles dequeued on the page.
     style_gone: HashSet<String>,
+    /// The styles `wp_style_add_data( 'conditional' )` marked with a value
+    /// PHP counts true: none of them is printed.
+    style_conditional: HashSet<String>,
 }
 
 /// An extension's asset call on an hs-admin screen (SDK 0.8), replayed
@@ -2440,7 +2443,12 @@ impl Theme {
         let footer = match asset.placement.as_str() {
             "true" => true,
             "" | "false" => false,
-            _ => return Err(UNSERVED.into()),
+            other => {
+                return Err(format!(
+                    "a script's placement {other:?} is {UNSERVED}: \"true\" (in the footer), \
+                     \"false\" or empty (in the head) are taken"
+                ));
+            }
         };
         if state.scripts.needs_itself(&asset.handle, &asset.deps) {
             return Err(format!("{} would need itself", asset.handle));
@@ -2543,6 +2551,22 @@ impl Theme {
             }
             (AssetKind::Style, "rtl" | "suffix") => {
                 Ok(state.assets.iter().any(|(_, a)| a.handle == handle))
+            }
+            // `WP_Styles::add_data()` drops the style's dependencies for any
+            // value, and `do_item()` prints none that holds a true one (IE's
+            // conditional comments, ignored since WordPress 6.9).
+            (AssetKind::Style, "conditional") => {
+                if !state.assets.iter().any(|(_, a)| a.handle == handle) {
+                    return Ok(false);
+                }
+                let held = state.assets.iter_mut().filter(|(_, a)| a.handle == handle);
+                held.for_each(|(_, asset)| asset.deps.clear());
+                if matches!(value, "" | "0") {
+                    state.style_conditional.remove(handle);
+                } else {
+                    state.style_conditional.insert(handle.into());
+                }
+                Ok(true)
             }
             (AssetKind::Style, "path") if !state.admin || state.block_assets => {
                 if !hyscribe_ext::relative(value) {
@@ -2907,6 +2931,7 @@ impl Theme {
             AssetCall::Deregister(AssetKind::Style, handle) => {
                 let before = state.assets.len();
                 state.assets.retain(|(_, asset)| asset.handle != *handle);
+                state.style_conditional.remove(handle);
                 match state.assets.len() < before {
                     true => Ok(Value::Null),
                     false => Err(UNSERVED.into()),
@@ -3760,7 +3785,12 @@ fn chain_links(state: &State, page: &Page, chain: Vec<(String, Asset)>) -> Vec<L
                 .unwrap_or("all".into()),
         }
     };
-    chain.into_iter().map(link).collect()
+    // `WP_Styles::do_item()` prints none that is conditional, though it
+    // stays among what the others need.
+    let printed = chain
+        .into_iter()
+        .filter(|(_, asset)| !state.style_conditional.contains(&asset.handle));
+    printed.map(link).collect()
 }
 
 /// The contents of the file `wp_style_add_data( 'path' )` named for a

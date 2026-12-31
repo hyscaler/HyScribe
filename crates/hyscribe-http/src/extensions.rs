@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::body::Bytes;
-use axum::http::{HeaderMap, HeaderValue, header};
+use axum::http::{HeaderMap, HeaderValue, Method, header};
 use hyscribe_auth::sessions::Sessions;
 use hyscribe_config::{Constants, Secret};
 use hyscribe_db::cache::{Table, Tables, Written};
@@ -736,12 +736,13 @@ pub(crate) fn refuse_cache(site: &Site) -> bool {
 
 /// A request's superglobals and files, a POST's form read as PHP reads it
 /// with `UPLOAD_MAX_SIZE` as `upload_max_filesize`, `$_GET` from the query
-/// of `uri`, its path and query.
+/// of `uri`, its path and query, made by `method`.
 pub(crate) fn superglobals(
     site: &Site,
     (headers, body, peer): (&HeaderMap, &Bytes, Option<std::net::IpAddr>),
-    (uri, post): (&str, bool),
+    (uri, method): (&str, &Method),
 ) -> (Superglobals, Uploads) {
+    let post = method == Method::POST;
     let empty = || Value::Array(Vec::new());
     let (post, files, uploads) = match post.then(|| form(site, headers, body)).flatten() {
         Some(form) => form,
@@ -758,7 +759,7 @@ pub(crate) fn superglobals(
         None => (empty(), empty(), Vec::new()),
     };
     let remote = crate::comment_post::client_addr(site, headers, peer);
-    let superglobals = globals(site, (headers, remote), (uri, post), files);
+    let superglobals = globals(site, (headers, remote), (uri, post), (method, files));
     (superglobals, uploads)
 }
 
@@ -783,7 +784,7 @@ pub(crate) fn form(
 pub(crate) fn hold_superglobals(
     site: &Site,
     read: (&HeaderMap, &Bytes, Option<std::net::IpAddr>),
-    asked: (&str, bool),
+    asked: (&str, &Method),
 ) {
     if let Some(running) = &site.running {
         running.superglobals.set(superglobals(site, read, asked));
@@ -893,7 +894,7 @@ pub(crate) fn withhold(held: &mut Superglobals, names: &[&[u8]]) {
 pub(crate) fn hold_login_superglobals(
     site: &Site,
     read: (&HeaderMap, &Bytes, Option<std::net::IpAddr>),
-    asked: (&str, bool),
+    asked: (&str, &Method),
 ) {
     let Some(running) = &site.running else {
         return;
@@ -904,12 +905,12 @@ pub(crate) fn hold_login_superglobals(
 }
 
 /// The superglobals of a request from `remote` to `uri`, its path and
-/// query, whose form is `post`.
+/// query, whose form is `post`, made by `method`.
 pub(crate) fn globals(
     site: &Site,
     (headers, remote): (&HeaderMap, Vec<u8>),
     (uri, post): (&str, Value),
-    files: Value,
+    (method, files): (&Method, Value),
 ) -> Superglobals {
     let query = uri.split_once('?').map_or("", |(_, query)| query);
     // The home URL's, never the `Host` header's, which the client sets.
@@ -945,6 +946,7 @@ pub(crate) fn globals(
         ("SERVER_NAME", Some(server_name(&host).to_vec())),
         ("HTTP_HOST", Some(host.clone())),
         ("HTTPS", crate::login::is_ssl(site).then(|| b"on".to_vec())),
+        ("REQUEST_METHOD", Some(method.as_str().as_bytes().to_vec())),
     ];
     let server = sent
         .into_iter()

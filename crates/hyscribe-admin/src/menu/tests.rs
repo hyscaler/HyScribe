@@ -758,6 +758,38 @@ fn extension_pages_take_php_s_places() {
     );
 }
 
+/// `add_submenu_page()` of a menu's own slug, added first, is the submenu's
+/// first entry with its own title, and no entry for the menu is added before
+/// it; added after another page it is a second entry, as PHP appends it.
+#[test]
+fn a_submenu_page_of_its_menu_s_slug_is_the_first_entry() {
+    let titled = |parent: Option<&str>, title: &str, slug: &str| crate::menu::PluginPage {
+        menu_title: title.into(),
+        ..plugin(parent, "read", slug, None)
+    };
+    let menu_of = |pages: Vec<crate::menu::PluginPage>| {
+        let user = Paged(&["read"], pages);
+        admin_menu(&user, &dashboard(), Look::Block, "").unwrap()
+    };
+    let menu = menu_of(vec![
+        titled(None, "Shop", "ext-shop"),
+        titled(Some("ext-shop"), "Orders", "ext-shop"),
+        titled(Some("ext-shop"), "Reports", "ext-reports"),
+    ]);
+    assert!(menu.contains("<li class=\"wp-first-item\"><a href='admin?page=ext-shop' class=\"wp-first-item\">Orders</a></li>"));
+    assert!(menu.contains("<a href='admin?page=ext-reports'>Reports</a>"));
+    assert!(!menu.contains("class=\"wp-first-item\">Shop</a>"), "{menu}");
+    // Another page first: the menu's own entry is there, and this one last.
+    let menu = menu_of(vec![
+        titled(None, "Shop", "ext-shop"),
+        titled(Some("ext-shop"), "Reports", "ext-reports"),
+        titled(Some("ext-shop"), "Orders", "ext-shop"),
+    ]);
+    assert!(menu.contains("class=\"wp-first-item\">Shop</a>"), "{menu}");
+    let at = |text: &str| menu.find(text).unwrap_or_else(|| panic!("{text}"));
+    assert!(at(">Reports</a>") < at(">Orders</a>"));
+}
+
 /// A page whose slug is a file name (`add_menu_page( ..., 'list.php' )`) is
 /// no core file: it and the pages under it link through `admin.php`, its hook
 /// leaves `.php` out, and the command palette gives the slug, as PHP does.

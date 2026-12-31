@@ -1213,7 +1213,10 @@ fn admin_pages(list: &[Arc<Extension>]) -> Vec<(usize, AdminPage)> {
                 pending.push((ext, parent, page));
                 continue;
             }
-            if seen.insert(page.slug.as_str()) {
+            // A submenu page of its own menu's slug stays beside the menu's,
+            // the extension's own, the first entry of its submenu.
+            let first_entry = page.parent.as_deref() == Some(page.slug.as_str());
+            if seen.insert(page.slug.as_str()) || first_entry {
                 if page.parent.is_none() {
                     tops.insert(page.slug.as_str(), ext);
                 }

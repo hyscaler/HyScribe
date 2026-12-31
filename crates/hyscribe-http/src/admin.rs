@@ -8,7 +8,7 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::Response;
 use hyscribe_admin::about::{Tab, about};
 use hyscribe_admin::actions::{ActionSite, Asked, Body, Refusal, admin_ajax};
@@ -3879,7 +3879,12 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
         if let Some(post_type) = meta_box_save(&reads, asking) {
             running.request.saving_meta_boxes(&post_type);
         }
-        let mut globals = crate::extensions::globals(site, held, (uri, form), files);
+        let method = if asking.post {
+            Method::POST
+        } else {
+            Method::GET
+        };
+        let mut globals = crate::extensions::globals(site, held, (uri, form), (&method, files));
         let withheld = crate::extensions::admin_withheld(asking.uri.path(), &globals.request);
         crate::extensions::withhold(&mut globals, &withheld);
         running.superglobals.set((globals, uploads));

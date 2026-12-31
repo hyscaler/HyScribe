@@ -6398,7 +6398,14 @@ async fn styles_are_served_as_far_as_ported() {
             placement: "maybe".into(),
             ..style("s")
         };
-        assert_eq!(theme.register_asset("x", &script), Err(UNSERVED.into()));
+        // The refusal says which placements are taken.
+        let refused = theme.register_asset("x", &script).unwrap_err();
+        assert!(refused.contains("\"maybe\""), "{refused}");
+        assert!(refused.contains(UNSERVED), "{refused}");
+        assert!(
+            refused.contains("\"true\"") && refused.contains("\"false\""),
+            "{refused}"
+        );
         let needs = Asset {
             deps: vec!["nobody".into()],
             ..style("d")
@@ -6750,6 +6757,75 @@ async fn style_media_and_rtl_print_as_php_prints_them() {
         assert_eq!(data, Ok(false));
         let data = theme.add_data(AssetKind::Style, "nobody", ("alt", "1"));
         assert_eq!(data, Err(UNSERVED.into()));
+    })
+    .await
+    .unwrap();
+}
+
+/// A style given the `conditional` data prints nothing and needs nothing,
+/// as `WP_Styles::add_data()` and `do_item()` have it since WordPress 6.9;
+/// a style that needs it still prints, and a false value only drops what it
+/// needs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conditional_style_is_not_printed_and_drops_what_it_needs() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let global = Arc::new(hyscribe_render::theme::classic_global_styles(
+            (Some(HELLO_THEME_JSON), None),
+            None,
+            &no_supports,
+        ));
+        let theme = Theme::default();
+        let style = |handle: &str, deps: &[&str]| Asset {
+            kind: AssetKind::Style,
+            handle: handle.into(),
+            src: format!("{handle}.css"),
+            deps: deps.iter().map(|dep| dep.to_string()).collect(),
+            version: Some("1.0".into()),
+            placement: "all".into(),
+        };
+        for (handle, deps) in [
+            ("a", &[][..]),
+            ("b", &["a"][..]),
+            ("c", &["a"][..]),
+            ("d", &["c"][..]),
+            ("e", &["a"][..]),
+            ("g", &[][..]),
+            ("f", &["g"][..]),
+        ] {
+            theme
+                .register_asset("hyscribe-test", &style(handle, deps))
+                .unwrap();
+        }
+        let conditional = |handle: &str, value: &str| {
+            theme.add_data(AssetKind::Style, handle, ("conditional", value))
+        };
+        // The data of a handle nobody registered is refused as a miss.
+        assert_eq!(conditional("nobody", "lt IE 9"), Ok(false));
+        assert_eq!(conditional("b", "0"), Ok(true));
+        assert_eq!(conditional("c", "lt IE 9"), Ok(true));
+        assert_eq!(conditional("e", "lt IE 9"), Ok(true));
+        // A later false value prints it again, its dependencies still gone.
+        assert_eq!(conditional("e", ""), Ok(true));
+        theme.begin((&site, &request), &[], (&untitled(), Some(global)));
+        for handle in ["b", "c", "d", "e", "f"] {
+            theme.enqueue(AssetKind::Style, handle).unwrap();
+        }
+        let head = ThemeCall::Print("wp_head".into(), Vec::new());
+        let Ok(Value::String(printed)) = theme.answer(&head) else {
+            panic!("no head");
+        };
+        let printed = String::from_utf8(printed).unwrap();
+        // `b` prints with its dependencies gone, `c` not at all, `d` that
+        // needed `c` and `e` that was marked false again.
+        assert!(printed.contains("/b.css"), "{printed}");
+        assert!(!printed.contains("/a.css"), "{printed}");
+        assert!(!printed.contains("/c.css"), "{printed}");
+        assert!(printed.contains("/d.css"), "{printed}");
+        assert!(printed.contains("/e.css"), "{printed}");
+        // A style of another handle keeps what it needs.
+        assert!(printed.contains("/g.css"), "{printed}");
+        assert!(printed.contains("/f.css"), "{printed}");
     })
     .await
     .unwrap();

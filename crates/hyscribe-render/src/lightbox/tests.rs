@@ -278,6 +278,49 @@ fn matches_php() {
     assert_eq!(golden.lines().count(), 55);
 }
 
+/// An extension that took `block_core_image_render_lightbox` off
+/// `render_block_core/image` at 15 leaves the image without its lightbox, and
+/// the other image filters' priorities are not that one.
+struct NoLightbox(i32);
+
+impl hyscribe_model::hooks::Dispatch for NoLightbox {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn core_removed(&self, hook: &str, function: &str, priority: i32) -> bool {
+        hook == "render_block_core/image"
+            && function == "block_core_image_render_lightbox"
+            && priority == self.0
+    }
+}
+
+#[test]
+fn a_lightbox_taken_off_the_image_filter_is_not_added() {
+    let theme = twentytwentyfive_with(user_styles("block").as_bytes(), &[]);
+    let site = Attached::new();
+    let request = Request::default();
+    let markup = br#"<!-- wp:image {"id":9001} --><figure class="wp-block-image"><img src="x" alt="a"/></figure><!-- /wp:image -->"#;
+    let render = |priority: i32| {
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+            std::sync::Arc::new(NoLightbox(priority));
+        hyscribe_model::hooks::scoped(&dispatch, || {
+            let mut renderer = Renderer::new(&theme, &site, &request);
+            String::from_utf8(renderer.render(markup)).unwrap()
+        })
+    };
+    // Taken off at 15, where core adds it: no lightbox markup.
+    assert!(!render(15).contains("wp-lightbox-container"));
+    // A callback at another priority is none of core's.
+    assert!(render(14).contains("wp-lightbox-container"));
+}
+
 /// `{$name}` is replaced once, and a `{$` that names nothing stays.
 #[test]
 fn fill_replaces_names_once() {

@@ -778,8 +778,16 @@ impl Renderer<'_> {
             |html: Value| Value::String(this.borrow_mut().lightbox(block, html.to_php_string()));
         let mut core: Vec<CoreFilter<'_>> = vec![(10, Box::new(own))];
         // `add_filter( 'render_block_core/image', 'block_core_image_render_lightbox', 15, 3 )`,
-        // which an image with the lightbox on leaves added for the next.
-        if block.name.as_deref() == Some("core/image") && this.borrow().lightbox {
+        // which an image with the lightbox on leaves added for the next, and
+        // an extension may take off.
+        let removed = || {
+            hooks::core_removed(
+                "render_block_core/image",
+                "block_core_image_render_lightbox",
+                15,
+            )
+        };
+        if block.name.as_deref() == Some("core/image") && this.borrow().lightbox && !removed() {
             core.push((15, Box::new(lightbox)));
         }
         apply_filters_among_with(&named, html, parsed, core).to_php_string()

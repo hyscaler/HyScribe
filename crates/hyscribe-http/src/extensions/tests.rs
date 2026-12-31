@@ -2683,6 +2683,24 @@ async fn a_request_s_user_writes_are_bounded_and_not_kept() {
     assert_eq!(write(&live).await, (Ok(Ok(1)), Ok(Ok(1))));
 }
 
+/// A page that read the request's superglobals, `REQUEST_METHOD` among them,
+/// is not one the page cache keeps, as a HEAD and a GET would share it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_of_the_request_method_is_not_kept() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_writer, live) = scratch(Theme::new(false), None).await;
+    let kept = |live: &Live| live.7.1.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(!kept(&live));
+    let read = asked(&live, |live| {
+        let held = live.superglobals();
+        held.server.iter().any(|(name, _)| name == "REQUEST_METHOD")
+    })
+    .await;
+    assert!(kept(&live));
+    // Nothing held yet, so there is no method to read.
+    assert!(!read);
+}
+
 /// `wp_hash()` with a plugin's scheme signs under `secret_key`, drawn and
 /// stored once and again over an empty value. A core scheme is never signed.
 #[tokio::test(flavor = "multi_thread")]

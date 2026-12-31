@@ -134,6 +134,34 @@ fn a_parent_must_be_an_active_top_level_page() -> Result<(), Fault> {
     Ok(())
 }
 
+/// A submenu page of its own menu's slug stays beside the menu's page, and
+/// both callbacks print on the one page hook, each once, as PHP runs them.
+#[test]
+fn a_menu_and_its_first_entry_print_both_callbacks() -> Result<(), Fault> {
+    let top = "hyscribe-test-top";
+    let held = |pages: Vec<AdminPage>| -> Result<(usize, Vec<u8>), Fault> {
+        let mut loaded = load(&["ext"], Limits::default())?;
+        let mut list = Arc::try_unwrap(loaded.extensions).ok().unwrap().list;
+        Arc::get_mut(&mut list[0]).unwrap().registered.pages = pages;
+        loaded.extensions = Arc::new(Extensions::new(list));
+        let request = loaded.request(&TestSite::new());
+        Ok((request.pages().len(), request.page(0, top).unwrap()))
+    };
+    let menu = |number| page(None, ("T", "T"), "read", top, number);
+    let first = |number| page(Some(top), ("First", "First"), "read", top, number);
+    let (top_page, sub_page) = (callback("TopPage"), callback("SubPage"));
+    let (one, printed_top) = held(vec![menu(top_page)])?;
+    let (_, printed_sub) = held(vec![menu(sub_page)])?;
+    assert!(one == 1 && !printed_top.is_empty() && printed_top != printed_sub);
+    let (two, both) = held(vec![menu(top_page), first(sub_page)])?;
+    assert_eq!(two, 2);
+    assert_eq!(both, [printed_top.clone(), printed_sub].concat());
+    // The same callback twice is added once.
+    let (two, same) = held(vec![menu(top_page), first(top_page)])?;
+    assert_eq!((two, same), (2, printed_top));
+    Ok(())
+}
+
 #[test]
 fn saved_notices_follow_the_group_and_the_page_owner() -> Result<(), Fault> {
     let loaded = load(&["ext", "ext-b"], Limits::default())?;

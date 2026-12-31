@@ -1260,17 +1260,28 @@ impl Request {
         let found = self
             .registered_page(slug)
             .filter(|(owner, _)| *owner == ext);
-        let Some((_, page)) = found else {
+        if found.is_none() {
             return Some(Vec::new());
-        };
+        }
+        // A menu and its own first entry (`add_submenu_page()` of the menu's
+        // slug) hang their callbacks on the one page hook: each runs, in the
+        // order added, and a callback added twice runs once.
+        let mut callbacks: Vec<u32> = Vec::new();
+        let named = self.0.extensions.pages.iter();
+        for (_, page) in named.filter(|(owner, page)| *owner == ext && page.slug == slug) {
+            if !callbacks.contains(&page.callback) {
+                callbacks.push(page.callback);
+            }
+        }
         let args = [Value::String(Vec::new())];
-        let answer = self
-            .0
-            .call(ext, page.callback, slug, &args, Registered::Other)?;
-        Some(match answer {
-            Value::String(printed) => printed,
-            _ => Vec::new(),
-        })
+        let mut out = Vec::new();
+        for callback in callbacks {
+            let answer = self.0.call(ext, callback, slug, &args, Registered::Other)?;
+            if let Value::String(printed) = answer {
+                out.extend(printed);
+            }
+        }
+        Some(out)
     }
 
     /// The active extensions' dashboard widgets (SDK 0.9): each with its

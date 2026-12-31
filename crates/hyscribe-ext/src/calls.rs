@@ -604,9 +604,10 @@ fn remove(state: &mut State, (hook, callback, priority): (String, u32, i32)) -> 
     own && state.removed.insert((hook, callback, priority))
 }
 
-/// Core's `the_content`, `wp_head` and publish callbacks an extension may
-/// take off and put back, at PHP's priorities: none of them a check.
-const CORE_FILTERS: [(&str, &str, i32); 17] = [
+/// Core's `the_content`, `wp_head`, publish and image block callbacks an
+/// extension may take off and put back, at PHP's priorities: none of them a
+/// check.
+const CORE_FILTERS: [(&str, &str, i32); 18] = [
     ("set_comment_cookies", "wp_set_comment_cookies", 10),
     ("wp_head", "_wp_render_title_tag", 1),
     ("wp_head", "_block_template_render_title_tag", 1),
@@ -624,6 +625,11 @@ const CORE_FILTERS: [(&str, &str, i32); 17] = [
     ("the_content", "convert_smilies", 20),
     ("publish_post", "_delete_option_fresh_site", 0),
     ("publish_page", "_delete_option_fresh_site", 0),
+    (
+        "render_block_core/image",
+        "block_core_image_render_lightbox",
+        15,
+    ),
 ];
 
 /// The hooks of [`CORE_FILTERS`] that are actions, granted as such.
@@ -6338,7 +6344,14 @@ fn add_page(state: &mut State, page: AdminPage) -> Result<(), SdkError> {
     {
         return Err(SdkError::Invalid(format!("{parent} is not a menu")));
     }
-    if registered.pages.iter().any(|added| added.slug == page.slug) {
+    // A submenu page of its own menu's slug is that menu's first entry, with
+    // its own titles and callback, as `add_submenu_page()` lets it be: once,
+    // and only under a top level page of the extension, which the check of
+    // the parent above has found.
+    let own_menu = page.parent.as_deref() == Some(page.slug.as_str());
+    let taken =
+        |added: &AdminPage| added.slug == page.slug && !(own_menu && added.parent.is_none());
+    if registered.pages.iter().any(taken) {
         return Err(SdkError::Invalid(format!("page {} is added", page.slug)));
     }
     registered.pages.push(page);
@@ -7051,8 +7064,9 @@ fn localize(state: &State, handle: String, name: String, l10n: &str) -> Result<V
 }
 
 /// The names of `$_SERVER` the host serves.
-const SERVER: [&str; 9] = [
+const SERVER: [&str; 10] = [
     "REQUEST_URI",
+    "REQUEST_METHOD",
     "REMOTE_ADDR",
     "HTTP_USER_AGENT",
     "HTTP_REFERER",

@@ -5397,6 +5397,7 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
             ("HTTP_REFERER".into(), b"http://a.test/x".to_vec()),
             ("HTTP_ACCEPT_LANGUAGE".into(), b"de-DE".to_vec()),
             ("HTTP_HOST".into(), b"a.test:8080".to_vec()),
+            ("REQUEST_METHOD".into(), b"POST".to_vec()),
         ],
         get: Value::Array(vec![(key("g"), text("1"))]),
         post: Value::Array(vec![(key("a"), text("it's"))]),
@@ -5438,6 +5439,7 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
         r#"Err(SdkError::Invalid("check_ajax_referer takes text"))"#.into(),
         r#"Err(SdkError::Invalid("check_admin_referer takes text"))"#.into(),
         r#"Err(SdkError::Invalid("check_admin_referer takes text"))"#.into(),
+        bytes("POST"),
     ];
     assert_eq!(round(&request, "ext_superglobals"), expected.join(" "));
     let form = r#"{"post":{"a":"it's"},"files":{"f":{"name":"a.txt","tmp_name":"TMP:hello"}},"server":{"REMOTE_ADDR":"127.0.0.1","HTTP_USER_AGENT":null,"HTTP_REFERER":"http:\/\/a.test\/x"}}"#;
@@ -5473,7 +5475,7 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
     });
     let failed = r#"Err(SdkError::Failed("not UTF-8, which cannot cross"))"#;
     let expected = format!(
-        "Ok(None) Ok(None) Ok(None) Ok(None) {} {failed} Ok(\"[]\") {} None Ok(None) Ok(None) Ok(None) Ok(\"null\") Ok(\"null\") Ok(None) Ok(None) {} {} Ok(Bool(false)) Ok(Bool(false)) Ok(Bool(false)) {} {} {}",
+        "Ok(None) Ok(None) Ok(None) Ok(None) {} {failed} Ok(\"[]\") {} None Ok(None) Ok(None) Ok(None) Ok(\"null\") Ok(\"null\") Ok(None) Ok(None) {} {} Ok(Bool(false)) Ok(Bool(false)) Ok(Bool(false)) {} {} {} Ok(None)",
         expected[4],
         expected[7],
         expected[16],
@@ -5791,6 +5793,7 @@ fn the_client_needs_its_grant() -> Result<(), Fault> {
         r#"Err(SdkError::Invalid("check_ajax_referer takes text"))"#,
         r#"Err(SdkError::Invalid("check_admin_referer takes text"))"#,
         r#"Err(SdkError::Invalid("check_admin_referer takes text"))"#,
+        denied,
     ];
     assert_eq!(round(&request, "ext_superglobals"), expected.join(" "));
     Ok(())

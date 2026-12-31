@@ -757,6 +757,59 @@ async fn other_requests() {
     assert!(matches!(failed, Err(Error::Random(_))));
 }
 
+/// `options.php` posting a registered setting its default, with no row
+/// stored, writes what `update_option()` does: `get_option()` answers the
+/// default, so the same value changes nothing and no row is added, while a
+/// value that differs, as a string does from an integer, adds the row.
+#[tokio::test]
+async fn a_posted_registered_default_writes_what_update_option_writes() {
+    let _one = ONE.lock().await;
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let registered = |name: &str, default: Value| {
+        let args = Value::Array(vec![(Key::String(b"default".to_vec()), default)]);
+        (name.to_string(), args)
+    };
+    let dispatch = hyscribe_testkit::hooks::settings(vec![
+        registered("ext_same", text("given")),
+        registered("ext_other", text("given")),
+        registered("ext_int", Value::Int(5)),
+    ]);
+    let post = form(&[
+        ("action", "update"),
+        (
+            "page_options",
+            "ext_same,ext_other,ext_int,ext_unregistered",
+        ),
+        ("ext_same", "given"),
+        ("ext_other", "changed"),
+        ("ext_int", "5"),
+        ("ext_unregistered", "x"),
+    ]);
+    let screen = "/hs-admin/options";
+    let writer = writer().await;
+    let run = async {
+        let mut write = writer.begin().await.unwrap();
+        let asked = asked(screen, &[], &post);
+        let saved = screen_handler(screen, &asked)(&mut write, &asked, &Unread::default()).await;
+        assert!(matches!(saved, Ok(Answer::Redirect(_))));
+        let mut rows = Vec::new();
+        for name in ["ext_same", "ext_other", "ext_int", "ext_unregistered"] {
+            rows.push(write.option_value(name).await.unwrap());
+        }
+        rows
+    };
+    let rows = hyscribe_model::hooks::within(Some(dispatch), run).await;
+    assert_eq!(
+        rows,
+        [
+            None,
+            Some(b"changed".to_vec()),
+            Some(b"5".to_vec()),
+            Some(b"x".to_vec()),
+        ]
+    );
+}
+
 /// A Settings save shows to the next read of the option it wrote.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_settings_save_shows_to_the_next_read() {

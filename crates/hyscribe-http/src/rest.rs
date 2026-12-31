@@ -686,7 +686,7 @@ fn reply(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respons
         .flatten();
     let read = (&asked.headers, &asked.body, asked.peer);
     let uri = asked.uri.path_and_query().map_or("", |uri| uri.as_str());
-    let mut superglobals = crate::extensions::superglobals(site, read, (uri, post));
+    let mut superglobals = crate::extensions::superglobals(site, read, (uri, &asked.method));
     superglobals.0.headers = Some(crate::extensions::sent_headers(&asked.headers));
     let (form, files) = match upload {
         Some((form, files)) => (entries(form), files),

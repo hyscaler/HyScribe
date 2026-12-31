@@ -646,7 +646,8 @@ pub mod assets {
 
     /// `wp_script_add_data( $handle, $key, $value )` or
     /// `wp_style_add_data()` (SDK 0.6): a script's `strategy` (`defer` or
-    /// `async`) or `fetchpriority`, a style's `rtl` or `suffix`.
+    /// `async`) or `fetchpriority`, a style's `rtl`, `suffix` or `conditional`
+    /// (which prints nothing and drops what it needs).
     pub fn add_data(
         kind: AssetKind,
         handle: &str,
@@ -1127,7 +1128,8 @@ pub mod superglobals {
     use crate::sys::superglobals as wit;
 
     /// `wp_unslash( $_SERVER[ $name ] )` for the client's address, user agent
-    /// and referer and the site's own host and `HTTPS`, behind `[request] client`,
+    /// and referer, the request's method (`REQUEST_METHOD`) and the site's own
+    /// host and `HTTPS`, behind `[request] client`,
     /// and for `REQUEST_URI`, which needs no permission.
     pub fn server(name: &str) -> Result<Option<Vec<u8>>, SdkError> {
         wit::server(name)

@@ -3,7 +3,7 @@
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
-use axum::http::{HeaderMap, HeaderValue, Uri, header};
+use axum::http::{HeaderMap, HeaderValue, Method, Uri, header};
 use hyscribe_config::ImageLimits;
 
 use super::*;
@@ -1001,7 +1001,7 @@ async fn core_s_passwords_reach_no_extension() {
                 &requests[0][body][password]=s3cret&requests[0][path]=/x&n=1";
     let body = axum::body::Bytes::from_static(body.as_bytes());
     let read = |names: &[&[u8]], uri: &str| {
-        let mut held = superglobals(&site, (&headers, &body, None), (uri, true)).0;
+        let mut held = superglobals(&site, (&headers, &body, None), (uri, &Method::POST)).0;
         withhold(&mut held, names);
         held
     };
@@ -1072,7 +1072,7 @@ async fn a_post_s_password_reaches_no_extension_from_core_s_forms() {
         ("/hs-admin/admin", "ext_form", true),
     ] {
         let body = axum::body::Bytes::from(format!("action={action}&{fields}"));
-        let mut held = superglobals(&site, (&headers, &body, None), (path, true)).0;
+        let mut held = superglobals(&site, (&headers, &body, None), (path, &Method::POST)).0;
         let names = admin_withheld(path, &held.request);
         withhold(&mut held, &names);
         for read in [&held.post, &held.request] {
@@ -1097,7 +1097,7 @@ async fn an_autosaved_post_reaches_no_extension() {
         let body = format!("action={action}&data[wp_autosave][content]=draft&data[ext]=1");
         let body = axum::body::Bytes::from(body);
         let path = "/hs-admin/admin-ajax";
-        let mut held = superglobals(&site, (&headers, &body, None), (path, true)).0;
+        let mut held = superglobals(&site, (&headers, &body, None), (path, &Method::POST)).0;
         let names = admin_withheld(path, &held.request);
         withhold(&mut held, &names);
         for read in [&held.post, &held.request] {
@@ -1118,10 +1118,11 @@ async fn superglobals_hold_a_post_s_form_only() {
     let form = HeaderValue::from_static("application/x-www-form-urlencoded");
     headers.insert(header::CONTENT_TYPE, form);
     let body = axum::body::Bytes::from_static(b"a=1");
-    let read =
-        |post| crate::extensions::superglobals(&site, (&headers, &body, None), ("/x?b=2", post)).0;
-    assert_eq!(read(false).post, Value::Array(Vec::new()));
-    let posted = read(true);
+    let read = |method: &Method| {
+        crate::extensions::superglobals(&site, (&headers, &body, None), ("/x?b=2", method)).0
+    };
+    assert_eq!(read(&Method::GET).post, Value::Array(Vec::new()));
+    let posted = read(&Method::POST);
     assert_eq!(
         posted.post.get_str("a"),
         Some(&Value::String(b"1".to_vec()))
@@ -1132,8 +1133,15 @@ async fn superglobals_hold_a_post_s_form_only() {
         named("REQUEST_URI", "/x?b=2"),
         named("SERVER_NAME", "127.0.0.1"),
         named("HTTP_HOST", "127.0.0.1:8081"),
+        named("REQUEST_METHOD", "POST"),
     ];
     assert_eq!(posted.server, own);
+    // The method as PHP has it, whatever it is: HEAD and PUT keep their name.
+    for method in [Method::GET, Method::HEAD, Method::PUT, Method::DELETE] {
+        let held = read(&method);
+        let found = held.server.iter().find(|(key, _)| key == "REQUEST_METHOD");
+        assert_eq!(found, Some(&named("REQUEST_METHOD", method.as_str())));
+    }
     assert_eq!(posted.get.get_str("b"), Some(&Value::String(b"2".to_vec())));
     headers.insert(header::HOST, HeaderValue::from_static("evil.test"));
     // What the client accepts, a header sent twice joined by a comma.
@@ -1143,7 +1151,8 @@ async fn superglobals_hold_a_post_s_form_only() {
         header::ACCEPT_LANGUAGE,
         HeaderValue::from_static("fr-FR,fr;q=0.9"),
     );
-    let accepted = crate::extensions::superglobals(&site, (&headers, &body, None), ("/", true)).0;
+    let accepted =
+        crate::extensions::superglobals(&site, (&headers, &body, None), ("/", &Method::POST)).0;
     let accept = [
         named("HTTP_ACCEPT", "text/html, */*;q=0.8"),
         named("HTTP_ACCEPT_LANGUAGE", "fr-FR,fr;q=0.9"),
@@ -1153,12 +1162,14 @@ async fn superglobals_hold_a_post_s_form_only() {
     headers.remove(header::ACCEPT_LANGUAGE);
     let mut secure = site_with(&[("siteurl", b"HTTPS://example.com/wp")]).await;
     secure.home = "https://example.com/blog".into();
-    let server = crate::extensions::superglobals(&secure, (&headers, &body, None), ("/", true)).0;
+    let server =
+        crate::extensions::superglobals(&secure, (&headers, &body, None), ("/", &Method::POST)).0;
     let own = [
         named("REQUEST_URI", "/"),
         named("SERVER_NAME", "example.com"),
         named("HTTP_HOST", "example.com"),
         named("HTTPS", "on"),
+        named("REQUEST_METHOD", "POST"),
     ];
     assert_eq!(server.server, own);
     // A multipart body is read as the form of a page's `POST`; one that

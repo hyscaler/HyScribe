@@ -5,6 +5,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-31: A menu under the mark
 
 - The HyScribe mark in the toolbar, on admin screens and on pages of the site, opens a menu as the WordPress logo does: About HyScribe and Get Involved (for who may read), and links to the site, the documentation and the issue tracker. The mark still links to the Dashboard ([ADR 0008](docs/adr/0008-hs-admin-emulates-wp-admin.md), amendment of 2026-12-31)
+
 ## 2026-12-31: Fixes after v0.2.15
 
 - Front pages now show the Site Icon, including changes in a Customizer preview. The favicon redirect uses the filtered icon URL. The Themes grid and details dialog omit Live Preview when a theme has no preview link
@@ -12,6 +13,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: saving the Menus screen under an installed theme answered 500 and wrote nothing, since v0.2.14. The theme's name was read in a way the save does not allow. Every action of the screen is now tested under an installed theme
 - Fixed: a view of the Plugins screen deactivated each active plugin no installed extension stands in for, so PHP WordPress ran without it after a switch back. WordPress deactivates a plugin only when its file is gone, which HyScribe cannot see, so such a plugin now stays active and the screen names it as one HyScribe does not run. A path that climbs out of the plugins folder is still deactivated, as in WordPress
 - Fixed: an extension's callbacks on `get_the_guid`, `the_title`, `rest_prepare_{$post_type}` and the excerpt hooks could not ask which post the REST API was preparing, nor in a feed item, a revision or the content abilities. Each now finds its post as `get_the_ID()` answers, as in PHP, the post it replaced put back afterwards, recorded from PHP 7.2 for posts, pages, media and the feeds
+- An extension reads `$_SERVER['REQUEST_METHOD']` (HEAD and PUT as sent), with `[request] client`; an answer that read it is not kept by the page cache
+- A script registered with a placement other than `true`, `false` or empty is refused with an error that names the placements taken
+- A style given the `conditional` data prints nothing and loses its dependencies, as `WP_Styles` has done since WordPress 6.9
+- An extension may take `block_core_image_render_lightbox` off `render_block_core/image` at priority 15; the image block then renders without the lightbox
+- A submenu page whose slug is its own menu's is accepted as that menu's first entry, with its own title, and both callbacks print on the page
 
 ## 2026-12-31: v0.2.15
 

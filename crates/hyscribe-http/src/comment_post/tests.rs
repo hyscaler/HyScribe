@@ -874,7 +874,7 @@ async fn a_posted_review_is_kept_as_php_s_plugin_keeps_it() {
     };
     let (asked, _) = asked_of(form, "");
     let read = (&asked.headers, &asked.body, asked.peer);
-    crate::extensions::hold_superglobals(&site, read, (PATH, true));
+    crate::extensions::hold_superglobals(&site, read, (PATH, &axum::http::Method::POST));
     let action = async |conn: &mut Connection, ()| {
         let posting = post((&site, &writer), conn, (form, ""), None);
         let reply =
@@ -1576,7 +1576,8 @@ async fn comment_extensions_read_the_same_multipart_fields() {
     let body = axum::body::Bytes::from_static(
         b"--B\nContent-Disposition: form-data; name=comment\n\nhello\n--B\nNo name\n\nignored\n--B--\n",
     );
-    let read = |uri| crate::extensions::superglobals(&site, (&headers, &body, None), (uri, true));
+    let post = &axum::http::Method::POST;
+    let read = |uri| crate::extensions::superglobals(&site, (&headers, &body, None), (uri, post));
     let (held, uploads) = read("/sub/wp-comments-post.php?x=y");
     assert!(uploads.is_empty());
     assert_eq!(held.post, read_form(kind.as_bytes(), &body).unwrap());

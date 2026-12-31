@@ -6452,6 +6452,7 @@ fn superglobals_round(_: Vec<Value>) -> Answer {
             "check_admin_referer",
             &[Value::Json("[1]".into()), "n".into()],
         ),
+        &superglobals::server("REQUEST_METHOD"),
     ])
 }
 

@@ -12,6 +12,8 @@
 
 use hyscribe_phpser::{Value, rawurlencode, urldecode};
 
+use crate::site::Site;
+
 /// The shortcodes WordPress core registers, in registration order.
 pub const CORE_SHORTCODE_TAGS: [&[u8]; 7] = [
     b"wp_caption",
@@ -385,6 +387,30 @@ pub(crate) fn sprintf(format: &[u8], args: &[&[u8]]) -> Option<Vec<u8>> {
         rest = after.strip_prefix(b"s")?;
         out.extend_from_slice(args.get(index)?);
     }
+}
+
+/// `set_url_scheme( $url )`: `url`, trimmed, with `scheme` in place of the
+/// word characters before its `://`, a `//` one gaining it.
+pub(crate) fn with_scheme(url: &[u8], scheme: &[u8]) -> Vec<u8> {
+    let url = hyscribe_phpser::php_trim(url);
+    let url = url
+        .strip_prefix(b"//")
+        .map_or(url.to_vec(), |rest| [b"http://", rest].concat());
+    let named = url.windows(3).position(|w| w == b"://").filter(|at| {
+        let (name, _) = url.split_at(*at);
+        !name.is_empty() && name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+    });
+    match named {
+        Some(at) => [scheme, url.split_at(at).1].concat(),
+        None => url,
+    }
+}
+
+/// `set_url_scheme( $url )` for the request: `http` unless the site's home
+/// URL is on HTTPS.
+pub(crate) fn set_url_scheme(site: &dyn Site, url: &[u8]) -> Vec<u8> {
+    let secure = site.home_url().starts_with(b"https:");
+    with_scheme(url, if secure { b"https" } else { b"http" })
 }
 
 /// `untrailingslashit()`.

@@ -1852,11 +1852,29 @@ async fn page(
             (content_type, body).into_response()
         }
         Outcome::Favicon => {
-            let icon = format!(
-                "{}/wp-includes/images/w-logo-gray-white-bg.png",
-                site.option("siteurl")
-            );
-            (StatusCode::FOUND, [(header::LOCATION, icon), redirect_by()]).into_response()
+            let reading = site.clone();
+            let icon = tokio::task::spawn_blocking(hyscribe_model::hooks::carry(move || {
+                let reads = Reads::new(&reading, tokio::runtime::Handle::current());
+                let url = hyscribe_render::head::favicon_url(&reads);
+                reads.finish().map(|()| url)
+            }))
+            .await;
+            let url = match finished(&site, icon) {
+                Ok(url) => url,
+                Err(error) => return html(error),
+            };
+            let content_type = [(header::CONTENT_TYPE, "text/html; charset=UTF-8")];
+            if hyscribe_phpser::is_empty_string(&url) {
+                content_type.into_response()
+            } else {
+                let location = sent_location(&lossy(&url));
+                (
+                    StatusCode::FOUND,
+                    content_type,
+                    [(header::LOCATION, location), redirect_by()],
+                )
+                    .into_response()
+            }
         }
         Outcome::Page(mut page) => {
             let embed = embeds(&query, &uri, page.request.singular);

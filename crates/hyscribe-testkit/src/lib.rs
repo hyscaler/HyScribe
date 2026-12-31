@@ -357,6 +357,18 @@ pub fn unbuilt_links(page: &str) -> String {
     ] {
         page = cut(&page, start, end);
     }
+    // PHP's templates assume that every compatible theme has a link: require
+    // the guard around the anchors in both.
+    let preview = "\t\t\t\t\t\t\t\t\t\t<a class=\"button button-compact button-primary load-customize hide-if-no-customize\"\n\t\t\t\t\t\thref=\"{{{ data.actions.customize }}}\"\n\t\t\t\t\t\taria-label=\"Live Preview {{ data.name }}\"\n\t\t\t\t\t>Live Preview</a>";
+    let customize = "\t\t\t\t<a class=\"button button-compact button-primary customize load-customize hide-if-no-customize\"\n\t\t\t\t\thref=\"{{{ data.actions.customize }}}\"\n\t\t\t\t>Customize</a>";
+    page = page.replace(
+        preview,
+        &format!("\t\t\t\t\t<# if ( data.actions.customize ) {{ #>\n{preview}\n\t\t\t\t\t<# }} #>"),
+    );
+    page = page.replace(
+        customize,
+        &format!("\t\t\t\t<# if ( data.actions.customize ) {{ #>\n{customize}\n\t\t\t\t<# }} #>"),
+    );
     lone_themes(&page)
 }
 

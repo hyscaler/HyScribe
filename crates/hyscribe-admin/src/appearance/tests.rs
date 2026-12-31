@@ -206,3 +206,41 @@ fn a_child_without_its_parent_is_not_listed() {
     };
     assert!(listed_installed(std::slice::from_ref(&orphan)).is_empty());
 }
+
+/// The grid, its JSON and both templates leave out Live Preview for a theme
+/// that has no link, where PHP prints an empty `href`.
+#[test]
+fn live_preview_needs_a_link() {
+    let path = "/hs-admin/themes";
+    let canonical = format!("{SITE}{path}");
+    let Answer::Page(page) = themes(
+        &Role("x36:administrator"),
+        &request(&canonical, path, &BROWSER),
+        Notice::None,
+    ) else {
+        panic!("themes");
+    };
+    let settings = page.split_once("var _wpThemeSettings = ").unwrap().1;
+    let settings = settings.split_once(";\n").unwrap().0;
+    let settings = hyscribe_phpser::json_decode(settings.as_bytes()).unwrap();
+    let listed = settings.get_str("themes").unwrap().as_array().unwrap();
+    let omitted = listed
+        .iter()
+        .filter(|(_, entry)| entry.get_path(&["actions", "customize"]) == Some(&Value::Null))
+        .count();
+    assert!(omitted > 0);
+    let grid = page.split_once("id=\"tmpl-theme\"").unwrap().0;
+    assert_eq!(
+        grid.matches(">Live Preview</a>").count() + grid.matches(">Customize</a>").count(),
+        listed.len() - omitted
+    );
+    assert!(!grid.contains("href=\"\"\n\t\t\t\t\taria-label=\"Live Preview"));
+    for template in ["tmpl-theme", "tmpl-theme-single"] {
+        let body = page.split_once(&format!("id=\"{template}\"")).unwrap().1;
+        let body = body.split_once("</script>").unwrap().0;
+        let (before, after) = body.split_once(">Live Preview</a>").unwrap();
+        let guard = before.rsplit_once("<#").unwrap().1;
+        assert!(guard.starts_with(" if ( data.actions.customize ) { #>"));
+        assert!(after.trim_start().starts_with("<# } #>"));
+    }
+}

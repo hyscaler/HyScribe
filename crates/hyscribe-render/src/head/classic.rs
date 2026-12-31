@@ -7,8 +7,7 @@
 //! styles and the styles enqueued after the head into it once the page is
 //! done (`wp_hoist_late_printed_styles()`), and the toolbar of a user who
 //! shows it. Not ported yet: the late core block styles, which no template
-//! tag served enqueues yet, font faces, a site icon and a `custom_css`
-//! post's styles.
+//! tag served enqueues yet, font faces and a `custom_css` post's styles.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -192,6 +191,7 @@ impl ClassicPage<'_> {
         core.push(Core::at(10, || head.rest_links()));
         core.push(Core::at(10, super::generator));
         core.push(Core::at(10, || head.canonical(true, None)));
+        core.push(super::icon::wp_site_icon(self.site));
         core.push(Core::at(101, || {
             super::wp_custom_css_cb(self.site, self.stylesheet)
         }));

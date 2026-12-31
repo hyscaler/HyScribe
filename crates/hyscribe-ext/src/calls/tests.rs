@@ -3962,3 +3962,26 @@ fn a_page_is_untrashed_only_where_granted() {
 fn strings_of(names: &[&str]) -> std::collections::BTreeSet<String> {
     names.iter().map(|name| name.to_string()).collect()
 }
+
+#[test]
+fn the_site_icon_is_on_wp_head_at_99() {
+    use hyscribe_model::hooks::Dispatch;
+
+    let grants = crate::Grants {
+        actions: strings(["wp_head"]),
+        ..crate::Grants::default()
+    };
+    let (store, request, _site) = live_store(grants);
+    let change = |priority, remove| {
+        core_filter(
+            store.data(),
+            ("wp_head".into(), "wp_site_icon".into(), priority),
+            remove,
+        )
+    };
+    assert!(matches!(change(98, true), Err(SdkError::Invalid(_))));
+    assert_eq!(change(99, true), Ok(true));
+    assert!(request.core_removed("wp_head", "wp_site_icon", 99));
+    assert_eq!(change(99, false), Ok(true));
+    assert!(!request.core_removed("wp_head", "wp_site_icon", 99));
+}

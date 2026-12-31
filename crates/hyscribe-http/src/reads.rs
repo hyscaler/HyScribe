@@ -421,6 +421,9 @@ impl RenderSite for Reads<'_> {
         let stored = self.site.options.get(name).map(Vec::as_slice);
         match self.site.url(name).or(stored) {
             Some(value) => Some(value.to_vec()),
+            // WordPress autoloads site_icon, so a page view of a site without
+            // an icon reads no row.
+            None if name == "site_icon" => None,
             None => self.memo(&self.options, name.to_string(), || {
                 self.wait(self.site.db.option(name))
             }),

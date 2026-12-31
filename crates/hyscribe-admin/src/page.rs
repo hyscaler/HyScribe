@@ -10,13 +10,14 @@ use hyscribe_phpser::{
 };
 use hyscribe_render::head::{
     A11Y_REGIONS, PageModule, admin_script_modules, emoji_detection_script, json_hex_tag,
+    site_icon_tags,
 };
 use hyscribe_render::kses::wp_kses_post;
 use hyscribe_render::post::sanitize_html_class;
 use hyscribe_render::theme::Theme;
 
 use crate::admin_bar::{BarSite, BarView, Browser, admin_bar};
-use crate::assets::{Assets, Urls, cookie_path, inline_script, site_icon_tags};
+use crate::assets::{Assets, Urls, cookie_path, inline_script};
 use crate::look::{bar_style, editor_icon_style, mark_icon, porting_mailto, welcome_style};
 use crate::menu::{Look, Screen, admin_menu, clean_links, commands};
 

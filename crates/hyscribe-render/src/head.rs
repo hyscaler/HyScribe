@@ -28,7 +28,9 @@ mod block_styles;
 pub mod classic;
 mod embed;
 pub(crate) mod footer;
+mod icon;
 pub use footer::A11Y_REGIONS;
+pub use icon::{favicon_url, site_icon_tags};
 mod title;
 
 use block_styles::{BLOCK_STYLES, THEME_STYLES};
@@ -236,6 +238,7 @@ pub fn wp_head(
             modules.head()
         }),
         Core::at(50, || head.font_faces()),
+        icon::wp_site_icon(site),
     ]);
     out.extend(do_action_printing("wp_head", &[], core));
     out.extend_from_slice(b"</head>");

@@ -791,6 +791,9 @@ fn quiet_writes_are_the_unseen_ones() {
     assert!(quiet(&unseen));
     for seen in [
         changes(&["blogname"], &[]),
+        changes(&["site_icon"], &[]),
+        changes(&[], &[(Table::Postmeta, "_wp_attachment_metadata")]),
+        changes(&[], &[(Table::Postmeta, "_wp_attached_file")]),
         // The Additional CSS: its theme mod, and its post saved or deleted.
         changes(&["theme_mods_twentytwentyfive"], &[]),
         Changes {

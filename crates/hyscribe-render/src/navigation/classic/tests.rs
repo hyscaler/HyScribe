@@ -5,8 +5,8 @@ use std::cell::RefCell;
 use hyscribe_model::{Post, Term};
 
 use super::*;
+use crate::formatting::with_scheme;
 use crate::outbound::Hooks;
-use context::with_scheme;
 
 mod objects;
 use crate::template::Renderer;

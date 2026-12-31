@@ -18,11 +18,16 @@ BASE="${HYSCRIBE_PHP_URL:-http://127.0.0.1:8081}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/crates/hyscribe-admin/tests/golden/site-icon.tsv"
 MU=/var/www/html/wp-content/mu-plugins
+FRONT="$ROOT/crates/hyscribe-http/tests/golden/site-icon-front.tsv"
+THEMES=/var/www/html/wp-content/themes
+HEADERS=$(mktemp)
 TMP=$(mktemp)
 NONCES=$(mktemp)
 sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress; }
 cleanup() {
-  rm -f "$TMP" "$NONCES"
+  rm -f "$TMP" "$NONCES" "$HEADERS"
+  "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-options.php"
+  "$DOCKER" exec "$NAME" rm -rf "$THEMES/hs-plain"
   echo "DELETE FROM wp_posts WHERE ID BETWEEN 951 AND 954; DELETE FROM wp_postmeta WHERE meta_id BETWEEN 951 AND 958;" | sql
   "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-as-role.php" "$MU/hyscribe-variants.php"
   "$ROOT/reference/admin-look/look.sh" remove || true
@@ -59,3 +64,29 @@ for variant in h9iconbare h9iconpdf h9iconnone; do
   record "$variant" wp-admin/tools.php administrator
 done
 wc -l "$OUT"
+
+# The icon tags in head order, and do_favicon()'s status and headers.
+"$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-options.php" < "$ROOT/reference/pages/options.php"
+tar -C "$ROOT/reference/package-themes/themes" -cf - hs-plain | "$DOCKER" exec -i "$NAME" tar -C "$THEMES" --no-same-owner -xf -
+: > "$FRONT"
+front() {
+  local options="template=$2&stylesheet=$2&site_icon=$3"
+  curl -sf -o "$TMP" -H "X-HyScribe-Options: $options" "$BASE/"
+  printf '%s\t%s\t' "$1" "$3" >> "$FRONT"
+  php -r '
+    $head = explode( "</head>", file_get_contents( $argv[1] ) )[0];
+    preg_match_all( "~<(?:link rel=\"(?:icon|apple-touch-icon)\"|meta name=\"msapplication-TileImage\")[^>]*>~", $head, $tags );
+    echo implode( "|", $tags[0] ), "\n";' "$TMP" >> "$FRONT"
+}
+header() {
+  awk -v name="$1:" 'tolower($1) == name { sub(/^[^:]*: */, ""); sub(/\r$/, ""); print }' "$HEADERS"
+}
+for icon in 951 0 9999; do
+  front block twentytwentyfive "$icon"
+  status=$(curl -sf -D "$HEADERS" -o "$TMP" -w '%{http_code}' \
+    -H "X-HyScribe-Options: permalink_structure=%2F%25postname%25%2F&site_icon=$icon" "$BASE/favicon.ico")
+  test ! -s "$TMP"
+  printf 'favicon\t%s\t%s\t%s\t%s\t%s\n' "$icon" "$status" "$(header location)" "$(header x-redirect-by)" "$(header content-type)" >> "$FRONT"
+done
+front classic hs-plain 951
+wc -l "$FRONT"

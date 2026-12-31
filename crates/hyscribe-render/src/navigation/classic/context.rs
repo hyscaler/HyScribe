@@ -9,9 +9,9 @@ use std::collections::HashMap;
 
 use hyscribe_kses::url_scheme;
 use hyscribe_model::{Post, Term};
-use hyscribe_phpser::{Value, is_empty_string, php_trim, urldecode};
+use hyscribe_phpser::{Value, is_empty_string, urldecode};
 
-use crate::formatting::untrailingslashit;
+use crate::formatting::{untrailingslashit, with_scheme};
 use crate::navigation::post_ancestors;
 use crate::permalinks::home_path;
 use crate::site::{Archive, NavMenuItem, Request, Site};
@@ -346,22 +346,5 @@ impl Context<'_> {
             }
         }
         item.classes = unique(classes);
-    }
-}
-
-/// `set_url_scheme( $url )`: `url` with the scheme of the home URL, which
-/// a request is served under.
-pub(super) fn with_scheme(url: &[u8], scheme: &[u8]) -> Vec<u8> {
-    let url = php_trim(url);
-    let url = url
-        .strip_prefix(b"//")
-        .map_or(url.to_vec(), |rest| [b"http://", rest].concat());
-    let named = url.windows(3).position(|w| w == b"://").filter(|at| {
-        let (name, _) = url.split_at(*at);
-        !name.is_empty() && name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
-    });
-    match named {
-        Some(at) => [scheme, url.split_at(at).1].concat(),
-        None => url,
     }
 }

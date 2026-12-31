@@ -81,10 +81,12 @@
 						aria-label="Activate {{ data.name }}"
 					>Activate</a>
 
+					<# if ( data.actions.customize ) { #>
 										<a class="button button-compact button-primary load-customize hide-if-no-customize"
 						href="{{{ data.actions.customize }}}"
 						aria-label="Live Preview {{ data.name }}"
 					>Live Preview</a>
+					<# } #>
 				<# } else { #>
 										<a class="button button-compact disabled"
 						aria-label="Cannot Activate {{ data.name }}"
@@ -201,17 +203,21 @@
 
 		<div class="theme-actions">
 			<div class="active-theme">
+				<# if ( data.actions.customize ) { #>
 				<a class="button button-compact button-primary customize load-customize hide-if-no-customize"
 					href="{{{ data.actions.customize }}}"
 				>Customize</a>
+				<# } #>
 				%actions%			</div>
 
 			<div class="inactive-theme">
 				<# if ( data.compatibleWP && data.compatiblePHP ) { #>
+					<# if ( data.actions.customize ) { #>
 										<a class="button button-compact button-primary load-customize hide-if-no-customize"
 						href="{{{ data.actions.customize }}}"
 						aria-label="Live Preview {{ data.name }}"
 					>Live Preview</a>
+					<# } #>
 
 					<# if ( data.actions.activate ) { #>
 												<a class="button button-compact activate"

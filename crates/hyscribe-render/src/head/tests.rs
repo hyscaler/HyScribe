@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use hyscribe_phpser::{Value, json_decode};
+use hyscribe_model::hooks;
+use hyscribe_phpser::{Key, Value, json_decode};
 use hyscribe_testkit::unhex;
 
 use super::*;
@@ -152,6 +153,10 @@ fn fonts_and_css_links_match_php() {
 
 /// The fixture with some options replaced and post 1's comments and pings
 /// closed when `closed` is set.
+/// The attachment `reference/site-icon/content.sql` adds as the Site Icon.
+const ICON: u64 = 951;
+const ICON_META: &str = r#"a:6:{s:5:"width";i:512;s:6:"height";i:512;s:4:"file";s:16:"2026/11/icon.png";s:8:"filesize";i:9000;s:5:"sizes";a:6:{s:6:"medium";a:4:{s:4:"file";s:16:"icon-300x300.png";s:5:"width";i:300;s:6:"height";i:300;s:9:"mime-type";s:9:"image/png";}s:9:"thumbnail";a:4:{s:4:"file";s:16:"icon-150x150.png";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:9:"image/png";}s:13:"site_icon-270";a:4:{s:4:"file";s:16:"icon-270x270.png";s:5:"width";i:270;s:6:"height";i:270;s:9:"mime-type";s:9:"image/png";}s:13:"site_icon-192";a:4:{s:4:"file";s:16:"icon-192x192.png";s:5:"width";i:192;s:6:"height";i:192;s:9:"mime-type";s:9:"image/png";}s:13:"site_icon-180";a:4:{s:4:"file";s:16:"icon-180x180.png";s:5:"width";i:180;s:6:"height";i:180;s:9:"mime-type";s:9:"image/png";}s:12:"site_icon-32";a:4:{s:4:"file";s:14:"icon-32x32.png";s:5:"width";i:32;s:6:"height";i:32;s:9:"mime-type";s:9:"image/png";}}s:10:"image_meta";a:0:{}}"#;
+
 struct Options {
     base: crate::fixture::DefaultInstall,
     options: Vec<(&'static str, &'static [u8])>,
@@ -169,6 +174,15 @@ impl Site for Options {
         self.base.home_url()
     }
     fn post(&self, id: u64) -> Option<hyscribe_model::Post> {
+        if id == ICON {
+            return Some(hyscribe_model::Post {
+                id,
+                post_type: "attachment".into(),
+                mime_type: "image/png".into(),
+                guid: b"http://127.0.0.1:8081/wp-content/uploads/2026/11/icon.png".to_vec(),
+                ..hyscribe_model::Post::default()
+            });
+        }
         self.base.post(id).map(|post| hyscribe_model::Post {
             comment_status: if self.closed {
                 "closed".into()
@@ -187,7 +201,11 @@ impl Site for Options {
         self.base.post_terms(id, taxonomy)
     }
     fn post_meta(&self, id: u64, key: &str) -> Option<Vec<u8>> {
-        self.base.post_meta(id, key)
+        match (id, key) {
+            (ICON, "_wp_attached_file") => Some(b"2026/11/icon.png".to_vec()),
+            (ICON, "_wp_attachment_metadata") => Some(ICON_META.as_bytes().to_vec()),
+            _ => self.base.post_meta(id, key),
+        }
     }
     fn query(&self, query: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
         self.base.query(query)
@@ -1707,4 +1725,177 @@ fn the_additional_css_is_printed() {
         closed: false,
     };
     assert!(wp_custom_css_cb(&plain, "t").is_empty());
+}
+
+/// general-template.php:3919. A size the icon lacks leaves the others.
+#[test]
+fn the_site_icon_follows_each_size() {
+    let missing = |_: i64| None;
+    assert_eq!(site_icon_tags(&missing), "");
+    let icon = |size| match size {
+        512 => Some(b"/full".to_vec()),
+        32 => Some(b"0".to_vec()),
+        180 => Some(b"/a?a=1&b=2".to_vec()),
+        _ => None,
+    };
+    assert_eq!(
+        site_icon_tags(&icon),
+        "<link rel=\"apple-touch-icon\" href=\"/a?a=1&#038;b=2\" />\n"
+    );
+}
+
+/// What `reference/site-icon/golden.sh` records of a head with the Site
+/// Icon, and of favicon.ico.
+#[test]
+fn the_site_icon_and_favicon_match_php() {
+    let golden = include_str!("../../../hyscribe-http/tests/golden/site-icon-front.tsv");
+    let mut checked = 0;
+    for line in golden.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let mut site = oracle_site();
+        site.options
+            .push(("site_icon", if f[1] == "951" { b"951" } else { b"0" }));
+        match f[0] {
+            "block" => {
+                let head = head_for(&site, &Request::default());
+                let tags: Vec<&str> = head
+                    .lines()
+                    .filter(|line| {
+                        line.starts_with("<link rel=\"icon\"")
+                            || line.starts_with("<link rel=\"apple-touch-icon\"")
+                            || line.starts_with("<meta name=\"msapplication-TileImage\"")
+                    })
+                    .collect();
+                assert_eq!(tags.join("|"), f[2], "{line}");
+            }
+            "favicon" => {
+                let url = favicon_url(&site);
+                let location = if f[1] == "951" {
+                    f[3]
+                } else {
+                    "http://127.0.0.1:8081/wp-includes/images/w-logo-gray-white-bg.png"
+                };
+                assert_eq!(String::from_utf8(url).unwrap(), location, "{line}");
+            }
+            _ => continue,
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 6);
+}
+
+/// functions.php:1788. The grey logo is the filter's input when no
+/// attachment was found. An empty answer cancels the redirect.
+#[test]
+fn the_favicon_filters_the_default_too() {
+    let site = oracle_site();
+    let (url, calls) =
+        hyscribe_testkit::hooks::recorded(&[("get_site_icon_url", Value::Bool(false))], || {
+            favicon_url(&site)
+        });
+    assert_eq!(url, b"");
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].0, "do_faviconico");
+    assert_eq!(calls[1].0, "get_site_icon_url");
+    assert_eq!(
+        text(Some(&calls[1].1)),
+        "http://127.0.0.1:8081/wp-includes/images/w-logo-gray-white-bg.png"
+    );
+    assert_eq!(calls[1].2, [Value::Int(32), Value::Int(0)]);
+}
+
+/// general-template.php:1244, 3952. Even an unset icon goes through the
+/// URL filter. The tag filter sees escaped strings without their newlines.
+#[test]
+fn extensions_can_supply_and_filter_the_site_icon() {
+    let url = Value::String(b"/icon".to_vec());
+    let extra = Value::Array(vec![
+        (Key::Int(0), Value::String(b"0".to_vec())),
+        (
+            Key::Int(1),
+            Value::String(b"<meta name=\"added\">".to_vec()),
+        ),
+        (Key::Int(2), Value::Bool(false)),
+    ]);
+    let filters = [("get_site_icon_url", url), ("site_icon_meta_tags", extra)];
+    let (html, calls) = hyscribe_testkit::hooks::recorded(&filters, || site_icon_tags(&|_| None));
+    assert_eq!(html, "<meta name=\"added\">\n");
+    assert_eq!(calls.len(), 6);
+    for (call, size) in calls.iter().zip([512, 32, 192, 180, 270]) {
+        assert_eq!(call.0, "get_site_icon_url");
+        assert_eq!(call.1, Value::String(Vec::new()));
+        assert_eq!(call.2, [Value::Int(size), Value::Int(0)]);
+    }
+    assert_eq!(calls[5].0, "site_icon_meta_tags");
+    assert!(calls[5].2.is_empty());
+    assert_eq!(calls[5].1.as_array().unwrap().len(), 4);
+    let (none, _) =
+        hyscribe_testkit::hooks::recorded(&[("site_icon_meta_tags", Value::Null)], || {
+            site_icon_tags(&|_| None)
+        });
+    assert_eq!(none, "");
+}
+
+/// An extension on both sides of wp_site_icon, supplying an icon where
+/// there is none or removing the callback altogether.
+struct IconOff(bool);
+
+impl hooks::Dispatch for IconOff {
+    fn attached(&self, hook: &str) -> bool {
+        matches!(hook, "wp_head" | "get_site_icon_url")
+    }
+
+    fn filter(&self, hook: &str, _: Value, _: &[Value]) -> Value {
+        assert_eq!(hook, "get_site_icon_url");
+        Value::String(b"/icon".to_vec())
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn printing(
+        &self,
+        _: &str,
+        _: &[Value],
+        core: &mut dyn FnMut(Option<i32>) -> Vec<u8>,
+    ) -> Vec<u8> {
+        let mut head = core(Some(98));
+        head.extend(b"<before>");
+        head.extend(core(Some(99)));
+        head.extend(b"<after>");
+        head.extend(core(None));
+        head
+    }
+
+    fn core_removed(&self, hook: &str, function: &str, priority: i32) -> bool {
+        self.0 && (hook, function, priority) == ("wp_head", "wp_site_icon", 99)
+    }
+}
+
+#[test]
+fn the_site_icon_runs_at_99_on_wp_head_only() {
+    let site = oracle_site();
+    for removed in [false, true] {
+        let dispatch: std::sync::Arc<dyn hooks::Dispatch> = std::sync::Arc::new(IconOff(removed));
+        let head = hooks::scoped(&dispatch, || head_for(&site, &Request::default()));
+        let tags = head
+            .split_once("<before>")
+            .unwrap()
+            .1
+            .split_once("<after>")
+            .unwrap()
+            .0;
+        let expected = site_icon_tags(&|_| Some(b"/icon".to_vec()));
+        assert_eq!(tags, if removed { "" } else { expected.as_str() });
+    }
+}
+
+/// functions.php:1788. A secure site's grey logo has its scheme.
+#[test]
+fn a_secure_site_s_favicon_is_https() {
+    let mut site = oracle_site();
+    site.base.home = b"https://host".to_vec();
+    assert_eq!(
+        favicon_url(&site),
+        b"https://127.0.0.1:8081/wp-includes/images/w-logo-gray-white-bg.png"
+    );
 }

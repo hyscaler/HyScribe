@@ -6489,3 +6489,46 @@ async fn rendering_past_the_time_limit_fails_the_answer() {
         }
     }
 }
+
+/// pluggable.php:1518. A false location leaves the response without a
+/// redirect. A replacement is sanitized as a header, not HTML.
+#[tokio::test]
+async fn the_favicon_uses_the_filtered_location() {
+    let site = oracle_site().await;
+    for (answer, expected) in [
+        (Value::Bool(false), None),
+        (
+            Value::String(b"/i con?a=1&b=2%0a".to_vec()),
+            Some("/i%20con?a=1&b=2"),
+        ),
+    ] {
+        let recorder =
+            hyscribe_testkit::hooks::Recorder::new(&[("get_site_icon_url", answer)], &[]);
+        let reply =
+            hyscribe_model::hooks::within(Some(recorder), request(&site, "GET", "/?favicon=1"))
+                .await;
+        assert_eq!(
+            reply.status,
+            if expected.is_some() {
+                StatusCode::FOUND
+            } else {
+                StatusCode::OK
+            }
+        );
+        assert_eq!(
+            reply
+                .headers
+                .get(header::LOCATION)
+                .map(|v| v.to_str().unwrap()),
+            expected
+        );
+        assert_eq!(
+            reply
+                .headers
+                .get("x-redirect-by")
+                .map(|v| v.to_str().unwrap()),
+            expected.map(|_| "WordPress")
+        );
+        assert_eq!(reply.body, "");
+    }
+}

@@ -14,7 +14,7 @@ use hyscribe_testkit::writes::check_writes;
 use sqlx::Executor as _;
 
 use crate::admin::saves::tests::unread::Unread;
-use crate::admin::saves::tests::{acted, asked, fields, turn, writer};
+use crate::admin::saves::tests::{SITE, acted, asked, fields, turn, writer};
 use crate::admin::saves::{Ajax, ajax_handler, handler};
 
 /// What the handler of `screen` and `action` answers `query` and `body` on
@@ -645,16 +645,56 @@ async fn edits_stop_as_php_stops() {
     assert_eq!(answer, Ok(Answer::Died(message)));
     let answer = edit(3, &[author], "post_ID=803&post_author=3").await;
     assert!(answer.is_ok(), "{answer:?}");
-    // Links to attachment pages are fixed under pretty permalinks, by status.
+    // Links to attachment pages no longer stop the save: `_fix_attachment_links()`
+    // passes over the ones of no site link, at any status.
     let links =
         "UPDATE wp_posts SET post_content = '<a href=\"?attachment_id=5\">x</a>' WHERE ID = 801";
     let private = "UPDATE wp_posts SET post_status = 'private' WHERE ID = 801";
     let answer = edit(1, &[links], "post_ID=801").await;
     assert!(answer.is_ok(), "{answer:?}");
     let answer = edit(1, &[links, private], "post_ID=801").await;
-    assert!(unported(&answer), "{answer:?}");
+    assert!(answer.is_ok(), "{answer:?}");
     let answer = edit(1, &[private], "post_ID=801").await;
     assert!(answer.is_ok(), "{answer:?}");
+}
+
+/// `_fix_attachment_links()` of an attachment's description: under pretty
+/// permalinks a link that names the site and its attachment takes its
+/// permalink. A plain site and an attachment of status `inherit` keep the link.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_description_gives_links_their_attachment_pages() {
+    let _turn = turn().await;
+    let pretty = "UPDATE wp_options SET option_value = '/%postname%/' \
+                  WHERE option_name = 'permalink_structure'";
+    let private = "UPDATE wp_posts SET post_status = 'private' WHERE ID = 801";
+    let link = format!(
+        "UPDATE wp_posts SET post_content = \
+         '<a href=\"{SITE}/?attachment_id=5\" rel=\"attachment wp-att-5\">x</a>' WHERE ID = 801"
+    );
+    let fixed = format!("<a href=\"{SITE}/file-5/\" rel=\"attachment wp-att-5\">x</a>");
+    let saved = async |sql: &[&str]| {
+        in_content(sql, async |conn| {
+            let body = fields("post_ID=801&post_type=attachment&action=editpost");
+            let asked = asked("/hs-admin/post", &[], &body);
+            let handler = handler("post", b"editpost").unwrap();
+            let site = Unread::default();
+            let answer = acted(&writer().await, &mut *conn, (handler, &site), &asked).await;
+            assert!(answer.is_ok(), "{answer:?}");
+            let note: (Vec<u8>,) =
+                sqlx::query_as("SELECT post_content FROM wp_posts WHERE ID = 801")
+                    .fetch_one(&mut *conn)
+                    .await
+                    .unwrap();
+            String::from_utf8(note.0).unwrap()
+        })
+        .await
+    };
+    let plain = format!("<a href=\"{SITE}/?attachment_id=5\" rel=\"attachment wp-att-5\">x</a>");
+    // PHP returns at once where the site has no permalink structure.
+    assert_eq!(saved(&[private, &link]).await, plain);
+    // And where the attachment is not published, scheduled or private.
+    assert_eq!(saved(&[pretty, &link]).await, plain);
+    assert_eq!(saved(&[pretty, private, &link]).await, fixed);
 }
 
 /// The message the edit screen is sent back with is by the status the

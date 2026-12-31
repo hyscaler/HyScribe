@@ -4,7 +4,7 @@ Last updated: 2026-12-30
 
 ## Current phase
 
-**Front end and editing (2026-12-30).** The site icon, canonical host, robots output, sitemap page bounds and login destination follow the request rules in [Compatibility](docs/COMPATIBILITY.md). The editor and autosaves read the same post lock.
+**Front end and editing (2026-12-30).** The site icon, canonical host, robots output, sitemap page bounds and login destination follow the request rules in [Compatibility](docs/COMPATIBILITY.md). The editor and autosaves read the same post lock. Edit Media rewrites matching links in private attachments to their attachment-page permalinks when pretty permalinks are enabled.
 **Registered blocks (2026-12-30).** The post editor, Site Editor, Widgets editor and REST API share the block types that extensions register. The block renderer checks the user's editing rights and the block's attributes before it calls the extension ([docs/EXTENSIONS.md](docs/EXTENSIONS.md)).
 **Comment approvals and save actions (2026-12-29).** Comment approvals queue the post author's notice until commit. Extensions receive the post and comment actions listed in [Save actions](docs/EXTENSIONS.md#save-actions). A hidden calendar explains the absence of published posts to signed in users.
 

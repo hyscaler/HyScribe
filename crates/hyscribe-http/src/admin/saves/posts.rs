@@ -988,7 +988,7 @@ pub(super) async fn edit_post(
     }
     let data = edit.data;
     if attachment {
-        super::media::edit_done(write, id, &data).await?;
+        super::media::edit_done(write, (asked, site), (&ctx, kind), id, &data).await?;
     } else {
         classic::fix_attachment_links(write, (asked, site), (&ctx, kind), id).await?;
     }

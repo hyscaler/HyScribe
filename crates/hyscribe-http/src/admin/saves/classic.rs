@@ -20,7 +20,9 @@ use hyscribe_write::caps::Caps;
 use hyscribe_write::options::{
     self, add_metadata, delete_metadata_by_mid, unslash, update_metadata_by_mid,
 };
-use hyscribe_write::posts::{Context, PostArgs, Revisioned, wp_create_editor_autosave};
+use hyscribe_write::posts::{
+    Context, PostArgs, Revisioned, wp_create_editor_autosave, wp_update_post,
+};
 use hyscribe_write::wp_timezone;
 
 use super::posts::{
@@ -654,8 +656,12 @@ pub(super) async fn fix_attachment_links(
     let link = |id| read(|| site.attachment_page(id));
     if let Some(content) = attachment_links(&post.content, asked.home, &link) {
         let change = |args: &mut PostArgs| args.content.clone_from(&content);
-        let prepared = kind.updated(write, (ctx, id), &change).await?;
-        hyscribe_write::posts::wp_insert_registered_post(write, ctx, prepared, &[]).await?;
+        if let Typed::Core("attachment") = kind {
+            wp_update_post(write, ctx, id, &change).await?;
+        } else {
+            let prepared = kind.updated(write, (ctx, id), &change).await?;
+            hyscribe_write::posts::wp_insert_registered_post(write, ctx, prepared, &[]).await?;
+        }
     }
     Ok(())
 }

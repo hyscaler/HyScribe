@@ -23,7 +23,7 @@ use hyscribe_write::posts::{
 };
 use hyscribe_write::terms::{TermRef, wp_set_object_terms};
 
-use super::posts::{Data, context, existing, mentions};
+use super::posts::{Data, Typed, context, existing, mentions};
 use super::terms::{kept, taken};
 use super::{Acting, Ajax, Saving, Stop, referer, text};
 
@@ -208,21 +208,19 @@ async fn save_thumbnail(
 
 /// What `wp_update_post()` and `edit_post()` do for an attachment once it
 /// is updated: its featured image from `data`, then `_fix_attachment_links( $id )`,
-/// which acts on a published, scheduled or private attachment whose
-/// description links to attachment pages by ID.
-pub(super) async fn edit_done(write: &mut Write<'_>, id: u64, data: &Data) -> Result<(), Error> {
+/// which gives the links to the site's attachment pages their permalinks.
+pub(super) async fn edit_done(
+    write: &mut Write<'_>,
+    (asked, site): (&Asked<'_>, &dyn Acting),
+    (ctx, kind): (&Context, Typed<'_>),
+    id: u64,
+    data: &Data,
+) -> Result<(), Error> {
     let post = existing(write, id).await?;
     if let Some(thumbnail) = data.get("_thumbnail_id") {
         save_thumbnail(write, (id, &post), thumbnail).await?;
     }
-    let links = post
-        .content
-        .windows(15)
-        .any(|window| window == b"?attachment_id=");
-    match ["publish", "future", "private"].contains(&post.status.as_str()) && links {
-        true => Err(Error::Unported("links to attachment pages")),
-        false => Ok(()),
-    }
+    super::classic::fix_attachment_links(write, (asked, site), (ctx, kind), id).await
 }
 
 /// `wp_ajax_save_attachment()`, past its checks.

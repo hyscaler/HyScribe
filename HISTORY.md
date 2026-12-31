@@ -12,6 +12,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Export Personal Data and Erase Personal Data fail the pending requests past `user_request_key_expiration` before they show, as WordPress does, where the site can be written; a site that cannot be written shows the list as it is
 - The cleanup of expired requests reads the site's zone as WordPress does. The export mail dates the deletion in UTC whatever the site's zone, as `date_i18n()` does with that moment, and `wp_privacy_export_expiration` is served there and in the cleanup of old export files. `wp_privacy_personal_data_export_page` and `wp_privacy_personal_data_erasure_page` are served and are sensitive hooks
 - Site Health recommends MySQL 8.4, and says in plain words which HyScribe version it is and which WordPress it stands in for
+- Edit Media uses `_fix_attachment_links()` to give matching links in the description their attachment-page permalinks, then saves the rewrite through the attachment update path
 - `wp_get_attachment_image()` keeps a numeric `width` or `height` it is given. The filters `wp_get_attachment_image_src`, `wp_calculate_image_srcset_meta`, `max_srcset_image_width`, `wp_calculate_image_srcset`, `wp_calculate_image_sizes` and `wp_img_tag_add_auto_sizes` are served on the images HyScribe builds
 ## 2026-12-30: Front end requests and editing
 

@@ -778,6 +778,51 @@ fn users_are_read_through_the_site_reads() {
     );
 }
 
+/// A user who may post unfiltered HTML has the content as it comes and the
+/// title trimmed; any other has both filtered.
+#[test]
+fn unfiltered_html_is_stored_as_it_comes() {
+    let oracle = Oracle {
+        role: "administrator",
+        fixture: site::Fixture {
+            ttd: false,
+            pretty: false,
+            extra: false,
+            state: None,
+        },
+        deny: &[],
+    };
+    let context = Context {
+        catalog: Default::default(),
+        site: &oracle,
+        user: 1,
+        head: false,
+        uri: b"/",
+        parameters: false,
+        remote_addr: b"",
+        postpass: None,
+        postpass_checks: Default::default(),
+        user_agent: None,
+        host: b"",
+        now: 0,
+        given: (None, None),
+        endpoint_nonce: None,
+    };
+    let stored = |unfiltered| {
+        crate::posts::write::as_stored(
+            &context,
+            unfiltered,
+            b"<p onclick=\"x()\">a</p>".to_vec(),
+            b" T ",
+        )
+    };
+    assert_eq!(
+        stored(true),
+        (b"<p onclick=\"x()\">a</p>".to_vec(), b"T".to_vec())
+    );
+    assert_eq!(stored(false), (b"<p>a</p>".to_vec(), b"T".to_vec()));
+}
+
 /// The sample slug of a post whose title makes a number is the suffix
 /// `wp_unique_post_slug()` gave the saved post so the link reads no date
 /// archive, unless the post already answers to the number itself. A page's

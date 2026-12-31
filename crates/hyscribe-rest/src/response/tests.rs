@@ -36,7 +36,7 @@ fn a_response_crosses_and_comes_back() {
     };
     assert_eq!(class, b"WP_REST_Response");
     assert_eq!(Value::Array(properties), expected);
-    let same = item().answered(expected, |data| data);
+    let same = item().answered(expected, &|data| data);
     assert_eq!(same, response);
     assert!(!same.replaced());
 }
@@ -45,7 +45,7 @@ fn a_response_crosses_and_comes_back() {
 /// response's or an error's four parts is data alone.
 #[test]
 fn an_answer_is_read_as_what_it_is() {
-    let answered = |json: &str| item().answered(value(json), |data| data);
+    let answered = |json: &str| item().answered(value(json), &|data| data);
     let with = |status: &str| {
         let json = format!(r#"{{"data":{{"id":2}},"headers":[],"status":{status},"links":[]}}"#);
         answered(&json)
@@ -90,7 +90,7 @@ fn a_changed_link_has_no_hints() {
     let answer = value(
         r#"{"data":1,"headers":[],"status":200,"links":{"self":[{"href":"http://b/1","attributes":{"title":"t"}}],"up":[{"href":"http://a/1","attributes":[]}]}}"#,
     );
-    let made = item().answered(answer, |data| data);
+    let made = item().answered(answer, &|data| data);
     let links = [
         (
             "self".to_string(),

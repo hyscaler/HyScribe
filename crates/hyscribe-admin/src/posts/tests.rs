@@ -15,6 +15,7 @@ fn a_lock_compares_text_and_uses_the_filtered_window() {
     let holder = |role| lock_holder(&Role(role), &post).map(|user| user.id);
     assert_eq!(holder("a8locktext:administrator"), Some(2));
     assert_eq!(holder("a8lockold:administrator"), None);
+    assert_eq!(holder("a8lockempty:administrator"), None);
     let window = "wp_check_post_lock_window";
     let (user, fired) = hyscribe_testkit::hooks::recorded(&[(window, Value::Int(151))], || {
         holder("a8lockold:administrator")

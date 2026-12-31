@@ -690,6 +690,22 @@ fn core_style_handles_follow_the_registry() {
     assert!(at("wp-block-heading") < at("wp-block-paragraph"));
     assert!(at("wp-block-paragraph") < at("wp-block-quote"));
     assert!(handles.iter().all(|handle| !handle.ends_with("-theme")));
+    // None is one of those a preview queues before them.
+    let queued = [
+        "wp-img-auto-sizes-contain",
+        "wp-emoji-styles",
+        "wp-block-library",
+    ];
+    assert!(
+        handles
+            .iter()
+            .all(|handle| !queued.contains(&handle.as_str()))
+    );
+    assert!(
+        handles
+            .iter()
+            .all(|handle| handle != "classic-theme-styles")
+    );
     assert!(!handles.iter().any(|handle| handle == "wp-block-query"));
     // The post comments form's block names the button's again.
     let buttons = handles.iter().filter(|handle| *handle == "wp-block-button");

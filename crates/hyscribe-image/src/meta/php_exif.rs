@@ -17,7 +17,6 @@ const STEPS: u32 = 100_000;
 /// A value as PHP's `exif_read_data()` gives it.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Pv {
-    Null,
     Str(Vec<u8>),
     Int(i64),
     Float(f64),
@@ -28,7 +27,6 @@ impl Pv {
     /// PHP's `empty()`.
     pub(super) fn is_empty(&self) -> bool {
         match self {
-            Pv::Null => true,
             Pv::Str(s) => s.is_empty() || s == b"0",
             Pv::Int(n) => *n == 0,
             Pv::Float(f) => *f == 0.0,
@@ -208,22 +206,25 @@ fn scan(b: &[u8]) -> Option<Exif<'_>> {
 }
 
 impl Walk<'_> {
-    fn u16_at(&self, at: usize) -> Option<u16> {
-        let bytes = [*self.file.get(at)?, *self.file.get(at + 1)?];
-        Some(if self.little {
-            u16::from_le_bytes(bytes)
+    /// The number at `at`, zero where the file does not hold it: a place
+    /// the checks of each entry and directory leave within the segment, so
+    /// the zero only makes a directory that does not fit end as PHP ends it.
+    fn u16_at(&self, at: usize) -> u16 {
+        let pair = word::<2>(self.file.get(at..).unwrap_or_default());
+        if self.little {
+            u16::from_le_bytes(pair)
         } else {
-            u16::from_be_bytes(bytes)
-        })
+            u16::from_be_bytes(pair)
+        }
     }
 
-    fn u32_at(&self, at: usize) -> Option<u32> {
-        let bytes: [u8; 4] = self.file.get(at..at + 4)?.try_into().ok()?;
-        Some(if self.little {
-            u32::from_le_bytes(bytes)
+    fn u32_at(&self, at: usize) -> u32 {
+        let quad = word::<4>(self.file.get(at..).unwrap_or_default());
+        if self.little {
+            u32::from_le_bytes(quad)
         } else {
-            u32::from_be_bytes(bytes)
-        })
+            u32::from_be_bytes(quad)
+        }
     }
 
     /// Validates the TIFF header as PHP does and walks the main directory;
@@ -237,12 +238,10 @@ impl Walk<'_> {
             Some(b"MM") => false,
             _ => return false,
         };
-        if self.u16_at(self.tiff + 2) != Some(0x2A) {
+        if self.u16_at(self.tiff + 2) != 0x2A {
             return false;
         }
-        let Some(offset) = self.u32_at(self.tiff + 4) else {
-            return false;
-        };
+        let offset = self.u32_at(self.tiff + 4);
         if offset < 8 || u64::from(offset) > self.avail {
             return false;
         }
@@ -255,9 +254,7 @@ impl Walk<'_> {
     fn ifd(&mut self, offset: u32, section: Section, depth: u32) -> bool {
         let offset = u64::from(offset);
         let at = self.tiff + offset as usize;
-        let Some(count) = self.u16_at(at) else {
-            return false;
-        };
+        let count = self.u16_at(at);
         let after = offset + 2 + 12 * u64::from(count);
         // PHP meets its nesting limit at the first entry of a directory.
         if after > self.avail || depth > 10 && count > 0 {
@@ -280,7 +277,7 @@ impl Walk<'_> {
         let next = if after + 4 > self.avail {
             0
         } else {
-            self.u32_at(self.tiff + after as usize).unwrap_or(0)
+            self.u32_at(self.tiff + after as usize)
         };
         if next == 0 {
             return true;
@@ -290,11 +287,7 @@ impl Walk<'_> {
     }
 
     fn entry(&mut self, at: usize, section: Section, depth: u32) -> bool {
-        let (Some(tag), Some(format), Some(count)) =
-            (self.u16_at(at), self.u16_at(at + 2), self.u32_at(at + 4))
-        else {
-            return false;
-        };
+        let (tag, format, count) = (self.u16_at(at), self.u16_at(at + 2), self.u32_at(at + 4));
         let size = SIZES
             .get(usize::from(format))
             .copied()
@@ -305,20 +298,17 @@ impl Walk<'_> {
             return false;
         }
         let place = if bytes > 4 {
-            let Some(offset) = self.u32_at(at + 8) else {
-                return false;
-            };
-            self.tiff + offset as usize
+            self.tiff + self.u32_at(at + 8) as usize
         } else {
             at + 8
         };
         let main = matches!(section, Section::Ifd0 | Section::Exif);
-        if place
+        let Some(raw) = place
             .checked_add(bytes as usize)
-            .is_none_or(|end| end > self.file.len())
-        {
+            .and_then(|end| self.file.get(place..end))
+        else {
             return false;
-        }
+        };
         if count == 0
             && NOT_EMPTY.contains(&tag)
             && matches!(section, Section::Ifd0 | Section::Exif | Section::Thumb)
@@ -326,9 +316,10 @@ impl Walk<'_> {
             return false;
         }
         if main && matches!(tag, 0x8769 | 0x8825 | 0xA005) {
-            let Some(pointer) = (count != 0).then(|| self.u32_at(place)).flatten() else {
+            if count == 0 {
                 return false;
-            };
+            }
+            let pointer = self.u32_at(place);
             let inner = match tag {
                 0x8769 => Section::Exif,
                 0x8825 => Section::Gps,
@@ -337,9 +328,6 @@ impl Walk<'_> {
             return u64::from(pointer) <= self.avail && self.ifd(pointer, inner, depth + 1);
         }
         if main && WANTED.contains(&tag) {
-            let Some(raw) = self.file.get(place..place + bytes as usize) else {
-                return false;
-            };
             let special = matches!(tag, 0x9286 | 0x9C9C | 0x9C9D);
             self.out
                 .events
@@ -374,7 +362,7 @@ fn decode(event: &Event<'_>) -> (Pv, usize) {
         _ => {}
     }
     if count == 0 {
-        return (Pv::Null, 0);
+        return (Pv::Arr(Vec::new()), 0);
     }
     let each = |width: usize, make: &dyn Fn(&[u8]) -> Pv| {
         let mut items: Vec<Pv> = raw.chunks_exact(width).take(ITEMS).map(make).collect();

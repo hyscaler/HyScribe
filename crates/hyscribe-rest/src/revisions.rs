@@ -304,7 +304,7 @@ fn revisions(context: &Context, params: &Params) -> Result<Response, RestError> 
             400,
         ));
     }
-    let mut response = list(context, (params, kind), &found, None)?;
+    let mut response = list(context, (params, kind), &found, None);
     let base = format!("/wp/v2/{}/{}/revisions", kind.base(), parent.id);
     paginate(
         &mut response,
@@ -317,22 +317,15 @@ fn revisions(context: &Context, params: &Params) -> Result<Response, RestError> 
 
 /// A list of revisions prepared, empty for a HEAD request, with the
 /// preview links of an autosave's `parent`.
-fn list(
-    context: &Context,
-    of: (&Params, Kind),
-    found: &[Post],
-    parent: Option<&Post>,
-) -> Result<Response, RestError> {
+fn list(context: &Context, of: (&Params, Kind), found: &[Post], parent: Option<&Post>) -> Response {
     let request = render_request(context);
     let mut rendering = Rendering::new(context.site.theme(), context.site.reads(), &request);
     let items = found
         .iter()
         .filter(|_| !context.head)
-        .map(|revision| {
-            prepare(context, of, revision, parent, &mut rendering).map(Response::into_data)
-        })
-        .collect::<Result<Vec<Value>, RestError>>()?;
-    Ok(Response::new(crate::response::list(items), 200))
+        .map(|revision| prepare(context, of, revision, parent, &mut rendering).into_data())
+        .collect::<Vec<Value>>();
+    Response::new(crate::response::list(items), 200)
 }
 
 /// `get_item()` of a revision.
@@ -350,7 +343,7 @@ fn revision(context: &Context, params: &Params) -> Result<Response, RestError> {
             404,
         ));
     }
-    single(context, (params, kind), &revision, None)
+    Ok(single(context, (params, kind), &revision, None))
 }
 
 /// One revision prepared.
@@ -359,7 +352,7 @@ fn single(
     of: (&Params, Kind),
     revision: &Post,
     parent: Option<&Post>,
-) -> Result<Response, RestError> {
+) -> Response {
     let request = render_request(context);
     let mut rendering = Rendering::new(context.site.theme(), context.site.reads(), &request);
     prepare(context, of, revision, parent, &mut rendering)
@@ -398,7 +391,7 @@ fn autosaves(context: &Context, params: &Params) -> Result<Response, RestError> 
         .into_iter()
         .filter(|revision| is_autosave(revision, parent.id))
         .collect();
-    list(context, (params, kind), &found, Some(&parent))
+    Ok(list(context, (params, kind), &found, Some(&parent)))
 }
 
 /// `get_item()` of an autosave: the parent's newest, whatever the ID.
@@ -415,7 +408,7 @@ fn autosave(context: &Context, params: &Params) -> Result<Response, RestError> {
             404,
         ));
     };
-    single(context, (params, kind), &autosave, Some(&parent))
+    Ok(single(context, (params, kind), &autosave, Some(&parent)))
 }
 
 /// `prepare_date_response()`: none for an unset GMT date.
@@ -436,14 +429,14 @@ fn prepare(
     revision: &Post,
     parent: Option<&Post>,
     rendering: &mut Rendering,
-) -> Result<Response, RestError> {
-    let response = prepared_item(context, of, revision, parent, rendering)?;
+) -> Response {
+    let response = prepared_item(context, of, revision, parent, rendering);
     let object = || crate::posts::without_password(revision);
     let response = crate::filters::prepared(context, of.0, "revision", response, object);
-    Ok(match parent {
+    match parent {
         Some(_) => crate::filters::prepared(context, of.0, "autosave", response, object),
         None => response,
-    })
+    }
 }
 
 /// [`prepare`] before its filters.
@@ -453,9 +446,9 @@ fn prepared_item(
     revision: &Post,
     parent: Option<&Post>,
     rendering: &mut Rendering,
-) -> Result<Response, RestError> {
+) -> Response {
     if context.head {
-        return Ok(Response::new(Value::Array(Vec::new()), 200));
+        return Response::new(Value::Array(Vec::new()), 200);
     }
     let properties = revision_properties(kind);
     let own_properties = crate::posts::prepare::properties(kind);
@@ -557,7 +550,7 @@ fn prepared_item(
         let route = format!("/wp/v2/{}/{}", kind.base(), revision.parent);
         response.add_link("parent", context.rest_url(&route));
     }
-    Ok(response)
+    response
 }
 
 /// The revision schema's properties: the parent type's title, content and
@@ -672,5 +665,5 @@ fn finish_autosave(
     let parent = get_parent(context, params, "id").map(|(_, parent)| parent);
     let parent = parent.unwrap_or_default();
     let autosave = context.site.post(id).unwrap_or_default();
-    single(context, (params, kind), &autosave, Some(&parent))
+    Ok(single(context, (params, kind), &autosave, Some(&parent)))
 }

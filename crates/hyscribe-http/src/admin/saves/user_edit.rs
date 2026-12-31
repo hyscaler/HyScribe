@@ -11,8 +11,8 @@ use hyscribe_db::{Meta, Write};
 use hyscribe_kses::{ALLOWED_PROTOCOLS, esc_url_raw, sanitize_key};
 use hyscribe_model::hooks::{do_action, editable_role};
 use hyscribe_phpser::{
-    Key, Maybe, Value, absint, add_query_arg, addslashes, is_empty_string, json_encode, lookup,
-    maybe_unserialize, php_trim, remove_query_arg, stripslashes, urlencode,
+    Key, Value, absint, add_query_arg, addslashes, is_empty_string, json_encode, lookup, php_trim,
+    remove_query_arg, stripslashes, urlencode,
 };
 use hyscribe_render::formatting::{
     illegal_user_login, insert_error_message, is_email, sanitize_text_field, sanitize_user,
@@ -20,7 +20,7 @@ use hyscribe_render::formatting::{
 };
 use hyscribe_write::Error;
 use hyscribe_write::caps::Caps;
-use hyscribe_write::options::{add_metadata, get_metadata};
+use hyscribe_write::options::{add_metadata, get_metadata, get_option};
 use hyscribe_write::users::{
     UserData, get_password_reset_key, request_email_change, wp_insert_user, wp_update_user,
 };
@@ -166,14 +166,9 @@ async fn edit_user(
     let (pass1, pass2) = (pass("pass1"), pass("pass2"));
     if let Some(role) = posted(asked, "role").filter(|_| current.can("promote_users", &[])) {
         let role = sanitize_text_field(&role);
-        let roles = write
-            .option_value(&format!("{}user_roles", write.prefix()))
-            .await?;
-        let all = match maybe_unserialize(&roles.unwrap_or_default()) {
-            Maybe::Value(Value::Array(all)) => all,
-            _ => Vec::new(),
-        };
-        let editable = editable_role(&all, &role) == Ok(true);
+        let name = format!("{}user_roles", write.prefix());
+        let roles = get_option(write, &name).await?;
+        let editable = editable_role(roles.as_array().unwrap_or_default(), &role) == Ok(true);
         if !is_empty_string(&role) && !editable {
             let message = "Sorry, you are not allowed to give users that role.";
             return Err(Stop::Died(Answer::Denied(message)));

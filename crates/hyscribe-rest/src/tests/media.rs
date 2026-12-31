@@ -674,6 +674,11 @@ fn an_output_entry_that_is_no_text_is_not_the_posts_own_type() {
     let body = r#"{"image_quality":{"default":82,"sizes":[]}}"#;
     assert_eq!(quality(Value::Int(5)), (body.into(), false));
     assert_eq!(quality(Value::Null), (body.into(), true));
+    // An answer that is no array is no format at all.
+    let answers = [("image_editor_output_format", Value::Bool(false))];
+    let (served, _) =
+        hyscribe_testkit::hooks::recorded(&answers, || scaled_field(&site, "image_quality"));
+    assert_eq!(served.1, body);
 }
 
 /// A file size the metadata lacks, read from the file as PHP reads it:
@@ -766,4 +771,91 @@ fn file_sizes_that_cannot_be_asked_for_are_null() {
         get(&["no_uploads"], "/wp/v2/media", list),
         (200, none.into())
     );
+}
+
+/// An attachment whose answer reads a file the site cannot read is refused
+/// before anything is written: the update, and the delete past the trash.
+#[test]
+fn an_attachment_answer_that_is_not_ported_stops_its_write() {
+    let site = Oracle {
+        deny: &["no_uploads"],
+        ..oracle(false)
+    };
+    let ask = |method: &str, target: &str, sent: &[u8]| {
+        let case = hyscribe_testkit::RestCase {
+            who: "administrator".into(),
+            method: method.into(),
+            target: format!("/?rest_route={target}"),
+            flags: "form".into(),
+            status: 0,
+            headers: Vec::new(),
+            body: Vec::new(),
+            sent: sent.to_vec(),
+        };
+        let served = super::serve_with(&site, &case);
+        (served.status, String::from_utf8(served.body).unwrap())
+    };
+    let (status, body) = ask("POST", "/wp/v2/media/9139", b"title=Changed");
+    assert_eq!(status, 501, "{body}");
+    let (status, body) = ask("DELETE", "/wp/v2/media/9139&force=true", b"");
+    assert_eq!(status, 501, "{body}");
+}
+
+/// A name that is not text names no file to ask the size of, whether it is
+/// the attached file's or the original image's.
+#[test]
+fn file_names_that_are_not_text_have_no_size() {
+    let post = |id: u32| {
+        format!(
+            "({id},1,'2026-06-10 12:00:00','2026-06-10 12:00:00','','Odd {id}','','inherit','open','closed','','odd-{id}','','','2026-06-10 12:00:00','2026-06-10 12:00:00','',0,'http://127.0.0.1:8081/odd-{id}.png',0,'attachment','image/png',0)"
+        )
+    };
+    let mut sql = format!(
+        "INSERT INTO `wp_posts` VALUES {},{};\nINSERT INTO `wp_postmeta` VALUES (9391,9301,'_wp_attached_file','2026/07/",
+        post(9301),
+        post(9302)
+    )
+    .into_bytes();
+    sql.extend(b"\xff.png'),(9392,9302,'_wp_attached_file','2026/07/size-scaled-scaled.png'),");
+    sql.extend(b"(9393,9302,'_wp_attachment_metadata','a:1:{s:14:\"original_image\";s:5:\"\xff.png\";}');\n");
+    let mut rows = site::with_sizes().rows.clone();
+    rows.extend(hyscribe_testkit::Dump::parse(&sql).unwrap().rows);
+    let state = Box::leak(Box::new(hyscribe_testkit::Dump { rows }));
+    let oracle = Oracle {
+        role: "administrator",
+        fixture: site::Fixture {
+            ttd: false,
+            pretty: false,
+            extra: false,
+            state: Some(state),
+        },
+        deny: &[],
+    };
+    for id in [9301, 9302] {
+        let query = hyscribe_phpser::parse_str(b"_fields=id,filesize");
+        let route = format!("/wp/v2/media/{id}");
+        let request = crate::Request {
+            method: "GET",
+            route: route.as_bytes(),
+            uri: b"/",
+            get: query.as_array().unwrap_or_default(),
+            post: &[],
+            cookie_user: 1,
+            origin: None,
+            nonce: Some(b"%nonce%"),
+            own_nonce: None,
+            remote_addr: b"",
+            postpass: None,
+            user_agent: None,
+            method_override: None,
+            content_type: None,
+            body: b"",
+            host: None,
+            now: 0,
+            client: None,
+        };
+        let served = crate::serve(&oracle, &request);
+        let expected = format!(r#"{{"id":{id},"filesize":null}}"#);
+        assert_eq!(String::from_utf8(served.body).unwrap(), expected);
+    }
 }

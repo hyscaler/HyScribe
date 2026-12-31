@@ -182,7 +182,8 @@ fn the_live_search_answers_as_php() {
             paged: None,
         };
         let admin = Role("x30on:administrator");
-        let ours = search_install_plugins(&admin, (origin, &format!("{uri}{query}")), &args, cards);
+        let ours =
+            search_install_plugins(&admin, (origin, &format!("{uri}{query}")), &args, &cards);
         let ours = hyscribe_testkit::live_search(&String::from_utf8(ours.unwrap()).unwrap());
         let php = ajax_golden("x30on", fields, "administrator");
         let php = hyscribe_testkit::live_search(&php);
@@ -199,7 +200,7 @@ fn the_live_search_answers_as_php() {
     };
     let at = (origin, &*format!("{uri}&s=forms&type=term"));
     let admin = Role("x30none:administrator");
-    let ours = search_install_plugins(&admin, at, &args, unusable).unwrap();
+    let ours = search_install_plugins(&admin, at, &args, &unusable).unwrap();
     let ours = hyscribe_testkit::live_search(&String::from_utf8(ours).unwrap());
     let php = hyscribe_testkit::live_search(&ajax_golden(
         "x30none",
@@ -211,7 +212,7 @@ fn the_live_search_answers_as_php() {
     // An editor's list is never read.
     let never = || -> Result<Vec<Card>, String> { panic!("read") };
     let editor = Role("x30on:editor");
-    let ours = search_install_plugins(&editor, at, &args, never).unwrap();
+    let ours = search_install_plugins(&editor, at, &args, &never).unwrap();
     let php = ajax_golden("x30on", "s=forms type=term", "editor");
     assert_eq!(String::from_utf8(ours).unwrap(), php);
     // A page past the last has no answer.
@@ -220,7 +221,7 @@ fn the_live_search_answers_as_php() {
         ..args
     };
     let admin = Role("x30on:administrator");
-    assert!(search_install_plugins(&admin, at, &past, cards).is_none());
+    assert!(search_install_plugins(&admin, at, &past, &cards).is_none());
 }
 
 /// The result page of an install is PHP's, named for the package, without

@@ -239,7 +239,7 @@ pub(super) fn query(context: &Context, input: &Value) -> Result<Value, RestError
     let mut items = Vec::new();
     for post in reads.query(&query) {
         if post.post_type == post_type && readable(context, &post) {
-            items.push(format_post(context, &post, &fields, &mut rendering)?);
+            items.push(format_post(context, &post, &fields, &mut rendering));
         }
     }
     Ok(output(items, total, pages))
@@ -267,7 +267,7 @@ fn format_post(
     post: &Post,
     fields: &[Vec<u8>],
     rendering: &mut Rendering,
-) -> Result<Value, RestError> {
+) -> Value {
     let can_edit = context.can_for("edit_post", post.id);
     let required = context.post_password_required(post, false);
     let withheld = required && !can_edit;
@@ -286,7 +286,7 @@ fn post_fields(
     fields: &[Vec<u8>],
     rendering: &mut Rendering,
     (can_edit, withheld): (bool, bool),
-) -> Result<Value, RestError> {
+) -> Value {
     let wanted = |path: &str| included(path, fields);
     let kind = post.post_type.as_str();
     let mut data: Vec<(Key, Value)> = vec![(key("id"), int(post.id))];
@@ -400,5 +400,5 @@ fn post_fields(
     if wanted("parent") && hierarchical {
         data.push((key("parent"), int(post.parent)));
     }
-    Ok(Value::Array(data))
+    Value::Array(data)
 }

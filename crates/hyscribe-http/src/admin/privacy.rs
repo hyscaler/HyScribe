@@ -22,7 +22,7 @@ use hyscribe_model::hooks::{
     CoreFilter, apply_filters, apply_filters_among_untyped_with, do_action, personal_data,
 };
 use hyscribe_model::{CommentOrder, CommentQuery, CommentRow, OrderBy, PostQuery};
-use hyscribe_phpser::{Key, Maybe, Value, json_encode, maybe_unserialize, php_trim};
+use hyscribe_phpser::{Key, Maybe, Value, json_encode, lookup, maybe_unserialize, php_trim};
 use hyscribe_render::attachment::{attachment_url, upload_baseurl};
 use hyscribe_render::date::{Zone, format_unix};
 use hyscribe_render::formatting::is_email;
@@ -186,12 +186,17 @@ fn turn(admin: &Admin, asked: &Asked, (action, field): (&str, &str)) -> Result<T
         index,
         page,
         called: called(key, entry, index, export)?,
-        key: match key {
-            Key::Int(n) => Value::Int(*n),
-            Key::String(text) => Value::String(text.clone()),
-        },
+        key: key_value(key),
         last: index == all.len(),
     })
+}
+
+/// The key of a list's entry as PHP hands it to a filter: an integer stays one.
+fn key_value(key: &Key) -> Value {
+    match key {
+        Key::Int(n) => Value::Int(*n),
+        Key::String(text) => Value::String(text.clone()),
+    }
 }
 
 /// The `entry` of the list at `key`, the `index`th, once it is one.
@@ -332,13 +337,17 @@ fn process_export(
     admin: &Admin,
     writer: &Writer,
     (turn, mail): (&Turn, bool),
-    mut response: Value,
+    response: Value,
 ) -> Result<Value, Stop> {
-    let (Some(done), Some(data)) = (response.get_str("done"), response.get_str("data")) else {
+    let Value::Array(mut entries) = response else {
         return Ok(response);
     };
+    let found = (lookup(&entries, "done"), lookup(&entries, "data"));
+    let (Some(done), Some(data)) = found else {
+        return Ok(Value::Array(entries));
+    };
     let Some(given) = data.as_array() else {
-        return Ok(response);
+        return Ok(Value::Array(entries));
     };
     let first = turn.index == 1 && turn.page == 1;
     let last = turn.last && !done.is_empty();
@@ -352,20 +361,20 @@ fn process_export(
         })
     })?;
     let Some((raw, name)) = kept else {
-        return Ok(response);
+        return Ok(Value::Array(entries));
     };
     write_file(admin, turn, &raw, &name)?;
     let url = export_url(admin, &name);
     if mail {
         send_export(admin, writer, turn, &url)?;
-    } else if let Value::Array(entries) = &mut response {
+    } else {
         let key = Key::String(b"url".to_vec());
         match entries.iter_mut().find(|(known, _)| *known == key) {
             Some(entry) => entry.1 = text(url),
             None => entries.push((key, text(url))),
         }
     }
-    Ok(response)
+    Ok(Value::Array(entries))
 }
 
 /// Whether every read of the page so far was answered.

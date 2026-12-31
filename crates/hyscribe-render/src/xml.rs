@@ -649,8 +649,10 @@ impl<'a> Parser<'a> {
         bound
             .iter()
             .filter_map(|&prefix| {
-                let uri = self.bindings.get(prefix)?.last()?;
-                Some((prefix.to_vec(), uri.clone()))
+                let uris = self.bindings.get(prefix).map(Vec::as_slice);
+                uris.unwrap_or_default()
+                    .last()
+                    .map(|uri| (prefix.to_vec(), uri.clone()))
             })
             .collect()
     }

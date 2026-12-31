@@ -289,7 +289,7 @@ impl Classic {
             ..Given::default()
         };
         let optimization =
-            loading.filtered(true, &given, Filter::Other("get_header_image_tag"), || {
+            loading.filtered(true, &given, Filter::Other("get_header_image_tag"), &|| {
                 Value::Array(attributes.clone())
             });
         for (name, value) in optimization.iter() {

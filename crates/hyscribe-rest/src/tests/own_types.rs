@@ -2904,6 +2904,10 @@ fn menu_items_name_the_labels_of_registered_objects() {
              INSERT INTO `wp_postmeta` VALUES ({id}1,{id},'_menu_item_type','{kind}'),({id}2,{id},'_menu_item_object','{object}'),({id}3,{id},'_menu_item_object_id','0');\n"
         ));
     }
+    sql.push_str(
+        "INSERT INTO `wp_posts` VALUES (898,1,'2026-11-07 10:00:00','2026-11-07 10:00:00','','Own title','','publish','closed','closed','','898','','','2026-11-07 10:00:00','2026-11-07 10:00:00','',0,'',1,'nav_menu_item','',0);\n\
+         INSERT INTO `wp_postmeta` VALUES (8981,898,'_menu_item_type','post_type'),(8982,898,'_menu_item_object','ext_plain'),(8983,898,'_menu_item_object_id','0');\n",
+    );
     let content: &'static content::Content =
         Box::leak(Box::new(content::default_install_with(&sql)));
     let site = Oracle {
@@ -2951,4 +2955,7 @@ fn menu_items_name_the_labels_of_registered_objects() {
     // Without labels of their own, those of a post and a tag.
     assert_eq!(label(&item(896)), Some(b"Post".to_vec()));
     assert_eq!(label(&item(897)), Some(b"Tag".to_vec()));
+    // A title of its own is the item's, not the object's.
+    let titled = item(898);
+    assert_eq!(titled.get_path(&["title", "raw"]), Some(&text("Own title")));
 }

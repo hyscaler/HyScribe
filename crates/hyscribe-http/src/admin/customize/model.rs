@@ -852,8 +852,8 @@ fn header_intro(env: &dyn Env, video: bool) -> String {
     }
 }
 
-/// A control's JSON, or none where the pane cannot print it yet.
-fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool) -> Option<Value> {
+/// A control's JSON.
+fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool) -> Value {
     let current = value(env, first);
     let shown = text(&current);
     let field = Field {
@@ -956,7 +956,7 @@ fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool)
     }
     let mut entries = object(entries);
     lay(&mut entries, &control.extra);
-    Some(entries)
+    entries
 }
 
 /// Lays the entries of `extra` over `json`, as `$this->json[ $key ]` is set
@@ -1216,7 +1216,7 @@ fn shown(
             control.priority,
             control.instance as i64,
             control.id.to_string(),
-            control_json(env, (control, core), video)?,
+            control_json(env, (control, core), video),
         ));
         enqueues.extend(enqueued(env, control, &stylesheet));
     }

@@ -384,7 +384,7 @@ fn add_loading(loading: &Loading, image: &[u8], filter: Filter<'_>) -> Vec<u8> {
         loading: loading_value,
         fetchpriority,
     };
-    let optimization = loading.filtered(true, &given, filter, || {
+    let optimization = loading.filtered(true, &given, filter, &|| {
         let string =
             |value: Option<&[u8]>| value.map_or(Value::Null, |v| Value::String(v.to_vec()));
         attributes([
@@ -463,7 +463,7 @@ fn iframe(loading: &Loading, tag: &[u8], filter: Filter<'_>) -> Vec<u8> {
         height: known(b" height=\""),
         ..Given::default()
     };
-    let optimization = loading.filtered(false, &given, filter, || {
+    let optimization = loading.filtered(false, &given, filter, &|| {
         attributes([
             ("width", given.width.map_or(Value::Null, Value::Int)),
             ("height", given.height.map_or(Value::Null, Value::Int)),

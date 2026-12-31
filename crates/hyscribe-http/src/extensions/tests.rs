@@ -5632,6 +5632,37 @@ async fn a_comment_is_changed_whole() {
     }
 }
 
+/// An approval on a site that mails fails at any of its statements, those
+/// that read who is to be told included, and leaves the comment held. The
+/// post's author approves it, so nobody is told.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_approval_on_a_site_that_mails_is_made_whole() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let recorder = Arc::new(crate::mail::tests::Recorder::default());
+    let off = hyscribe_config::Mail::default();
+    let (mailer, _) = Mailer::new(&off, b"http://example.test", recorder);
+    let acting = Posting {
+        mailer: Some(Arc::new(mailer)),
+        ..posting()
+    };
+    let (writer, mut live) = scratch(Theme::new(false), Some(acting)).await;
+    let data = r#"{"comment_post_ID":1,"comment_content":"x"}"#;
+    let data = hyscribe_phpser::json_decode(data.as_bytes()).unwrap();
+    let made = asked(&live, move |live| live.insert_comment(&data, false)).await;
+    let id = made.unwrap().unwrap();
+    let held = asked(&live, move |live| live.set_comment_status(id, "hold")).await;
+    assert_eq!(held, Ok(true));
+    let call = move |live: &Live| live.change_comment(id, CommentChange::Status("approve".into()));
+    let status = async |write: &mut Write<'_>| {
+        let comment = write.comment(id).await.unwrap();
+        comment.map(|comment| comment.approved)
+    };
+    let (failed, changed, now) = failing(&writer, &mut live, call, &status).await;
+    assert_eq!(changed, Some(true));
+    assert_eq!(now.as_deref(), Some("1"));
+    assert!(failed.len() > 3, "{failed:?}");
+}
+
 /// A public file whose folder became a link is not deleted, and the
 /// extension is told so.
 #[cfg(unix)]

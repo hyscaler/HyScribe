@@ -218,7 +218,7 @@ impl Loading {
         img: bool,
         given: &Given<'_>,
         filter: Filter<'_>,
-        original: impl Fn() -> Value,
+        original: &dyn Fn() -> Value,
     ) -> Optimization {
         let tag = if img { "img" } else { "iframe" };
         let args = |attr| {
@@ -228,7 +228,7 @@ impl Loading {
                 filter.context(),
             ]
         };
-        let attributes = has_filter(PRE).then(&original);
+        let attributes = has_filter(PRE).then(original);
         if let Some(attr) = &attributes {
             let answer = apply_filters_taking_any(PRE, Value::Bool(false), || args(attr.clone()));
             if let Some(early) = Optimization::from_answer(answer) {

@@ -134,7 +134,6 @@ mod tests {
     #[test]
     fn matches_php() {
         let golden = include_str!("../tests/golden/background.tsv");
-        let mut failures = Vec::new();
         for line in golden.lines() {
             let mut fields = line.split('\t').map(unhex);
             let (name, attrs, content, php) = (
@@ -145,21 +144,39 @@ mod tests {
             );
             let name = String::from_utf8(name).unwrap();
             let ours = run(&name, &attrs, &content);
-            if ours != php {
-                failures.push(format!(
-                    "{name} {}\n  php:  {}\n  ours: {}",
-                    String::from_utf8_lossy(&attrs),
-                    String::from_utf8_lossy(&php),
-                    String::from_utf8_lossy(&ours)
-                ));
-            }
+            let case = format!("{name} {}", String::from_utf8_lossy(&attrs));
+            assert_eq!(
+                String::from_utf8_lossy(&ours),
+                String::from_utf8_lossy(&php),
+                "{case}"
+            );
         }
-        assert!(
-            failures.is_empty(),
-            "{} differ:\n{}",
-            failures.len(),
-            failures.join("\n")
-        );
         assert!(golden.lines().count() > 200);
+    }
+
+    /// A type that supports the image alone gets no gradient and no clip.
+    #[test]
+    fn a_type_that_supports_the_image_alone_styles_only_it() {
+        let supports = br#"{"background":{"backgroundImage":true}}"#;
+        let own = BlockType {
+            attributes: Vec::new(),
+            supports: json_decode(supports).unwrap(),
+            view_script_modules: Vec::new(),
+            uses_context: Vec::new(),
+            provides_context: Vec::new(),
+            selectors: Value::Null,
+        };
+        let attrs = br#"{"style":{"background":{"backgroundImage":{"url":"https://x.test/a.jpg","source":"file"},"gradient":"red","backgroundClip":"text"}}}"#;
+        let block = Block {
+            name: Some("ext/own".to_owned()),
+            attrs: json_decode(attrs).and_then(|attrs| attrs.as_array().map(<[_]>::to_vec)),
+            ..Block::default()
+        };
+        let html = render(b"<div>x</div>".to_vec(), &block, &own);
+        let html = String::from_utf8(html).unwrap();
+        assert!(html.contains("background-image:url("), "{html}");
+        assert!(html.contains("has-background"), "{html}");
+        assert!(!html.contains("gradient"), "{html}");
+        assert!(!html.contains("background-clip"), "{html}");
     }
 }

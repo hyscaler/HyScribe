@@ -477,7 +477,7 @@ fn url_image(
         ("width", width.to_php_string()),
         ("height", height.to_php_string()),
     ];
-    let optimization = loading.filtered(true, &given, Filter::Other("widget_media_image"), || {
+    let optimization = loading.filtered(true, &given, Filter::Other("widget_media_image"), &|| {
         let entries = attrs.iter().map(|(name, value)| {
             let value = match *name {
                 "src" => url.clone(),

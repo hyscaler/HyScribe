@@ -228,9 +228,10 @@ impl Classic {
         let first = text(0).unwrap_or_default();
         // The tags of the comment a list's callback is printing.
         if let Some(current) = comment_list::printing(name) {
-            return self.of_listed(scope, |context| {
-                comment_list::print(context, &current, (name, args))
+            let printed = self.of_listed(scope, &|context| {
+                comment_list::print(context, &current, (name, args)).map(Value::String)
             });
+            return printed.map(|value| value.to_php_string());
         }
         Ok(match (name, args.len()) {
             ("bloginfo", 1) => get_bloginfo(site, &Value::String(first), true)?,
@@ -454,7 +455,7 @@ impl Classic {
         let (site, request) = (scope.site, scope.request);
         let string = Value::String;
         if let Some(current) = comment_list::answering(name, args) {
-            return self.of_listed(scope, |context| {
+            return self.of_listed(scope, &|context| {
                 comment_list::get(context, &current, (name, args))
             });
         }
@@ -820,11 +821,11 @@ impl Classic {
 
     /// What `tag` answers over the global post, for the comment a list's
     /// callback is printing.
-    fn of_listed<T>(
+    fn of_listed(
         &self,
         scope: &Scope<'_>,
-        tag: impl FnOnce(&Context<'_>) -> Result<T, Unserved>,
-    ) -> Result<T, Unserved> {
+        tag: &dyn Fn(&Context<'_>) -> Result<Value, Unserved>,
+    ) -> Result<Value, Unserved> {
         let post = self.needs_post(scope.request)?;
         tag(&self.renderer(scope, post).context)
     }

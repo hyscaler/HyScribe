@@ -738,6 +738,29 @@ async fn the_filters_of_a_page_see_it_and_may_replace_it() {
     )
     .await;
     assert_eq!(page, "{\"success\":true,\"data\":false}");
+    // A page whose data is no list is what the page sends.
+    let flat = Value::Array(vec![
+        (key("data"), Value::String(b"flat".to_vec())),
+        (key("done"), Value::Bool(true)),
+    ]);
+    let (page, _) = through("wp_privacy_personal_data_export_page", Some(flat), export).await;
+    assert_eq!(
+        page,
+        "{\"success\":true,\"data\":{\"data\":\"flat\",\"done\":true}}"
+    );
+    // The last page's URL takes the place of one the answer holds.
+    let middle =
+        "action=wp-privacy-export-personal-data&id=7701&exporter=2&page=1&security=%nonce%";
+    asked(&site, &admin, middle, crate::now()).await;
+    let last = "action=wp-privacy-export-personal-data&id=7701&exporter=3&page=1&security=%nonce%";
+    let held = Value::Array(vec![
+        (key("data"), Value::Array(vec![])),
+        (key("done"), Value::Bool(true)),
+        (key("url"), Value::String(b"held".to_vec())),
+    ]);
+    let (page, _) = through("wp_privacy_personal_data_export_page", Some(held), last).await;
+    assert!(!page.contains("held"), "{page}");
+    assert_eq!(page.matches("\"url\"").count(), 1, "{page}");
     // Core's callback follows an answer that is a page, as it does a
     // page of the exporter's own.
     let page = Value::Array(vec![
@@ -781,6 +804,11 @@ async fn the_filters_of_a_page_see_it_and_may_replace_it() {
             &Value::String(b"wordpress-comments".to_vec())
         )
     );
+    let (page, _) = through(hook, Some(Value::Bool(false)), erase).await;
+    assert_eq!(page, "{\"success\":true,\"data\":false}");
+    let note = Value::Array(vec![(key("done"), Value::Bool(true))]);
+    let (_, _) = through(hook, Some(note), erase).await;
+    assert_eq!(rows(&db, status).await, ["request-confirmed"]);
     let open = Value::Array(vec![
         (key("items_removed"), Value::Bool(false)),
         (key("items_retained"), Value::Bool(false)),
@@ -1200,4 +1228,12 @@ fn an_exporter_s_key_is_escaped() {
         );
         assert!(!message.contains('<'), "{message}");
     }
+}
+
+/// An integer key of the exporters stays an integer for the filters.
+#[test]
+fn an_exporter_s_integer_key_stays_one() {
+    assert_eq!(key_value(&Key::Int(3)), Value::Int(3));
+    let key = Key::String(b"wordpress-user".to_vec());
+    assert_eq!(key_value(&key), Value::String(b"wordpress-user".to_vec()));
 }

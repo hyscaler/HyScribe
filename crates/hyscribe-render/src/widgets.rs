@@ -458,7 +458,7 @@ impl Renderer<'_> {
             "tag_cloud" => Some(self.tag_cloud_widget(args, instance)),
             "rss" => Some(self.rss_widget(args, instance)),
             "nav_menu" => self.nav_menu_widget(number, args, instance),
-            "pages" => self.pages_widget(args, instance),
+            "pages" => Some(self.pages_widget(args, instance)),
             "search" => Some(self.search_widget(args, instance)),
             "custom_html" => Some(self.custom_html_widget(number, args, instance)),
             "meta" => Some(self.meta_widget(args, instance)),
@@ -482,7 +482,7 @@ impl Renderer<'_> {
             checked(instance, "count"),
             dropdown,
             Some(instance),
-        )?;
+        );
         // Without `echo` the list is returned and nothing prints it.
         let links = if echo {
             self.archive_links_with(&archive)?
@@ -839,13 +839,13 @@ impl Renderer<'_> {
     /// `WP_Widget_Pages::widget()`: the published pages, by menu order and
     /// title unless the instance sorts otherwise, less those it excludes;
     /// nothing without pages.
-    fn pages_widget(&self, args: &Args, instance: &Value) -> Option<Vec<u8>> {
+    fn pages_widget(&self, args: &Args, instance: &Value) -> Vec<u8> {
         let title = widget_title(instance, b"Pages", "pages");
-        let (list, echo) = self.widget_pages(instance)?;
+        let (list, echo) = self.widget_pages(instance);
         // `wp_list_pages()` with `echo` prints the list before the widget does.
         let mut out = if echo { list.clone() } else { Vec::new() };
         if list.is_empty() {
-            return Some(out);
+            return out;
         }
         let list = [
             &b"\n\t\t\t<ul>\n\t\t\t\t"[..],
@@ -861,7 +861,7 @@ impl Renderer<'_> {
             ]
             .concat(),
         );
-        Some(out)
+        out
     }
 
     /// `current_theme_supports( 'html5', $kind )`.
@@ -1179,11 +1179,15 @@ impl Renderer<'_> {
         let visual = checked(instance, "visual") && filter
             || matches!(instance.get_str("filter"), Some(Value::String(s)) if s == b"content");
         let given = || {
-            let mut settings = instance.clone();
-            if visual && let Value::Array(entries) = &mut settings {
-                put(entries, "filter", Value::Bool(true));
-                put(entries, "visual", Value::Bool(true));
-            }
+            let settings = if visual {
+                // A visual widget has the array its flags were read from.
+                let mut entries = instance.as_array().unwrap_or_default().to_vec();
+                put(&mut entries, "filter", Value::Bool(true));
+                put(&mut entries, "visual", Value::Bool(true));
+                Value::Array(entries)
+            } else {
+                instance.clone()
+            };
             vec![settings, widget_object("text", number)]
         };
         let text = instance.get_str("text").filter(|text| !text.is_empty());

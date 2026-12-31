@@ -64,3 +64,18 @@ fn a_theme_without_fluid_typography_keeps_the_size() {
     let block = block(br#"{"style":{"typography":{"fontSize":"2.5rem"}}}"#);
     assert_eq!(fluid_font_size(html.clone(), &block, &global), html);
 }
+
+/// A block with no attributes has no custom size, and a name that is the
+/// start of another property is not the declaration.
+#[test]
+fn only_a_declared_size_is_replaced() {
+    let global = twentytwentyfive().global;
+    let html = b"<p style=\"font-size:2.5rem\">a</p>".to_vec();
+    assert_eq!(
+        fluid_font_size(html.clone(), &Block::default(), &global),
+        html
+    );
+    let html = b"font-size-adjust:1;font-size: 2.5rem;";
+    assert_eq!(find_declaration(html, b"2.5rem"), Some((19, 37)));
+    assert_eq!(find_declaration(b"font-size-adjust:1;", b"2.5rem"), None);
+}

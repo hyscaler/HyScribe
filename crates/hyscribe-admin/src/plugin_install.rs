@@ -332,7 +332,7 @@ pub fn search_install_plugins(
     site: &dyn PostsSite,
     at: (&str, &str),
     args: &Args,
-    cards: impl FnOnce() -> Result<Vec<Card>, String>,
+    cards: &dyn Fn() -> Result<Vec<Card>, String>,
 ) -> Option<Vec<u8>> {
     let object = |entries: Vec<(&str, Value)>| {
         let entries = entries

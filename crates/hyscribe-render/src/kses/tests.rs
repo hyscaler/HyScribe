@@ -540,3 +540,20 @@ fn kept_lists_are_bounded() {
     let once = lists.get(&over);
     assert!(!std::sync::Arc::ptr_eq(&once, &lists.get(&over)));
 }
+
+/// A request that panicked while it held the lists leaves them usable.
+#[test]
+fn kept_lists_survive_a_panic_while_held() {
+    let lists = AllowedLists::default();
+    let json = br#"{"a":{}}"#;
+    let first = lists.get(json);
+    std::thread::scope(|scope| {
+        let poisoner = scope.spawn(|| {
+            let _held = lists.0.lock().unwrap();
+            std::panic::resume_unwind(Box::new("poisoned"));
+        });
+        assert!(poisoner.join().is_err());
+    });
+    assert!(lists.0.is_poisoned());
+    assert!(std::sync::Arc::ptr_eq(&first, &lists.get(json)));
+}

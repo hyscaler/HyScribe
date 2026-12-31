@@ -218,7 +218,7 @@ impl Response {
     /// What a callback answered in the response's place, its data through
     /// `restore`: a response's data, status and links, an error, or data
     /// alone. Headers are the host's.
-    pub(crate) fn answered(self, answer: Value, restore: impl FnOnce(Value) -> Value) -> Response {
+    pub(crate) fn answered(self, answer: Value, restore: &dyn Fn(Value) -> Value) -> Response {
         // An object comes back as its properties.
         let has = |names: &[&str]| names.iter().all(|name| answer.get_str(name).is_some());
         if has(&["errors", "error_data"]) {

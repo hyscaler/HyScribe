@@ -261,8 +261,10 @@ pub fn image_filter_answer(hook: &str, case: &str) -> Value {
         ("wp_calculate_image_sizes", "nonsense") => Value::Int(7),
         ("wp_img_tag_add_auto_sizes", "change") => Value::Int(1),
         ("wp_img_tag_add_auto_sizes", "nonsense") => list(vec![]),
-        (_, "nonsense") => text("zzz"),
-        _ => unreachable!("{hook} {case}"),
+        _ => {
+            assert_eq!(case, "nonsense", "{hook}");
+            text("zzz")
+        }
     }
 }
 

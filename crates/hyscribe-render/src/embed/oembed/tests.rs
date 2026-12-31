@@ -261,6 +261,7 @@ fn line_breaks_go_except_in_pre_blocks() {
     // A tag that is never closed, or never ends, holds nothing.
     assert_eq!(strip("a\n<pre>b\nc"), "a<pre>bc");
     assert_eq!(strip("a\n<pre b\nc</pre>"), "a<pre bc</pre>");
+    assert_eq!(strip("a\n<pre b\nc"), "a<pre bc");
     // No line break, nothing to do.
     assert_eq!(strip("a <pre>b</pre> c"), "a <pre>b</pre> c");
     // Past the limit the answer keeps its breaks, whose cost it bounds.

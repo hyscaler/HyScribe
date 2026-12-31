@@ -436,3 +436,12 @@ fn get_calendar_args_are_honoured() {
     let printed = typed_calendar(&visible, Some(args(true, true, "post")));
     assert_eq!(printed, r#"<div class="wp-block-calendar"></div>"#);
 }
+
+/// A site that reads no posts has none of a type published.
+#[test]
+fn a_site_without_post_data_has_no_published_type() {
+    let site = DefaultInstall {
+        home: b"http://127.0.0.1:8081".to_vec(),
+    };
+    assert!(!site.has_published_type("ext_item"));
+}

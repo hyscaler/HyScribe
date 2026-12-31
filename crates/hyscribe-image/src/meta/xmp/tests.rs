@@ -118,3 +118,10 @@ fn leaves_what_it_cannot_tell_from_libxml() {
     assert_eq!(alt(b"</x:xmpmeta>", b"en_US"), Ok(Vec::new()));
     assert_eq!(alt(b"</x:xmpmeta><x:xmpmeta>", b"en_US"), Err(Unported));
 }
+
+/// Text after a root that closed itself, or none that opens, gives no alt text.
+#[test]
+fn text_outside_the_root_gives_no_alt_text() {
+    let closed = b"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"/>tail</x:xmpmeta>";
+    assert_eq!(alt_text(closed, b"en_US"), Ok(Vec::new()));
+}

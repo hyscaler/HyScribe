@@ -316,7 +316,7 @@ pub(super) fn get_avatar_given(
             fetchpriority: priority.as_deref(),
         },
         Filter::Other("get_avatar"),
-        || Value::Array(args.clone()),
+        &|| Value::Array(args.clone()),
     );
     for (name, value) in made.iter() {
         if name != "decoding" || decoding.is_none() || made.overridden() {

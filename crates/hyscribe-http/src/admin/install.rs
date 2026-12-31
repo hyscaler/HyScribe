@@ -105,7 +105,7 @@ pub(super) fn live_search(admin: &Admin, asked: &Asked, (origin, base): (&str, &
         .collect();
     let uri = add_query_arg(&pairs, format!("{base}plugin-install").as_bytes());
     let uri = String::from_utf8_lossy(&uri);
-    let body = search_install_plugins(admin, (origin, &uri), &args, || cards(admin, install));
+    let body = search_install_plugins(admin, (origin, &uri), &args, &|| cards(admin, install));
     body.map_or_else(not_ported, |body| ajax_text(StatusCode::OK, JSON, body))
 }
 

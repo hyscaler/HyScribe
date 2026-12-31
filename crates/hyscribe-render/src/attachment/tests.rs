@@ -659,6 +659,26 @@ fn the_srcset_filters_change_what_it_lists() {
     );
 }
 
+/// A width that is no plain number is handed to `wp_calculate_image_srcset`
+/// as the text it is, and counts as the number it starts with.
+#[test]
+fn a_stored_width_that_is_text_is_given_as_text() {
+    let mut site = medium_site();
+    let stored = r#"{"file":"2020/a.jpg","width":1000,"height":500,"sizes":{"medium":{"file":"a-300x150.jpg","width":"300px","height":150,"mime-type":"image/jpeg"}}}"#;
+    site.meta[1] = (20, "_wp_attachment_metadata", meta(stored));
+    let options = ImageOptions::default();
+    let answers = [("wp_calculate_image_srcset", Value::Bool(false))];
+    let (_, fired) = filtered_image(&site, &answers, &options);
+    let sources = &fired
+        .iter()
+        .find(|f| f.0 == "wp_calculate_image_srcset")
+        .unwrap()
+        .1;
+    let first = &sources.as_array().unwrap()[0];
+    assert_eq!(first.0, Key::Int(300));
+    assert_eq!(first.1.get_str("value"), Some(&text_value("300px")));
+}
+
 /// `sizes` is what `wp_calculate_image_sizes` answers, kept where any is
 /// given, the `auto` that a lazy image gets unless
 /// `wp_img_tag_add_auto_sizes` says no.
@@ -1212,6 +1232,22 @@ fn an_attachment_on_the_front_page_links_under_its_slug() {
         attachment_link(&site, &photo, false, &|_| false),
         b"/?attachment_id=20"
     );
+    // A trashed parent gives its status from before the trash.
+    site.meta = vec![(2, "_wp_trash_meta_status", b"private".to_vec())];
+    assert_eq!(post_status(&site, &photo), "private");
+    assert_eq!(
+        attachment_link(&site, &photo, false, &|_| false),
+        b"/?attachment_id=20"
+    );
+    assert_eq!(
+        attachment_link(&site, &photo, false, &|id| id == 20),
+        b"/?attachment_id=20"
+    );
+    site.meta = vec![(2, "_wp_trash_meta_status", b"draft".to_vec())];
+    assert_eq!(
+        attachment_link(&site, &photo, false, &|_| true),
+        b"/?attachment_id=20"
+    );
 }
 
 /// `wp_get_attachment_metadata` is handed the stored array and the ID, and
@@ -1609,6 +1645,50 @@ fn an_extension_changes_the_intermediate_size() {
             false
         )
     );
+    // The same for a size given by its width and height.
+    let boxed = |site: &Fake| {
+        let size = Size::Dimensions {
+            width: 300,
+            height: 150,
+            original_ratio: false,
+        };
+        image_src(site, 20, size).unwrap().3
+    };
+    assert!(boxed(&site));
+    let (none, _) = hyscribe_testkit::hooks::recorded(
+        &[("image_get_intermediate_size", Value::Bool(false))],
+        || boxed(&site),
+    );
+    assert!(!none);
+}
+
+/// Metadata without the attached file's name gives the filter a stored size
+/// without the path and URL it would be joined to.
+#[test]
+fn the_intermediate_size_has_no_path_without_the_attached_file() {
+    let mut site = site(vec![("medium_size_w", "300"), ("medium_size_h", "300")]);
+    site.posts = vec![attachment(20, "image/jpeg", "")];
+    let stored = r#"{"width":1000,"height":500,"sizes":{"medium":{"file":"a-300x150.jpg","width":300,"height":150,"mime-type":"image/jpeg"}}}"#;
+    site.meta = vec![
+        (20, "_wp_attached_file", b"2020/a.jpg".to_vec()),
+        (20, "_wp_attachment_metadata", meta(stored)),
+    ];
+    let own = json_decode(br#"{"file":"b-9x9.jpg","width":9,"height":8}"#).unwrap();
+    let (shown, fired) =
+        hyscribe_testkit::hooks::recorded(&[("image_get_intermediate_size", own)], || {
+            image_src(&site, 20, Size::Named("medium")).unwrap()
+        });
+    assert_eq!((shown.1, shown.2, shown.3), (9, 8, true));
+    let (_, given, _) = fired
+        .iter()
+        .find(|(hook, _, _)| hook == "image_get_intermediate_size")
+        .unwrap();
+    assert_eq!(given.get_str("path"), None);
+    assert_eq!(given.get_str("url"), None);
+    assert_eq!(
+        given.get_str("file"),
+        Some(&Value::String(b"a-300x150.jpg".to_vec()))
+    );
 }
 
 /// A numeric `width` or `height` the caller gives is printed in place of
@@ -1667,6 +1747,12 @@ fn falls_back_to_the_old_thumb() {
         ("2020/0", (10, 10)),
         ("/var/www/wp-content/uploads/2020/old.jpg", (120, 60)),
     ];
+    // A file that is no image, with no attached file: only its full size.
+    let guid = format!("{uploads}/2020/a.jpg");
+    site.posts.push(attachment(28, "application/pdf", &guid));
+    let stored = r#"{"thumb":"old.jpg","sizes":{"full":{"file":"a.jpg","width":10,"height":8}}}"#;
+    site.meta
+        .push((28, "_wp_attachment_metadata", meta(stored)));
     let mut kept = |id, attached: &[u8], stored: Vec<u8>| {
         site.meta.push((id, "_wp_attached_file", attached.to_vec()));
         site.meta.push((id, "_wp_attachment_metadata", stored));
@@ -1703,6 +1789,10 @@ fn falls_back_to_the_old_thumb() {
         assert_eq!(src(id, "thumbnail"), Some(bound.clone()), "{id}");
     }
     assert_eq!(src(27, "thumbnail").map(|found| found.3), Some(false));
+    assert_eq!(
+        src(28, "thumbnail"),
+        Some((guid.into_bytes(), 10, 8, false))
+    );
 }
 
 #[test]

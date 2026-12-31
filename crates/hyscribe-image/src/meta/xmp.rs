@@ -129,9 +129,8 @@ fn parse(xmp: &[u8]) -> Result<Option<Vec<Element>>, Unported> {
                 open.pop();
             }
             Ok(Event::Text(text)) => {
-                if let Some(parent) = open.last().and_then(|&at| elements.get_mut(at)) {
-                    parent.children.push(Child::Text(text));
-                }
+                let parent = open.last().and_then(|&at| elements.get_mut(at));
+                let _ = parent.map(|parent| parent.children.push(Child::Text(text)));
             }
             // A document type inside the root is an error, with or without a subset.
             Ok(Event::Doctype) => return Ok(None),
@@ -219,10 +218,10 @@ impl Tree {
 
     /// The value of the attribute `namespace:local` of `at`.
     fn attribute(&self, at: usize, namespace: &[u8], local: &[u8]) -> Option<&[u8]> {
-        let element = self.0.get(at)?;
-        element
-            .attributes
-            .iter()
+        self.0
+            .get(at)
+            .into_iter()
+            .flat_map(|element| &element.attributes)
             .find(|(n, _)| n.namespace == namespace && n.local == local)
             .map(|(_, value)| value.as_slice())
     }
@@ -274,10 +273,7 @@ pub(super) fn alt_text(b: &[u8], locale: &[u8]) -> Result<Vec<u8>, Unported> {
     if !plain(locale) {
         return Err(Unported);
     }
-    let [meta, rdf, iptc] = tree.scope(0);
-    if !tree.named(0, meta, b"xmpmeta") {
-        return Ok(Vec::new());
-    }
+    let [_, rdf, iptc] = tree.scope(0);
     let node = tree
         .children(0, rdf, b"RDF")
         .flat_map(|root| tree.children(root, rdf, b"Description"))

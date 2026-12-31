@@ -284,6 +284,15 @@ fn three_entries(little: bool) -> Vec<u8> {
     out
 }
 
+/// Several numbers are no orientation.
+#[test]
+fn an_array_of_orientations_gives_none() {
+    let several = tiff(&[(0x0112, 3, 2, &[0, 6, 0, 1])]);
+    assert_eq!(exif_orientation(&with_exif(&several)), None);
+    let one = tiff(&[(0x0112, 3, 1, &[0, 6])]);
+    assert_eq!(exif_orientation(&with_exif(&one)), Some(6));
+}
+
 /// The orientation alone is made upright, where the block has one whole.
 #[test]
 fn resets_the_orientation_alone() {

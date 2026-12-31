@@ -156,7 +156,7 @@ pub(crate) fn attachment_image(
     } else {
         Filter::None
     };
-    let optimization = loading.filtered(true, &given, context, || {
+    let optimization = loading.filtered(true, &given, context, &|| {
         attribute_array(&attrs, caller_own)
     });
     for (name, value) in optimization.iter() {
@@ -1219,12 +1219,16 @@ fn taken_sources(answer: &Value) -> Option<Vec<Source>> {
         return None;
     }
     let part = |source: &Value, name: &str| source.get_str(name).map(Value::to_php_string);
-    let sources = answer.as_array()?.iter().filter_map(|(_, source)| {
-        source.as_array()?;
-        let url = part(source, "url").unwrap_or_default();
-        let value = part(source, "value").unwrap_or_default();
-        Some((url, value, part(source, "descriptor").unwrap_or_default()))
-    });
+    let sources = answer
+        .as_array()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|(_, source)| {
+            source.as_array()?;
+            let url = part(source, "url").unwrap_or_default();
+            let value = part(source, "value").unwrap_or_default();
+            Some((url, value, part(source, "descriptor").unwrap_or_default()))
+        });
     Some(sources.take(256).collect())
 }
 

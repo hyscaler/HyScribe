@@ -1093,3 +1093,41 @@ async fn an_attachment_chosen_follows_its_parent_s_status() {
         assert_eq!(linked(&notes), shown, "{chosen} {posts:?}");
     }
 }
+
+/// "Use This Page" fails at each statement it makes, down a chain of
+/// attachments and on a trashed parent's kept status.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_privacy_page_save_fails_at_each_statement() {
+    let _one = ONE.lock().await;
+    Unread::can(true, true);
+    let writer = writer().await;
+    let attachment = |parent: usize| ("inherit", "attachment", parent);
+    let chains: [Vec<Made>; 3] = [
+        vec![("publish", "page", 0), attachment(1), attachment(2)],
+        vec![("trash:publish", "page", 0), attachment(1)],
+        vec![("publish", "page", 0)],
+    ];
+    let screen = "/hs-admin/options-privacy";
+    for posts in chains {
+        let saved = settled(async |budget| {
+            let mut write = writer.begin().await?;
+            let mut ids = vec![0];
+            for (status, kind, parent) in &posts {
+                let place = (ids[*parent], ids.len() as u64);
+                ids.push(made(&mut write, (status, kind), place).await);
+            }
+            let chosen = ids[ids.len() - 1].to_string();
+            let post = form(&[
+                ("action", "set-privacy-page"),
+                ("page_for_privacy_policy", &chosen),
+            ]);
+            let asked = asked(screen, &[], &post);
+            write.fail_after(budget);
+            let handler = screen_handler(screen, &asked);
+            handler(&mut write, &asked, &Unread::default())
+                .await
+                .map_err(failed)
+        });
+        assert!(saved.await.is_ok(), "{posts:?}");
+    }
+}

@@ -39,7 +39,8 @@ fn find_declaration(html: &[u8], size: &[u8]) -> Option<(usize, usize)> {
     };
     let mut start = 0;
     while let Some(found) = html
-        .get(start..)?
+        .get(start..)
+        .unwrap_or_default()
         .windows(NAME.len())
         .position(|w| w == NAME)
     {
@@ -72,18 +73,16 @@ pub(crate) fn fluid_font_size(html: Vec<u8>, block: &Block, global: &GlobalStyle
         return html;
     };
     let preset = Value::Array(vec![(Key::String(b"size".to_vec()), custom.clone())]);
-    let Some(fluid) = global.font_size_value(&preset) else {
-        return html;
-    };
+    // A size that is set always has a value, empty where it is none.
+    let fluid = global.font_size_value(&preset).unwrap_or(Value::Null);
     if fluid == custom || fluid.is_empty() {
         return html;
     }
     let Some((start, end)) = find_declaration(&html, &text) else {
         return html;
     };
-    let (Some(before), Some(after)) = (html.get(..start), html.get(end..)) else {
-        return html;
-    };
+    let before = html.get(..start).unwrap_or_default();
+    let after = html.get(end..).unwrap_or_default();
     let mut out = before.to_vec();
     out.extend_from_slice(b"font-size:");
     out.extend_from_slice(esc_attr(&fluid.to_php_string()).as_bytes());

@@ -23,6 +23,8 @@ struct Oracle {
     types: bool,
     /// The UUID `adopted_changeset()` answers.
     adopted: Option<&'static str>,
+    /// The stored roles in place of the install's.
+    roles: Option<&'static [u8]>,
 }
 
 /// The test extension's `ext_screens` post types, as it registers them.
@@ -60,6 +62,7 @@ fn role(role: &'static str) -> Oracle {
         settings: &[],
         types: false,
         adopted: None,
+        roles: None,
     }
 }
 
@@ -203,7 +206,9 @@ impl ActionSite for Oracle {
         }
     }
     fn user_roles(&self) -> Option<Vec<u8>> {
-        options().get("wp_user_roles").cloned()
+        self.roles
+            .map(<[u8]>::to_vec)
+            .or_else(|| options().get("wp_user_roles").cloned())
     }
     fn lock_holder(&self, _: u64) -> Option<String> {
         self.lock.then(|| "<b>other</b>".to_string())
@@ -2545,6 +2550,33 @@ fn terms_list_refuses_taxonomies_without_show_ui() {
         assert_eq!(check(&admin, ok, None, None), Some(Ok(())));
         assert_eq!(outcome(&sub, ok, None), Some(403));
     });
+}
+
+/// An action on a taxonomy no extension registered, or on none, has no
+/// screen to check: it passes as the list shows it.
+#[test]
+fn terms_list_passes_a_taxonomy_without_a_screen() {
+    let admin = role("administrator");
+    for target in [
+        "edit-tags.php?action=delete&taxonomy=nav_menu&_wp_http_referer=%2Fx",
+        "edit-tags.php?action=delete&_wp_http_referer=%2Fx",
+    ] {
+        assert_eq!(check(&admin, target, None, None), Some(Ok(())), "{target}");
+    }
+}
+
+/// Stored roles that are no array leave no role to give.
+#[test]
+fn the_users_list_gives_no_role_from_unreadable_stored_roles() {
+    let users = nonce("bulk-users");
+    let site = Oracle {
+        roles: Some(b"not an array"),
+        ..role("administrator")
+    };
+    let change = format!("users.php?changeit=1&new_role=editor&users[]=801&{users}");
+    assert_eq!(outcome(&site, &change, None), Some(403));
+    let none = format!("users.php?changeit=1&new_role=none&users[]=801&{users}");
+    assert_eq!(outcome(&site, &none, None), Some(501));
 }
 
 /// `edit.php` checks post type and permissions for `?p=`, `?attachment_id=`

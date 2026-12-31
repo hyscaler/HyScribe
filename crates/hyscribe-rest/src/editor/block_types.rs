@@ -133,7 +133,7 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
 
 /// `get_item()`.
 fn item(context: &Context, params: &Params) -> Result<Response, RestError> {
-    Ok(prepare(context, params, block(params)?, false).0)
+    block(params).map(|registered| prepare(context, params, registered, false).0)
 }
 
 /// Core's export already went through the controller's schema. Apply the

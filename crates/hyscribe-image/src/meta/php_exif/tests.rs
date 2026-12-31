@@ -51,6 +51,33 @@ fn a_last_segment_ends_the_scan_where_the_file_does() {
     }
 }
 
+/// A file that is no JPEG, or ends inside its markers or before a
+/// directory of its block fits, holds no value.
+#[test]
+fn a_file_cut_short_holds_nothing() {
+    let artist = entry(0x013B, 2, 2, *b"A\0\0\0");
+    let whole = jpeg(&block(&[directory(&[artist])]), &[0xFF, 0xD9, 0, 2]);
+    assert_eq!(read(&whole).get(0x013B), Some(&Pv::Str(b"A".to_vec())));
+    let cut = [
+        &b""[..],
+        b"\xFF",
+        b"GIF89a",
+        b"\xFF\xD8",
+        b"\xFF\xD8\xFF",
+        b"\xFF\xD8\xFF\xE1",
+        b"\xFF\xD8\xFF\xE1\x00",
+    ];
+    for file in cut {
+        assert!(read(file).get(0x013B).is_none(), "{file:02x?}");
+    }
+    // The directory starts where its segment, and the file, end: or one
+    // byte before.
+    for tiff in [&b"MM\0*\0\0\0\x08"[..], b"MM\0*\0\0\0\x08\0"] {
+        let file = jpeg(tiff, &[]);
+        assert!(read(&file).get(0x013B).is_none(), "{tiff:02x?}");
+    }
+}
+
 #[test]
 fn directories_that_lead_to_each_other_are_read_within_a_budget() {
     // Five directories, the first four of a thousand pointers each to the

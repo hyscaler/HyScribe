@@ -91,12 +91,10 @@ pub(crate) fn media_queries_with_desktop(settings: Option<&Value>) -> Vec<(Strin
     let wide = points
         .iter()
         .find(|(k, _)| *k == "tablet")
-        .or_else(|| points.first())
-        .map(|(_, v)| v.clone());
+        .or_else(|| points.first());
     let mut queries = media_queries(settings);
-    if let Some(wide) = wide {
-        queries.push(("@desktop".to_owned(), format!("@media (width > {wide})")));
-    }
+    queries
+        .extend(wide.map(|(_, wide)| ("@desktop".to_owned(), format!("@media (width > {wide})"))));
     queries
 }
 

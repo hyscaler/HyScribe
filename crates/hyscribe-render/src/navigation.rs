@@ -643,9 +643,10 @@ impl Renderer<'_> {
         let mut inner_html = Vec::new();
         // The submenu provides `core/isInsideSubmenu` from `isParentSubmenu`.
         let outer = self.inside_submenu;
-        if let Some(inside) = attributes.get_str("isParentSubmenu") {
-            self.inside_submenu = !inside.is_empty();
-        }
+        // The attribute's default, on, is always there.
+        self.inside_submenu = attributes
+            .get_str("isParentSubmenu")
+            .is_some_and(|inside| !inside.is_empty());
         for inner in &block.inner_blocks {
             inner_html.extend(self.block(inner));
         }

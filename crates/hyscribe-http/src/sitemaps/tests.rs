@@ -283,6 +283,7 @@ async fn extensions_types_and_the_sitemap_filters() {
     let taxonomy = taxonomy.unwrap().clone();
     let mut mixed = crate::rewrite::Rewriter::default();
     for (name, public, queryable) in [
+        ("post", true, true),
         ("both", true, true),
         ("unviewable", true, false),
         ("unlisted", false, true),
@@ -304,7 +305,7 @@ async fn extensions_types_and_the_sitemap_filters() {
     site.rewriter = Arc::new(mixed);
     assert_eq!(post_subtypes(&site), ["post", "page", "both"]);
     let own = taxonomy_subtypes(&site);
-    assert_eq!(own[TAXONOMIES.len()..], ["both", "attachment"]);
+    assert_eq!(own[TAXONOMIES.len()..], ["post", "both", "attachment"]);
 }
 
 /// Users with no published post fill no page of the users sitemap.
@@ -412,4 +413,49 @@ async fn robots_prints_the_action_then_echoes_the_filter_result() {
         };
         assert_eq!(answer, [kept, &plain].concat());
     }
+}
+
+/// A page of a sitemap whose rows cannot be read answers the error, though
+/// its count was read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_whose_rows_cannot_be_read_fails() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let site = site(&db, dir.path(), "").await;
+    let page = |map: &str, subtype: &str| {
+        HashMap::from([
+            ("sitemap".to_string(), map.to_string()),
+            ("sitemap-subtype".to_string(), subtype.to_string()),
+            ("paged".to_string(), "1".to_string()),
+        ])
+    };
+    let pages = [
+        page("posts", "post"),
+        page("posts", "page"),
+        page("taxonomies", "category"),
+        page("users", ""),
+    ];
+    for query in &pages {
+        let answer = route(&site, query).await.unwrap().unwrap();
+        assert!(matches!(answer, Outcome::Xml(_)), "{query:?}");
+    }
+    let sql = "ALTER TABLE wp_posts DROP COLUMN ping_status;
+        ALTER TABLE wp_users DROP COLUMN user_url;
+        RENAME TABLE wp_terms TO wp_terms_kept;";
+    execute(&db, sql).await;
+    hyscribe_db::cache::flush(&db);
+    for query in &pages {
+        assert!(route(&site, query).await.is_err(), "{query:?}");
+    }
+    execute(&db, "RENAME TABLE wp_terms_kept TO wp_terms;").await;
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
 }

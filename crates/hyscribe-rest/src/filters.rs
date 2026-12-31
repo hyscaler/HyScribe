@@ -225,7 +225,7 @@ pub(crate) fn prepared(
         (answer, Ok(())) if answer == given || answer == crossed(&given) => response,
         (answer, Ok(())) => {
             let own = response.data.clone();
-            response.answered(answer, |data| restored(data, &held, &own))
+            response.answered(answer, &|data| restored(data, &held, &own))
         }
     }
 }

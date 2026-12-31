@@ -283,8 +283,30 @@ async fn approval_queues_the_same_notice_as_a_new_approved_comment() {
         }
     }
     assert_eq!(mailed(), [expected[0].1.clone()]);
+    // A note reads `wp_notes_notify` too, which fails as the rest do.
     let mut write = writer.begin_on(&mut tx).await.unwrap();
     let mut comment = write.comment(1).await.unwrap().unwrap();
+    comment.comment_type = "note".into();
+    write.update_comment(1, &comment).await.unwrap();
+    write.commit().await.unwrap();
+    for budget in 0.. {
+        let mut write = writer.begin_on(&mut tx).await.unwrap();
+        write.fail_after(budget);
+        match queue_approval(&mut write, &ctx, 1, mailer).await {
+            Err(err) => {
+                assert!(err.to_string().contains("budget is spent"));
+                write.rollback().await;
+            }
+            Ok(()) => {
+                write.commit().await.unwrap();
+                break;
+            }
+        }
+    }
+    mailed();
+    let mut write = writer.begin_on(&mut tx).await.unwrap();
+    let mut comment = write.comment(1).await.unwrap().unwrap();
+    comment.comment_type = "comment".into();
     comment.approved = "0".into();
     write.update_comment(1, &comment).await.unwrap();
     queue_approval(&mut write, &ctx, 1, mailer).await.unwrap();

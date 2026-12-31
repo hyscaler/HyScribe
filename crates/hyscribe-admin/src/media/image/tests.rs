@@ -283,6 +283,17 @@ fn the_attributes_filter_shapes_the_list_image() {
     let bad = Value::Array(vec![(key("data-x"), Value::Array(Vec::new()))]);
     let (plain, _) = hyscribe_testkit::hooks::recorded(&[(hook, bad)], || thumbnail(&site, 830));
     assert_eq!(plain, thumbnail(&site, 830));
+    // A side answered as 0 is left out.
+    let flat = Value::Array(vec![
+        (key("src"), Value::String(b"http://o.test/x.jpg".to_vec())),
+        (key("width"), Value::Int(0)),
+        (key("height"), Value::Int(0)),
+    ]);
+    let (html, _) = hyscribe_testkit::hooks::recorded(&[(hook, flat)], || thumbnail(&site, 830));
+    assert!(
+        html.starts_with("<img src=\"http://o.test/x.jpg\" />"),
+        "{html}"
+    );
 }
 
 /// The address and the icon of attachments without a file.

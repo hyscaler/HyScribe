@@ -56,14 +56,13 @@ impl Renderer<'_> {
         let parsed = block.attrs.as_deref().unwrap_or_default();
         let attributes = prepared("core/archives", parsed);
         let flag = |name| attributes.get_str(name).is_some_and(|v| !v.is_empty());
+        // The attribute's default, `monthly`, is in `prepared`'s answer.
         let kind = attributes
             .get_str("type")
-            .map_or_else(|| b"monthly".to_vec(), Value::to_php_string);
+            .map(Value::to_php_string)
+            .unwrap_or_default();
         let dropdown = flag("displayAsDropdown");
-        let Some((args, _)) = self.filtered_archives(&kind, flag("showPostCounts"), dropdown, None)
-        else {
-            return Vec::new();
-        };
+        let (args, _) = self.filtered_archives(&kind, flag("showPostCounts"), dropdown, None);
         let kind = args.kind.clone();
         // The block forces `echo` to 0: the list is returned, whatever the filter says.
         let archives = self.archive_links_with(&args).unwrap_or_default();

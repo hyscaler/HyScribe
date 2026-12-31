@@ -127,7 +127,7 @@ fn optimization_builds_no_arguments_without_callbacks() {
         ..Given::default()
     };
     let loading = Loading::default();
-    let attrs = loading.filtered(true, &given, Filter::None, || panic!());
+    let attrs = loading.filtered(true, &given, Filter::None, &|| panic!());
     assert_eq!(attrs.get("loading"), Some(b"lazy".as_slice()));
     assert_eq!(attrs.get("decoding"), Some(b"async".as_slice()));
     assert!(!attrs.overridden());
@@ -155,7 +155,7 @@ fn only_bounded_scalar_attributes_override_the_defaults() {
     ];
     for value in cases {
         let (made, _) = hyscribe_testkit::hooks::recorded(&[(POST, value)], || {
-            Loading::default().filtered(true, &Given::default(), Filter::None, Value::default)
+            Loading::default().filtered(true, &Given::default(), Filter::None, &Value::default)
         });
         assert_eq!(made.decoding, Some("async"));
         assert!(!made.overridden());
@@ -174,7 +174,7 @@ fn an_empty_pre_filter_answer_leaves_the_first_priority_available() {
         ..Given::default()
     };
     let (early, fired) = hyscribe_testkit::hooks::recorded(&[(PRE, Value::Array(vec![]))], || {
-        loading.filtered(true, &given, Filter::Content, Value::default)
+        loading.filtered(true, &given, Filter::Content, &Value::default)
     });
     assert_eq!(fired.len(), 1);
     assert!(early.overridden());

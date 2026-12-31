@@ -114,7 +114,9 @@ fn changed_comments(instance: &Value) -> Option<u64> {
 }
 
 impl Renderer<'_> {
-    pub(super) fn widget_pages(&self, instance: &Value) -> Option<(Vec<u8>, bool)> {
+    /// The list and whether `echo` prints it. Core's own arguments are always
+    /// served, so an answer that is not leaves the widget with no list.
+    pub(super) fn widget_pages(&self, instance: &Value) -> (Vec<u8>, bool) {
         let setting = |name| instance.get_str(name).filter(|v| !v.is_empty()).cloned();
         let sort = setting("sortby")
             .filter(|v| v.as_bytes() != Some(b"menu_order"))
@@ -130,7 +132,8 @@ impl Renderer<'_> {
         ]));
         let core = given.clone();
         let args = hooks::apply_filters("widget_pages_args", given, &[instance]);
-        self.pages_list(&args).or_else(|| self.pages_list(&core))
+        let served = self.pages_list(&args).or_else(|| self.pages_list(&core));
+        served.unwrap_or_default()
     }
 
     fn pages_list(&self, args: &Value) -> Option<(Vec<u8>, bool)> {
@@ -176,7 +179,7 @@ impl Renderer<'_> {
 
     /// The arguments of `wp_get_archives()` for the Archives widget or block
     /// after `widget_archives_args` or `widget_archives_dropdown_args`, and
-    /// whether the call echoes; `None` for an answer it does not serve. The
+    /// whether the call echoes; core's for an answer it does not serve. The
     /// block has no instance and a boolean `show_post_count`.
     pub(crate) fn filtered_archives(
         &self,
@@ -184,7 +187,7 @@ impl Renderer<'_> {
         count: bool,
         dropdown: bool,
         instance: Option<&Value>,
-    ) -> Option<(ArchiveArgs, bool)> {
+    ) -> (ArchiveArgs, bool) {
         let format = if dropdown {
             Format::Option
         } else {
@@ -197,7 +200,7 @@ impl Renderer<'_> {
             "widget_archives_args"
         };
         if !hooks::has_filter(hook) {
-            return Some((archive, true));
+            return (archive, true);
         }
         let shown = match instance {
             Some(_) => text_value(if count { "1" } else { "0" }),
@@ -213,10 +216,10 @@ impl Renderer<'_> {
             Some(instance) => hooks::apply_filters(hook, value, &[instance]),
             None => hooks::apply_filters(hook, value, &[]),
         };
-        Some(self.archive_answer(archive, &args).unwrap_or_else(|| {
+        self.archive_answer(archive, &args).unwrap_or_else(|| {
             let core = self.archive_arguments(kind, format, count);
             (core, true)
-        }))
+        })
     }
 
     /// An answer's arguments over core's; `None` for one not served.

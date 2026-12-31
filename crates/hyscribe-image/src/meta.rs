@@ -190,27 +190,26 @@ fn utf8(text: Vec<u8>) -> Vec<u8> {
     }
 }
 
+/// `(string) $value` of a scalar, `None` for the array of several values.
+fn scalar_text(value: &Pv) -> Option<Vec<u8>> {
+    match value {
+        Pv::Str(text) => Some(text.clone()),
+        Pv::Int(n) => Some(n.to_string().into_bytes()),
+        Pv::Float(f) => Some(float_to_string(*f).into_bytes()),
+        Pv::Arr(_) => None,
+    }
+}
+
 /// `trim( $value )` of a value PHP reads: a number is its text, and the
 /// array of several values is the `TypeError` WordPress dies of.
 fn trimmed(value: &Pv) -> Result<Vec<u8>, Unported> {
-    let text = match value {
-        Pv::Null => Vec::new(),
-        Pv::Str(text) => text.clone(),
-        Pv::Int(n) => n.to_string().into_bytes(),
-        Pv::Float(f) => float_to_string(*f).into_bytes(),
-        Pv::Arr(_) => return Err(Unported),
-    };
+    let text = scalar_text(value).ok_or(Unported)?;
     Ok(php_trim(&text).to_vec())
 }
 
-/// `(string) $value` of a scalar.
+/// `(string) $value` of a scalar; an array is read as empty.
 fn plain(value: &Pv) -> Vec<u8> {
-    match value {
-        Pv::Str(text) => text.clone(),
-        Pv::Int(n) => n.to_string().into_bytes(),
-        Pv::Float(f) => float_to_string(*f).into_bytes(),
-        _ => Vec::new(),
-    }
+    scalar_text(value).unwrap_or_default()
 }
 
 /// `trim( $exif[ tag ] )` where the field is not empty.
@@ -219,6 +218,13 @@ fn exif_text(exif: &php_exif::Exif<'_>, tag: u16) -> Result<Option<Vec<u8>>, Unp
         .filter(|value| !value.is_empty())
         .map(trimmed)
         .transpose()
+}
+
+/// [`exif_text`] of a tag that is always one text: the user comment and the
+/// Windows comment and author.
+fn exif_string(exif: &php_exif::Exif<'_>, tag: u16) -> Option<Vec<u8>> {
+    let value = exif.get(tag).filter(|value| !value.is_empty())?;
+    Some(php_trim(&plain(value)).to_vec())
 }
 
 /// `wp_exif_frac2dec()` of a scalar.
@@ -440,7 +446,7 @@ pub fn wp_read_image_metadata(
     if size.kind == ImageType::Jpeg {
         let exif = php_exif::read(b);
         let description = exif_text(&exif, 0x010E)?.unwrap_or_default();
-        let mut comment = exif_text(&exif, 0x9286)?.unwrap_or_default();
+        let mut comment = exif_string(&exif, 0x9286).unwrap_or_default();
         // PHP gives a comment shorter than its code as the bare code.
         if matches!(&comment[..], b"ASCII" | b"UNICODE" | b"JIS") {
             comment.clear();
@@ -467,14 +473,14 @@ pub fn wp_read_image_metadata(
                 title.clone_from(&comment);
             }
         } else if empty(&caption)
-            && let Some(comments) = exif_text(&exif, 0x9C9C)?
+            && let Some(comments) = exif_string(&exif, 0x9C9C)
         {
             caption = comments;
         }
         if empty(&credit) {
             if let Some(artist) = exif_text(&exif, 0x013B)? {
                 credit = artist;
-            } else if let Some(author) = exif_text(&exif, 0x9C9D)? {
+            } else if let Some(author) = exif_string(&exif, 0x9C9D) {
                 credit = author;
             }
         }
@@ -499,10 +505,13 @@ pub fn wp_read_image_metadata(
             focal = fraction_text(n);
         }
         if let Some(n) = exif.get(0x8827).filter(|n| !n.is_empty()) {
-            iso = match n {
-                Pv::Arr(all) => all.first().map(trimmed).transpose()?.unwrap_or_default(),
-                one => trimmed(one)?,
+            // Several values are the first, and what PHP reads of one is a
+            // scalar.
+            let first = match n {
+                Pv::Arr(all) => all.first().map(plain),
+                one => Some(plain(one)),
             };
+            iso = php_trim(&first.unwrap_or_default()).to_vec();
         }
         if let Some(n) = exif.get(0x829A).filter(|n| !n.is_empty()) {
             shutter = fraction_text(n);

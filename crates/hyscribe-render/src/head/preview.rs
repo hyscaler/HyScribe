@@ -203,11 +203,11 @@ impl WidgetPreview<'_> {
                 None,
             ));
         }
-        for handle in core_style_handles() {
-            if queue.iter().all(|style| style.handle != *handle) {
-                queue.push(block_style(handle, siteurl));
-            }
-        }
+        queue.extend(
+            core_style_handles()
+                .iter()
+                .map(|handle| block_style(handle, siteurl)),
+        );
         let block_assets = self.site.extension_block_styles();
         queue.extend(block_assets.iter().map(Style::extension));
         // Without assets on demand the blocks' own global styles are among

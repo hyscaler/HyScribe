@@ -389,6 +389,13 @@ async fn a_switch_from_a_missing_theme_completes() {
     .await;
 }
 
+/// A stylesheet that is not text names no theme, with or without a folder.
+#[test]
+fn a_stylesheet_that_is_not_text_is_no_theme() {
+    assert!(super::gone(None, b"\xff\xfe").is_none());
+    assert!(super::gone(None, b"gone").is_some());
+}
+
 /// A folder under `themes/` that is not a theme the site can run is a
 /// theme PHP may know by its header, so a switch from it is not ported.
 #[tokio::test(flavor = "multi_thread")]

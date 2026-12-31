@@ -1478,6 +1478,8 @@ fn secrets_never_reach_an_extension() {
             assert_eq!(redacted(&format!("{hook}{name}"), vec![text("x")]), None);
         }
     }
+    let invalid = Value::String(vec![0xff]);
+    assert_eq!(redacted("set_transient", vec![invalid, text("x")]), None);
     assert!(redacted("set_transient", vec![text("feed"), text("x")]).is_some());
     assert!(redacted("set_transient_feed", vec![text("x")]).is_some());
     assert!(meta("added_post_meta", "_export_file").is_some());

@@ -1814,6 +1814,20 @@ fn custom_html_simulates_text_and_block_defaults_cross_the_hooks() {
         ]
     );
     assert_eq!(calls[2].1, answers[0].1);
+    // A legacy text widget is handed its own settings.
+    let (_, fired) = recorded(&[], || {
+        sample_widget(&site, "text", r#"{"text":"old","filter":false}"#)
+    });
+    let handed = fired.iter().find(|call| call.0 == "widget_text").unwrap();
+    assert_eq!(handed.2[0], data(r#"{"text":"old","filter":false}"#));
+    // Without content, the simulated Text widget has empty text.
+    let (_, fired) = recorded(&answers, || sample_widget(&site, "custom_html", "{}"));
+    let simulated = fired
+        .iter()
+        .filter(|(hook, ..)| hook == "widget_text")
+        .map(|call| call.2[0].get_str("text").cloned())
+        .collect::<Vec<_>>();
+    assert_eq!(simulated, [Some(Value::String(Vec::new()))]);
     let (html, fired) = recorded(&[], || sample_widget(&site, "block", "{}"));
     assert_eq!(html.unwrap(), r#"<div class="widget_block"></div>"#);
     let (named, renamed) = recorded(
@@ -2003,6 +2017,62 @@ fn list_filters_take_php_arguments_after_the_title() {
     assert!(powered < calls.iter().position(|call| call.0 == "wp_meta").unwrap());
 }
 
+/// The default install with posts in two months.
+struct TwoMonths(crate::fixture::DefaultInstall);
+
+impl Site for TwoMonths {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        self.0.option(name)
+    }
+    fn home_url(&self) -> Vec<u8> {
+        self.0.home_url()
+    }
+    fn post(&self, id: u64) -> Option<hyscribe_model::Post> {
+        self.0.post(id)
+    }
+    fn post_terms(&self, post_id: u64, taxonomy: &str) -> Vec<hyscribe_model::Term> {
+        self.0.post_terms(post_id, taxonomy)
+    }
+    fn post_meta(&self, post_id: u64, key: &str) -> Option<Vec<u8>> {
+        self.0.post_meta(post_id, key)
+    }
+    fn query(&self, query: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
+        self.0.query(query)
+    }
+    fn date_counts(&self, _: &str, _: hyscribe_model::Period) -> Vec<hyscribe_model::DateCount> {
+        [(2026, 10), (2026, 9)]
+            .into_iter()
+            .map(|(year, month)| hyscribe_model::DateCount {
+                year,
+                month,
+                day: 0,
+                week: 0,
+                posts: 1,
+            })
+            .collect()
+    }
+}
+
+/// Links that would print more than may be printed leave the Archives
+/// widget out, and the widget prints with what is short of it.
+#[test]
+fn an_archives_widget_whose_links_would_print_too_much_prints_nothing() {
+    use hyscribe_testkit::hooks::recorded;
+    let site = TwoMonths(crate::fixture::DefaultInstall {
+        home: b"http://wp.test".to_vec(),
+    });
+    let answer = |before: usize| {
+        let json = format!(r#"{{"before":"{}"}}"#, "x".repeat(before));
+        recorded(&[("widget_archives_args", data(&json))], || {
+            sample_widget(&site, "archives", "{}")
+        })
+        .0
+    };
+    assert_eq!(answer(5 << 20), None);
+    let short = answer(1 << 20).unwrap();
+    assert!(short.len() > 2 << 20);
+}
+
 #[test]
 fn widget_queries_take_bounded_changes_and_refuse_other_lists() {
     use hyscribe_testkit::hooks::recorded;
@@ -2058,6 +2128,10 @@ fn widget_queries_take_bounded_changes_and_refuse_other_lists() {
             r#"{"number":1,"user_id":1}"#,
         ),
         ("recent-comments", "widget_comments_args", r#"{"number":0}"#),
+        // An answer with no count leaves the widget's own.
+        ("recent-posts", "widget_posts_args", "{}"),
+        ("recent-comments", "widget_comments_args", "{}"),
+        ("pages", "widget_pages_args", "5"),
         ("pages", "widget_pages_args", r#"{"post_status":"private"}"#),
         ("pages", "widget_pages_args", r#"{"number":101}"#),
         (
@@ -2243,6 +2317,65 @@ impl Site for Termed {
             })
             .into()
     }
+}
+
+/// A site with one menu, whose slug ends in a number past PHP's integers.
+struct HugeMenu(crate::fixture::DefaultInstall);
+
+impl Site for HugeMenu {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        self.0.option(name)
+    }
+    fn home_url(&self) -> Vec<u8> {
+        self.0.home_url()
+    }
+    fn post(&self, _: u64) -> Option<hyscribe_model::Post> {
+        None
+    }
+    fn post_terms(&self, _: u64, _: &str) -> Vec<hyscribe_model::Term> {
+        Vec::new()
+    }
+    fn post_meta(&self, _: u64, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+    fn query(&self, _: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
+        Vec::new()
+    }
+    fn taxonomy_terms(&self, _: &str) -> Vec<hyscribe_model::Term> {
+        vec![hyscribe_model::Term {
+            id: 2,
+            name: b"Huge".to_vec(),
+            slug: b"m-99999999999999999999".to_vec(),
+            ..Default::default()
+        }]
+    }
+}
+
+/// A menu `wp_nav_menu()` does not port, after another with its ID, is not
+/// printed, as the same widget twice would make its ID count past the
+/// integers.
+#[test]
+fn a_menu_widget_whose_menu_is_not_ported_is_not_printed() {
+    let site = HugeMenu(crate::fixture::DefaultInstall {
+        home: b"http://wp.test".to_vec(),
+    });
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let widget = super::WIDGETS
+        .iter()
+        .find(|w| w.id_base == "nav_menu")
+        .unwrap();
+    let args = super::Args {
+        before_widget: b"<div>".to_vec(),
+        after_widget: b"</div>".to_vec(),
+        before_title: b"<h2>".to_vec(),
+        after_title: b"</h2>".to_vec(),
+    };
+    let mut renderer = Renderer::new(&theme, &site, &request);
+    let instance = data(r#"{"nav_menu":2}"#);
+    let mut show = || renderer.widget(widget, b"3", &args, &instance);
+    assert!(show().is_some());
+    assert_eq!(show(), None);
 }
 
 #[test]

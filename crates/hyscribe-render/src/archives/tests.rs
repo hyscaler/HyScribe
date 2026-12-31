@@ -361,13 +361,11 @@ fn archives_arguments_say_whether_the_call_echoes() {
         let answer = hyscribe_phpser::json_decode(answer.as_bytes()).unwrap();
         recorded(&[("widget_archives_args", answer)], || {
             let renderer = Renderer::new(&theme, &site, &request);
-            renderer
-                .filtered_archives(b"monthly", false, false, None)
-                .map(|(_, echo)| echo)
+            renderer.filtered_archives(b"monthly", false, false, None).1
         })
         .0
     };
-    assert_eq!(echoes(r#"{"type":"monthly"}"#), Some(true));
-    assert_eq!(echoes(r#"{"type":"monthly","echo":0}"#), Some(false));
-    assert_eq!(echoes(r#"{"type":"monthly","echo":1}"#), Some(true));
+    assert!(echoes(r#"{"type":"monthly"}"#));
+    assert!(!echoes(r#"{"type":"monthly","echo":0}"#));
+    assert!(echoes(r#"{"type":"monthly","echo":1}"#));
 }

@@ -568,6 +568,27 @@ fn stylesheet_paths_link_from_the_site() {
     }
 }
 
+/// An extension's style with an address links it and prints its inline code
+/// after; one with no address is that code alone, as
+/// `wp_register_style( $handle, false )` prints it.
+#[test]
+fn an_extension_style_without_an_address_prints_only_its_inline_code() {
+    let link = |href: &str| Link {
+        handle: "a".into(),
+        href: href.into(),
+        version: None,
+        media: "print".into(),
+        after: vec!["a{}".into()],
+    };
+    let printed = |href| String::from_utf8(Style::extension(&link(href)).print("")).unwrap();
+    let inline = "<style id=\"a-inline-css\">\na{}\n/*# sourceURL=a-inline-css */\n</style>\n";
+    assert_eq!(printed(""), inline);
+    let linked = printed("/a.css");
+    assert!(linked.starts_with("<link rel='stylesheet' id='a-css' href='/a.css?ver="));
+    assert!(linked.contains("media='print' />\n"));
+    assert!(linked.ends_with(inline));
+}
+
 /// PHP's robots tag through its title for `path`, from
 /// `reference/loader/golden.sh`.
 fn loader_head(path: &str) -> String {

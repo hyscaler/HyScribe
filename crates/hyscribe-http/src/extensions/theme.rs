@@ -1395,10 +1395,14 @@ impl Theme {
             .into_iter()
             .map(|(slug, asset)| {
                 let after = state.inline.iter().filter(|(h, _)| *h == asset.handle);
-                let path = asset_path(&state, &slug, &asset.src);
+                // A style with no `src` is only its inline code.
+                let href = match asset.src.is_empty() {
+                    true => String::new(),
+                    false => format!("{siteurl}{}", asset_url(&state, &slug, &asset.src)),
+                };
                 Link {
                     after: after.map(|(_, css)| css.clone()).collect(),
-                    href: format!("{siteurl}/wp-content/{path}"),
+                    href,
                     handle: asset.handle,
                     version: asset.version,
                     // `wp_register_style()`'s default.

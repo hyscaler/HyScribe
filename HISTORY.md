@@ -19,6 +19,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Quick Edit, Bulk Edit and the media grid move items to the Trash only for users who may delete them, and refuse internal statuses
 - Each of these is listed among the deliberate differences in docs/COMPATIBILITY.md
 - Fixed: a core option stored with autoload off, no or auto-off (by an import tool, a plugin or SQL) read as empty on the front end, so a static front page showed the latest posts. The statement that loads the autoloaded options now also takes the rows of the options the host reads under a fixed name (`READ_WHEN_OFF`, kept complete by a test) and of the `widget_` and `theme_mods_` options, so a page view sends no further query and no unrelated off row is held in memory. A taxonomy's `_children` option is read by name when not loaded. PHP's pages over such rows are recorded in `reference/pages/golden.sh autoload-off`
+- Fixed: a style an extension registers with no source (`wp_register_style( $handle, false )`, only inline CSS) printed a `<link>` to the package's folder, which answered 404, beside its inline style. It now prints its inline style alone, as PHP does, whether it is enqueued on its own or reached as another style's dependency. A script with no source and a screen of hs-admin already did
 
 ## 2026-12-31: v0.2.16
 

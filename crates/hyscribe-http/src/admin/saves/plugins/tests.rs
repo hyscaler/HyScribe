@@ -1757,6 +1757,47 @@ async fn the_extension_runs_as_its_hooks_say() {
         let page = page_of(live(&site, &path, "").await).await;
         assert_eq!(script_tags(&page), php, "{path}");
     }
+    // An asset with no source prints its inline code alone, whether it is
+    // enqueued on its own or reached only as another's dependency, on a page
+    // of the front end and on a screen of hs-admin: no tag of the handle and
+    // no address of the package's folder.
+    hooks("alias").await;
+    let at_front = page_of(live(&site, "/?p=1", "").await).await;
+    let at_admin = page_of(live(&site, "/hs-admin/plugins", &cookies).await).await;
+    let sourceless = [
+        (".ext-alias{color:red}", "ext-alias"),
+        (".ext-alias-dep{color:blue}", "ext-alias-dep"),
+        ("var extAlias=1;", "ext-alias-js"),
+        ("var extAliasDep=1;", "ext-alias-js-dep"),
+    ];
+    for (printed, on) in [
+        (at_front.as_str(), "the front end"),
+        (at_admin.as_str(), "hs-admin"),
+    ] {
+        assert!(printed.contains("css/style.css"), "its stylesheet on {on}");
+        assert!(printed.contains("js/app.js"), "its script on {on}");
+        // A style on a screen of hs-admin has no dependencies.
+        let reached = |handle: &str| on == "the front end" || handle != "ext-alias-dep";
+        for (code, handle) in sourceless.into_iter().filter(|(_, handle)| reached(handle)) {
+            assert!(printed.contains(code), "{handle} on {on}");
+            assert!(
+                !["'", "\""]
+                    .iter()
+                    .any(|q| printed.contains(&format!("{handle}-css{q}"))),
+                "{handle} has a link on {on}"
+            );
+            assert!(
+                !["'", "\""]
+                    .iter()
+                    .any(|q| printed.contains(&format!("{handle}-js{q}"))),
+                "{handle} has a script tag on {on}"
+            );
+        }
+        assert!(
+            !printed.contains("/hyscribe-test/?ver="),
+            "the package's folder on {on}"
+        );
+    }
     // What its page context and escaping answer (SDK 0.6), page by page,
     // signing under the key the oracle stored.
     hooks("context").await;

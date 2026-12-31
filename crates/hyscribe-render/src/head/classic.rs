@@ -34,7 +34,7 @@ const CLASSIC_CSS: &str =
 pub struct Link {
     /// `$handle`.
     pub handle: String,
-    /// The file's address.
+    /// The file's address, empty for a style with no source.
     pub href: String,
     /// `$ver`, `None` for WordPress's version.
     pub version: Option<String>,

@@ -463,6 +463,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
             Some(words) => format!("{name}: {words}"),
             None => name.into(),
         },
+        "database.write" => crate::tables::written(name),
         _ => name.into(),
     };
     Some((heading, words))

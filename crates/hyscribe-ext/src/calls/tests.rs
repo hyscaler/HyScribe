@@ -4073,7 +4073,7 @@ fn switching_nonces_are_the_host_s_alone() {
         let ajax = context_get(state, "check_ajax_referer".into(), vec![action]);
         assert_eq!(admin, Ok(Value::Bool(false)));
         assert_eq!(ajax, Ok(Value::Bool(false)));
-        assert!(!request.0.nonce_checked());
+        assert!((0..10).all(|user| !request.0.vouched(0, user)));
     }
     let (store, _request, site) = live_store(crate::Grants::default());
     for action in ["switch_to_user", "switch_to_olduser", "x_switch_to_user_1"] {
@@ -6186,11 +6186,13 @@ fn a_core_screen_serves_no_download() {
         ..crate::Grants::default()
     };
     for (hook, own) in [("load-edit.php", false), ("load-tools_page_ext", true)] {
-        let (store, request, _site) = live_store(grants.clone());
+        let site = crate::tests::TestSite::new();
+        let (store, request, _site) = live_over(grants.clone(), site.clone());
         request.0.entered(hook, true);
         // A hook the extension fires within it changes nothing.
         request.0.entered("load-own", false);
-        request.0.pass_nonce();
+        site.set_user(1);
+        request.0.vouch(0, 1);
         let file = ("downloads/a.pdf".into(), "a.pdf".into(), None, false);
         let sent = serve(store.data(), file);
         match own {
@@ -6201,6 +6203,44 @@ fn a_core_screen_serves_no_download() {
             ),
         }
         assert_eq!(request.answer().is_some(), own);
+    }
+}
+
+/// A download from an extension's own page follows a nonce the request sent,
+/// checked by that extension for the current user: one the extension made
+/// and checked in the same call, another extension's check or another
+/// user's is not enough.
+#[test]
+fn a_download_follows_a_nonce_the_request_sent() {
+    let grants = crate::Grants {
+        serve_folders: ["downloads".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let refused = Err(SdkError::Denied(
+        "a download from an admin page follows a nonce the request sent".into(),
+    ));
+    for sent in [false, true] {
+        let site = crate::tests::TestSite::new();
+        site.set_user(1);
+        let nonce = site.create_nonce("ext-files", None);
+        if sent {
+            let field = Key::String(b"_wpnonce".to_vec());
+            *crate::tests::held(&site.superglobals) = Arc::new(crate::site::Superglobals {
+                request: Value::Array(vec![(field, Value::String(nonce.as_bytes().to_vec()))]),
+                ..Default::default()
+            });
+        }
+        let (store, request, _site) = live_over(grants.clone(), site.clone());
+        request.0.entered("load-tools_page_ext", true);
+        let file = || ("downloads/a.pdf".into(), "a.pdf".into(), None, false);
+        // Another extension's check, or one of another user's, counts for none.
+        request.0.vouch(1, 1);
+        request.0.vouch(0, 2);
+        assert_eq!(serve(store.data(), file()), refused);
+        assert_eq!(verified(store.data(), &nonce, "ext-files"), 1);
+        let served = serve(store.data(), file());
+        assert_eq!(served == Ok(()), sent, "{served:?}");
+        assert_eq!(request.answer().is_some(), sent);
     }
 }
 

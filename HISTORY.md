@@ -18,6 +18,9 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A style given the `conditional` data prints nothing and loses its dependencies, as `WP_Styles` has done since WordPress 6.9
 - An extension may take `block_core_image_render_lightbox` off `render_block_core/image` at priority 15; the image block then renders without the lightbox
 - A submenu page whose slug is its own menu's is accepted as that menu's first entry, with its own title, and both callbacks print on the page
+- An extension's SQL over the posts table never reads, writes or makes a privacy request's post (type `user_request`), whatever its `[database]` grant. The Permissions screen now says that writing `posts` or `comments` changes any of them without markup filtering
+- Transient grants of SDK 0.10 follow the options rules: a prefix needs at least 4 characters before its `*`, no name or prefix may reach a transient of WordPress or HyScribe, and an install whose transient prefix covers another extension's transients is refused. Calls never reach a core transient, whatever the SDK
+- An extension serves a download from an admin page only after checking a nonce the request itself sent. A nonce it made and checked itself no longer counts
 
 ## 2026-12-31: v0.2.15
 

@@ -740,6 +740,54 @@ fn refuses_an_option_prefix_over_anothers_reads() {
     );
 }
 
+/// A transient prefix that reaches another installed plugin's transient, or
+/// another's prefix, is refused, of either kind; the same entry is shared.
+#[test]
+fn refuses_a_transient_prefix_over_anothers_transients() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
+    let names = "names = [\"ext_cache\", \"ext_tmp_*\"]";
+    let site = "site = [\"ext_site*\"]";
+    assert!(MANIFEST.contains(names) && MANIFEST.contains(site));
+    let other = MANIFEST
+        .replace("id = \"hyscribe-test\"", "id = \"other\"")
+        .replace("replaces = \"hyscribe-test/", "replaces = \"other/")
+        .replace(
+            "own = [\"ext_log\", \"ext_lookup\"]",
+            "own = [\"other_log\"]",
+        );
+    let with = |old: &str, new: &str| package(&other.replace(old, new));
+    for (old, new, refusal) in [
+        (
+            names,
+            "names = [\"ext_t*\"]",
+            "transient ext_t* overlaps the transients hyscribe-test is granted",
+        ),
+        (
+            names,
+            "names = [\"ext_cach*\"]",
+            "transient ext_cach* overlaps the transients hyscribe-test is granted",
+        ),
+        (
+            site,
+            "site = [\"ext_sit*\"]",
+            "site transient ext_sit* overlaps the site transients hyscribe-test is granted",
+        ),
+    ] {
+        let refused = install((&plugins, &packages), &with(old, new), Vouch::Unsigned);
+        assert_eq!(refused, Err(refusal.into()), "{new}");
+    }
+    // A prefix that reaches none of the other's transients stands beside them.
+    let names_apart = other.replace(names, "names = [\"other_*\"]");
+    let names_apart = Manifest::parse(names_apart.as_bytes()).unwrap();
+    assert_eq!(overlaps(&names_apart, &plugins), Ok(()));
+    // The same entries in both are shared, and a site transient's prefix is
+    // apart from a transient of the same name.
+    let apart = other.replace(site, "site = [\"ext_cache*\", \"ext_site*\"]");
+    install((&plugins, &packages), &package(&apart), Vouch::Unsigned).unwrap();
+}
+
 /// The test extension as a port renamed `id`, standing in for `file`.
 fn renamed(id: &str, file: &str) -> String {
     MANIFEST

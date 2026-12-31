@@ -698,7 +698,13 @@ impl Manifest {
                 "[capabilities] filesystem {folder} is not a folder"
             ));
         }
-        self.grants.check()
+        self.grants.check()?;
+        // An older manifest still loads; the host refuses its calls to core's
+        // transients whatever it names.
+        match since(&self.sdk, SDK_10) {
+            true => self.grants.transient_bounds(),
+            false => Ok(()),
+        }
     }
 }
 

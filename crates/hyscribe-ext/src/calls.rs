@@ -4527,15 +4527,15 @@ fn created(state: &State, action: &str) -> String {
     site.create_nonce(action, guest(state, action))
 }
 
-/// `wp_verify_nonce( $nonce, $action )`: 1, 2 or 0, a pass noted for the
-/// request, which a download from an admin page follows.
+/// `wp_verify_nonce( $nonce, $action )`: 1, 2 or 0, a pass of a nonce the
+/// request sent noted for the extension, which a download from an admin
+/// page follows.
 fn verified(state: &State, nonce: &str, action: &str) -> u8 {
     let Some((site, shared, me)) = nonce_request(state, action) else {
         return 0;
     };
     let tick = site.verify_nonce(nonce, action, guest(state, action));
     if matches!(tick, 1 | 2) {
-        shared.pass_nonce();
         let sent = site.superglobals().request.clone();
         let mut sent = sent.as_array().unwrap_or_default().iter();
         // One the extension made itself says nothing of who sent the request.
@@ -4599,9 +4599,10 @@ fn serve(
     {
         return invalid("a type of the form type/subtype of at most 255 bytes");
     }
-    let (site, shared, _) = answering(state, &[ANSWERED_ON[0], ANSWERED_ON[1], LOAD])?;
+    let (site, shared, me) = answering(state, &[ANSWERED_ON[0], ANSWERED_ON[1], LOAD])?;
     // An admin page's download is saved, never shown, and follows a nonce
-    // that passed in this request (the page's capability the host checked).
+    // the request sent that the extension checked for the current user (the
+    // page's capability the host checked); one it made itself proves nothing.
     if shared.current().is_some_and(|hook| hook.starts_with(LOAD)) {
         if shared.fired_by_host(loads_core) {
             let why =
@@ -4611,8 +4612,8 @@ fn serve(
         if inline {
             return invalid("a download from an admin page is saved, never shown");
         }
-        if !shared.nonce_checked() {
-            let why = "a download from an admin page follows a nonce that passed in the request";
+        if !shared.vouched(me, site.current_user()) {
+            let why = "a download from an admin page follows a nonce the request sent";
             return Err(SdkError::Denied(why.into()));
         }
     }

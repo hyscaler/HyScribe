@@ -230,6 +230,20 @@ fn how_the_screen_lists_them() {
         listed[3],
         ("Personal data in the database", Vec::<String>::new())
     );
+    // A core table written warns that its markup goes unfiltered.
+    let writing = Tables {
+        write: set(&["comments", "links", "posts", "w"]),
+        ..Tables::default()
+    };
+    assert_eq!(
+        writing.listed()[2].1,
+        [
+            "comments: changes any comment's text and status, held and spam ones included, without the filtering of a comment's markup",
+            "links",
+            "posts: changes any post's content, title and status, drafts and private posts included, without the filtering of a post's markup",
+            "w",
+        ]
+    );
 }
 
 fn indexes(names: &[&str]) -> Tables {

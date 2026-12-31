@@ -492,6 +492,34 @@ fn database_tables_from_sdk_0_7() {
     assert!(since("0.7", "0.7") && since("0.7", "0.1") && !since("0.6", "0.7"));
 }
 
+/// A transient grant keeps an options prefix's bounds since SDK 0.10; the
+/// manifest of an earlier one still loads, its calls to core's transients
+/// refused by the host whatever it names.
+#[test]
+fn transient_grants_are_bounded_since_sdk_0_10() {
+    let at = |sdk: &str, entries: &str| {
+        let text = plugin(&format!("[transients]\n{entries}\n"));
+        text.replace("sdk = \"0.1\"", &format!("sdk = \"{sdk}\""))
+    };
+    for entries in [
+        "names = ['abc*']",
+        "names = ['doing_cron']",
+        "site = ['update_*']",
+        "names = ['ext_cache', 'feed_x']",
+        "site = ['ext_site*', 'wp_x']",
+    ] {
+        let why = refused(&at("0.10", entries));
+        assert!(why.starts_with("transient "), "{entries}: {why}");
+        let older = Manifest::parse(at("0.9", entries).as_bytes());
+        assert!(older.is_ok(), "{entries}: {:?}", older.as_ref().err());
+    }
+    let kept = at(
+        "0.10",
+        "names = ['ext_cache', 'ext_tmp_*']\nsite = ['ext_site*']",
+    );
+    assert!(Manifest::parse(kept.as_bytes()).is_ok());
+}
+
 /// A private comment type is a bare name of its own: lower case letters,
 /// digits and `_`, 20 bytes at most, and none of WordPress's; a theme keeps
 /// none.

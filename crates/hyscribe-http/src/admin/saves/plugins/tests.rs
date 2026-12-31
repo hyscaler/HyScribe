@@ -6244,7 +6244,8 @@ async fn the_extension_s_statements_run_end_to_end() {
         )
         .await,
         "() rows=[[Some(\"1\"), Some(\"Hello world!\")]] error=\"\" \
-         query=\"SELECT `ID`, `post_title` FROM `wp_posts` WHERE (`ID` = 1)\" id=0 affected=0 num=1"
+         query=\"SELECT `ID`, `post_title` FROM `wp_posts` \
+         WHERE ((`ID` = 1) AND (NOT (`wp_posts`.`post_type` <=> ?)))\" id=0 affected=0 num=1"
     );
     let personal = "SELECT comment_author_email FROM wp_comments";
     assert!(

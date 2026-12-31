@@ -171,7 +171,8 @@ fn a_statement_reaches_the_site_checked_and_rebuilt() -> Result<(), Fault> {
     let site = TestSite::new();
     let request = loaded.request(&site);
     let query = "SELECT ID, post_title FROM wp_posts WHERE post_status = %s";
-    let printed = "SELECT `ID`, `post_title` FROM `wp_posts` WHERE (`post_status` = ?)";
+    let printed = "SELECT `ID`, `post_title` FROM `wp_posts` \
+                   WHERE ((`post_status` = ?) AND (NOT (`wp_posts`.`post_type` <=> ?)))";
     assert_eq!(
         sql(&request, query, &[text("publish")]),
         format!(
@@ -183,7 +184,8 @@ fn a_statement_reaches_the_site_checked_and_rebuilt() -> Result<(), Fault> {
     let [line] = ran.as_slice() else {
         panic!("{ran:?}");
     };
-    let bounds = line.strip_prefix(&format!("statement {printed} [\"publish\"] "));
+    let bound = "[\"publish\", \"user_request\"]";
+    let bounds = line.strip_prefix(&format!("statement {printed} {bound} "));
     let bounds: Vec<u64> = bounds
         .unwrap_or_default()
         .split(' ')
@@ -273,7 +275,8 @@ fn refusals_are_the_extension_s_last_error() -> Result<(), Fault> {
     assert_eq!(
         sql(&request, "SELECT post_password FROM wp_posts", &[]),
         "() rows=[[Some(\"1\"), Some(\"Hello\")], [Some(\"2\"), None]] error=\"\" \
-         query=\"SELECT `post_password` FROM `wp_posts`\" id=0 affected=0 num=2"
+         query=\"SELECT `post_password` FROM `wp_posts` WHERE (NOT (`wp_posts`.`post_type` <=> ?))\" \
+         id=0 affected=0 num=2"
     );
     Ok(())
 }
@@ -335,7 +338,8 @@ fn errors_answer_false_with_the_reason() -> Result<(), Fault> {
     let site = TestSite::new();
     let request = loaded.request(&site);
     let query = "SELECT ID FROM wp_posts";
-    let printed = "query=\"SELECT `ID` FROM `wp_posts`\"";
+    let printed =
+        "query=\"SELECT `ID` FROM `wp_posts` WHERE (NOT (`wp_posts`.`post_type` <=> ?))\"";
     site.set_option("ext_sql", "server");
     assert_eq!(
         sql(&request, query, &[]),

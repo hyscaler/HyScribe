@@ -349,8 +349,6 @@ pub(crate) struct Shared {
     pub(crate) comment_limits: Mutex<CommentLimits>,
     /// The conditions the main queries of the request took so far.
     main_conditions: Arc<AtomicUsize>,
-    /// Whether a nonce passed `wp_verify_nonce()` in this request.
-    nonce_passed: AtomicBool,
     /// The place of each extension `current_user_can()` answered yes.
     allowed: Mutex<BTreeSet<usize>>,
     /// The place of each extension that checked a nonce the request sent,
@@ -543,7 +541,6 @@ impl Request {
             main_query: Mutex::default(),
             comment_limits: Mutex::default(),
             main_conditions: Arc::default(),
-            nonce_passed: AtomicBool::new(false),
             allowed: Mutex::default(),
             vouched: Mutex::default(),
             lengthened: Mutex::default(),
@@ -2401,16 +2398,6 @@ impl Shared {
         current
             .iter()
             .any(|(hook, by_host)| *by_host && named(hook))
-    }
-
-    /// Notes that a nonce passed its check in this request.
-    pub(crate) fn pass_nonce(&self) {
-        self.nonce_passed.store(true, Ordering::Relaxed);
-    }
-
-    /// Whether a nonce passed its check in this request.
-    pub(crate) fn nonce_checked(&self) -> bool {
-        self.nonce_passed.load(Ordering::Relaxed)
     }
 
     /// Notes that `current_user_can()` answered extension `ext` yes.

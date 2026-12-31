@@ -1510,6 +1510,79 @@ fn option_prefix_refusal(grant: &str) -> Option<String> {
     })
 }
 
+/// The transients and site transients WordPress keeps under a fixed name
+/// (from its source), which no transient grant reaches.
+const CORE_TRANSIENTS: [&str; 11] = [
+    "available_translations",
+    "dirsize_cache",
+    "doing_cron",
+    "is_multi_author",
+    "plugin_slugs",
+    "random_seed",
+    "settings_errors",
+    "theme_roots",
+    "update_core",
+    "update_plugins",
+    "update_themes",
+];
+
+/// The families of transients WordPress names from a key, a feed, a URL, a
+/// widget or a browser as it runs, `wp_` and HyScribe's own: no transient
+/// grant reaches them.
+const TRANSIENT_FAMILIES: [&str; 17] = [
+    "browser_",
+    "community-events-",
+    "dash_",
+    "feed_",
+    "g_url_details_response_",
+    "health-check-",
+    "oembed_",
+    "php_check_",
+    "popular_importers_",
+    "poptags_",
+    "rss_",
+    "scrape_key_",
+    "wordpress_credits_",
+    "wporg_",
+    "wp_",
+    "hyscribe_",
+    "_hyscribe",
+];
+
+/// Whether `name` is a transient of WordPress's or HyScribe's own, compared
+/// without case, as the option names' collation compares them.
+fn core_transient(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    CORE_TRANSIENTS.contains(&name.as_str())
+        || TRANSIENT_FAMILIES
+            .iter()
+            .any(|family| name.starts_with(family))
+}
+
+/// Why the transient entry `grant` may not stand (SDK 0.10): the rules of an
+/// options prefix, printable ASCII, a `*` only at its end, a prefix of at
+/// least [`SHORTEST_PREFIX`] bytes, and no name or prefix that reaches a
+/// transient of WordPress's or HyScribe's own.
+fn transient_refusal(grant: &str) -> Option<String> {
+    let lower = grant.to_ascii_lowercase();
+    let reaches = match lower.strip_suffix('*') {
+        None => lower.contains('*') || core_transient(&lower),
+        Some(prefix) => {
+            let covers = |name: &&str| name.starts_with(prefix);
+            prefix.len() < SHORTEST_PREFIX
+                || prefix.contains('*')
+                || core_transient(prefix)
+                || CORE_TRANSIENTS.iter().any(covers)
+                || TRANSIENT_FAMILIES.iter().any(covers)
+        }
+    };
+    (reaches || !plain_name(grant)).then(|| {
+        format!(
+            "transient {grant} is not printable ASCII, has a * before its end, is a prefix under {SHORTEST_PREFIX} bytes, or reaches a transient of WordPress's or HyScribe's own"
+        )
+    })
+}
+
 /// An entry of `ours` that a prefix of `theirs` reaches, or that is a prefix
 /// reaching a name or prefix of `theirs`, compared without case. Two exact
 /// names alone are no clash: extensions have always shared an option.
@@ -2704,7 +2777,9 @@ impl Grants {
         )
     }
 
-    /// The transient `name`, or the site transient, by name or prefix.
+    /// The transient `name`, or the site transient, by name or prefix, and
+    /// never one of WordPress's or HyScribe's own or a name the collation
+    /// could read as another, whatever an older manifest names.
     pub(crate) fn transient(&self, name: &str, site: bool) -> Result<(), String> {
         let (granted, what) = if site {
             (&self.site_transients, "site transient")
@@ -2713,7 +2788,20 @@ impl Grants {
         };
         allow(named(granted, name), || {
             format!("{what} {name} is not in the manifest")
+        })?;
+        allow(plain_name(name) && !core_transient(name), || {
+            format!("{what} {name} is WordPress's or HyScribe's own, or not printable ASCII")
         })
+    }
+
+    /// The bounds of the transient grants since SDK 0.10: each entry passes
+    /// [`transient_refusal`].
+    pub(crate) fn transient_bounds(&self) -> Result<(), String> {
+        let entries = self.transients.iter().chain(&self.site_transients);
+        match entries.map(String::as_str).find_map(transient_refusal) {
+            Some(why) => Err(why),
+            None => Ok(()),
+        }
     }
 
     /// The role `name`, to add or remove.

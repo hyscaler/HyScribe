@@ -4104,9 +4104,9 @@ fn files_load() -> Answer {
     Ok(Value::Null)
 }
 
-/// What a download from the page does before a nonce passed, and after:
-/// shown inline, refused without a nonce, refused inline with one, and
-/// sent, kept as `ext_ran`.
+/// What a download from the page does before a nonce passed, and after one
+/// it made itself: shown inline, refused without a nonce, refused inline
+/// with one, and refused, as the request did not send it, kept as `ext_ran`.
 fn probe_download() -> Answer {
     let path = format!("{KEPT}/a.csv");
     let inline = files::serve(&path, "a.csv", None, true);

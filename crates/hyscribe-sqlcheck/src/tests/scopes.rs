@@ -81,7 +81,7 @@ fn options_read_as_the_names_granted() {
     assert_eq!(
         accepted("SELECT o.* FROM wp_options o JOIN wp_posts p ON p.post_title = o.option_value").0,
         format!(
-            "SELECT `o`.* FROM {aliased} JOIN `wp_posts` AS `p` ON (`p`.`post_title` = `o`.`option_value`)"
+            "SELECT `o`.* FROM {aliased} JOIN `wp_posts` AS `p` ON (`p`.`post_title` = `o`.`option_value`) WHERE (NOT (`p`.`post_type` <=> ?))"
         )
     );
     assert_eq!(
@@ -90,7 +90,7 @@ fn options_read_as_the_names_granted() {
         )
         .0,
         format!(
-            "SELECT `ID` FROM `wp_posts` WHERE (`post_title` IN (SELECT `option_value` FROM {scope}))"
+            "SELECT `ID` FROM `wp_posts` WHERE ((`post_title` IN (SELECT `option_value` FROM {scope})) AND (NOT (`wp_posts`.`post_type` <=> ?)))"
         )
     );
     assert_eq!(
@@ -845,8 +845,8 @@ fn inserts_take_rows_of_granted_keys() {
     assert_eq!(
         accepted("INSERT INTO wp_postmeta (post_id, meta_key) SELECT ID, '_ext' AS k FROM wp_posts"),
         (
-            "INSERT INTO `wp_postmeta` (`post_id`, `meta_key`) SELECT `ID`, ? AS `k` FROM `wp_posts`".into(),
-            strings(&["_ext"]),
+            "INSERT INTO `wp_postmeta` (`post_id`, `meta_key`) SELECT `ID`, ? AS `k` FROM `wp_posts` WHERE (NOT (`wp_posts`.`post_type` <=> ?))".into(),
+            strings(&["_ext", "user_request"]),
         )
     );
     for sql in [

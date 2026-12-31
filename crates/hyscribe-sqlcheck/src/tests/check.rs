@@ -34,14 +34,14 @@ fn selects_print_with_names_backticked_and_values_bound() {
     accepts(
         "select SQL_CALC_FOUND_ROWS DISTINCT l.* FROM wp_posts AS p USE INDEX (type_status_date) INNER JOIN wp_log l ON p.ID = l.post_id LEFT JOIN (SELECT 1 AS x) d ON 1 LEFT OUTER JOIN wp_terms USING (term_id) RIGHT JOIN wp_other o ON o.a = 1 RIGHT OUTER JOIN wp_shared s ON s.a = 1 CROSS JOIN wp_log_meta STRAIGHT_JOIN wp_links k ON k.a = p.b JOIN wp_log l2 WHERE 1 GROUP BY p.ID HAVING COUNT(*) > 1 ORDER BY 2 DESC, p.post_date ASC LIMIT 5, 10",
         Select,
-        "SELECT DISTINCT SQL_CALC_FOUND_ROWS `l`.* FROM `wp_posts` AS `p` USE INDEX (`type_status_date`) INNER JOIN `wp_log` AS `l` ON (`p`.`ID` = `l`.`post_id`) LEFT JOIN (SELECT 1 AS `x`) AS `d` ON 1 LEFT OUTER JOIN `wp_terms` USING (`term_id`) RIGHT JOIN `wp_other` AS `o` ON (`o`.`a` = 1) RIGHT OUTER JOIN `wp_shared` AS `s` ON (`s`.`a` = 1) CROSS JOIN `wp_log_meta` STRAIGHT_JOIN `wp_links` AS `k` ON (`k`.`a` = `p`.`b`) JOIN `wp_log` AS `l2` WHERE 1 GROUP BY `p`.`ID` HAVING (COUNT(*) > 1) ORDER BY 2 DESC, `p`.`post_date` ASC LIMIT 5, 10",
-        &[],
+        "SELECT DISTINCT SQL_CALC_FOUND_ROWS `l`.* FROM `wp_posts` AS `p` USE INDEX (`type_status_date`) INNER JOIN `wp_log` AS `l` ON (`p`.`ID` = `l`.`post_id`) LEFT JOIN (SELECT 1 AS `x`) AS `d` ON 1 LEFT OUTER JOIN `wp_terms` USING (`term_id`) RIGHT JOIN `wp_other` AS `o` ON ((`o`.`a` = 1) AND (NOT (`p`.`post_type` <=> ?))) RIGHT OUTER JOIN `wp_shared` AS `s` ON (`s`.`a` = 1) CROSS JOIN `wp_log_meta` STRAIGHT_JOIN `wp_links` AS `k` ON (`k`.`a` = `p`.`b`) JOIN `wp_log` AS `l2` WHERE 1 GROUP BY `p`.`ID` HAVING (COUNT(*) > 1) ORDER BY 2 DESC, `p`.`post_date` ASC LIMIT 5, 10",
+        &["user_request"],
     );
     accepts(
         "SELECT a FROM wp_log, wp_posts IGNORE KEY FOR ORDER BY (k1, k2) FORCE INDEX FOR JOIN (k) USE KEY FOR GROUP BY () LIMIT 10 OFFSET 5",
         Select,
-        "SELECT `a` FROM `wp_log`, `wp_posts` IGNORE KEY FOR ORDER BY (`k1`, `k2`) FORCE INDEX FOR JOIN (`k`) USE KEY FOR GROUP BY () LIMIT 10 OFFSET 5",
-        &[],
+        "SELECT `a` FROM `wp_log`, `wp_posts` IGNORE KEY FOR ORDER BY (`k1`, `k2`) FORCE INDEX FOR JOIN (`k`) USE KEY FOR GROUP BY () WHERE (NOT (`wp_posts`.`post_type` <=> ?)) LIMIT 10 OFFSET 5",
+        &["user_request"],
     );
     accepts(
         "WITH c AS (SELECT 1), d AS (SELECT * FROM c) SELECT * FROM d UNION ALL SELECT 2 UNION DISTINCT (SELECT 3 LIMIT 1) UNION SELECT 4",
@@ -222,8 +222,8 @@ fn writes_name_their_targets() {
     accepts(
         "INSERT INTO wp_log (a) SELECT ID FROM wp_posts WHERE post_status = 'publish'",
         Kind::Insert,
-        "INSERT INTO `wp_log` (`a`) SELECT `ID` FROM `wp_posts` WHERE (`post_status` = ?)",
-        &["publish"],
+        "INSERT INTO `wp_log` (`a`) SELECT `ID` FROM `wp_posts` WHERE ((`post_status` = ?) AND (NOT (`wp_posts`.`post_type` <=> ?)))",
+        &["publish", "user_request"],
     );
     accepts(
         "REPLACE INTO wp_log (a) VALUES (1)",
@@ -246,8 +246,8 @@ fn writes_name_their_targets() {
     accepts(
         "UPDATE wp_log l JOIN wp_posts p ON l.a = p.ID JOIN wp_shared s ON 1 SET l.b = p.post_title, s.c = 'x'",
         Kind::Update,
-        "UPDATE `wp_log` AS `l` JOIN `wp_posts` AS `p` ON (`l`.`a` = `p`.`ID`) JOIN `wp_shared` AS `s` ON 1 SET `l`.`b` = `p`.`post_title`, `s`.`c` = ?",
-        &["x"],
+        "UPDATE `wp_log` AS `l` JOIN `wp_posts` AS `p` ON (`l`.`a` = `p`.`ID`) JOIN `wp_shared` AS `s` ON 1 SET `l`.`b` = `p`.`post_title`, `s`.`c` = ? WHERE (NOT (`p`.`post_type` <=> ?))",
+        &["x", "user_request"],
     );
     accepts(
         "DELETE FROM wp_log WHERE a = 1 ORDER BY b LIMIT 2",
@@ -258,8 +258,8 @@ fn writes_name_their_targets() {
     accepts(
         "DELETE l FROM wp_log l JOIN wp_posts p ON l.a = p.ID WHERE p.post_status = 'trash'",
         Kind::Delete,
-        "DELETE `l` FROM `wp_log` AS `l` JOIN `wp_posts` AS `p` ON (`l`.`a` = `p`.`ID`) WHERE (`p`.`post_status` = ?)",
-        &["trash"],
+        "DELETE `l` FROM `wp_log` AS `l` JOIN `wp_posts` AS `p` ON (`l`.`a` = `p`.`ID`) WHERE ((`p`.`post_status` = ?) AND (NOT (`p`.`post_type` <=> ?)))",
+        &["trash", "user_request"],
     );
     accepts(
         "DELETE l, m FROM wp_log l JOIN wp_log_meta m ON l.a = m.a",
@@ -270,8 +270,8 @@ fn writes_name_their_targets() {
     accepts(
         "DELETE FROM wp_log, wp_shared USING wp_log JOIN wp_shared ON 1 JOIN wp_posts ON 1",
         Kind::Delete,
-        "DELETE FROM `wp_log`, `wp_shared` USING `wp_log` JOIN `wp_shared` ON 1 JOIN `wp_posts` ON 1",
-        &[],
+        "DELETE FROM `wp_log`, `wp_shared` USING `wp_log` JOIN `wp_shared` ON 1 JOIN `wp_posts` ON 1 WHERE (NOT (`wp_posts`.`post_type` <=> ?))",
+        &["user_request"],
     );
     accepts(
         "TRUNCATE wp_log",
@@ -392,8 +392,8 @@ fn personal_columns_hide_without_the_grant() {
     accepts(
         "SELECT c.*, p.ID, p.* FROM wp_comments c JOIN wp_posts p ON c.comment_post_ID = p.ID",
         Kind::Select,
-        "SELECT `c`.`comment_ID`, `c`.`comment_post_ID`, `c`.`comment_author`, `c`.`comment_author_url`, `c`.`comment_date`, `c`.`comment_date_gmt`, `c`.`comment_content`, `c`.`comment_karma`, `c`.`comment_approved`, `c`.`comment_type`, `c`.`comment_parent`, `c`.`user_id`, `p`.`ID`, `p`.`ID`, `p`.`post_author`, `p`.`post_date`, `p`.`post_date_gmt`, `p`.`post_content`, `p`.`post_title`, `p`.`post_excerpt`, `p`.`post_status`, `p`.`comment_status`, `p`.`ping_status`, `p`.`post_name`, `p`.`to_ping`, `p`.`pinged`, `p`.`post_modified`, `p`.`post_modified_gmt`, `p`.`post_content_filtered`, `p`.`post_parent`, `p`.`guid`, `p`.`menu_order`, `p`.`post_type`, `p`.`post_mime_type`, `p`.`comment_count` FROM `wp_comments` AS `c` JOIN `wp_posts` AS `p` ON (`c`.`comment_post_ID` = `p`.`ID`)",
-        &[],
+        "SELECT `c`.`comment_ID`, `c`.`comment_post_ID`, `c`.`comment_author`, `c`.`comment_author_url`, `c`.`comment_date`, `c`.`comment_date_gmt`, `c`.`comment_content`, `c`.`comment_karma`, `c`.`comment_approved`, `c`.`comment_type`, `c`.`comment_parent`, `c`.`user_id`, `p`.`ID`, `p`.`ID`, `p`.`post_author`, `p`.`post_date`, `p`.`post_date_gmt`, `p`.`post_content`, `p`.`post_title`, `p`.`post_excerpt`, `p`.`post_status`, `p`.`comment_status`, `p`.`ping_status`, `p`.`post_name`, `p`.`to_ping`, `p`.`pinged`, `p`.`post_modified`, `p`.`post_modified_gmt`, `p`.`post_content_filtered`, `p`.`post_parent`, `p`.`guid`, `p`.`menu_order`, `p`.`post_type`, `p`.`post_mime_type`, `p`.`comment_count` FROM `wp_comments` AS `c` JOIN `wp_posts` AS `p` ON (`c`.`comment_post_ID` = `p`.`ID`) WHERE (NOT (`p`.`post_type` <=> ?))",
+        &["user_request"],
     );
     accepts(
         "SELECT * FROM wp_comments, wp_log l",
@@ -418,8 +418,8 @@ fn personal_columns_hide_without_the_grant() {
     accepts(
         "SELECT ID FROM wp_posts WHERE comment_author_email = 'x'",
         Kind::Select,
-        "SELECT `ID` FROM `wp_posts` WHERE (`comment_author_email` = ?)",
-        &["x"],
+        "SELECT `ID` FROM `wp_posts` WHERE ((`comment_author_email` = ?) AND (NOT (`wp_posts`.`post_type` <=> ?)))",
+        &["x", "user_request"],
     );
     refuses(
         "SELECT comment_author_email FROM wp_comments",
@@ -447,8 +447,8 @@ fn personal_columns_hide_without_the_grant() {
         grant,
         Ok((
             Kind::Select,
-            "SELECT * FROM `wp_comments`, `wp_posts` WHERE (`comment_author_IP` = ?)".into(),
-            vec!["x".into()]
+            "SELECT * FROM `wp_comments`, `wp_posts` WHERE ((`comment_author_IP` = ?) AND (NOT (`wp_posts`.`post_type` <=> ?)))".into(),
+            vec!["x".into(), "user_request".into()]
         ))
     );
     let grant = run("SELECT c.* FROM wp_comments c", true);

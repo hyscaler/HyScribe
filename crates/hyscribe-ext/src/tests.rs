@@ -3878,7 +3878,7 @@ fn the_files_an_extension_keeps_are_its_own_and_bounded() -> Result<(), Fault> {
 }
 
 /// A kept file sent from an admin page's load action (SDK 0.9) is a
-/// download that follows a nonce which passed, as WooCommerce's export does,
+/// download that follows a nonce the request sent, as WooCommerce's export does,
 /// and an upload is kept as the page's `$_FILES` gave it.
 #[test]
 fn a_download_from_an_admin_page_follows_its_nonce() -> Result<(), Fault> {
@@ -3896,6 +3896,7 @@ fn a_download_from_an_admin_page_follows_its_nonce() -> Result<(), Fault> {
         *held(&site.superglobals) = Arc::new(Superglobals {
             get: fields(get),
             post: fields(post),
+            request: fields(&[get, post].concat()),
             files,
             ..Superglobals::default()
         });
@@ -3949,9 +3950,10 @@ fn a_download_from_an_admin_page_follows_its_nonce() -> Result<(), Fault> {
 }
 
 /// A download an admin page sends is never shown, and one sent before a
-/// nonce passed in the request is refused.
+/// nonce the request sent passed is refused, as is one after a nonce the
+/// extension made and checked itself.
 #[test]
-fn an_admin_download_is_saved_and_needs_a_nonce_that_passed() -> Result<(), Fault> {
+fn an_admin_download_is_saved_and_needs_a_nonce_the_request_sent() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let site = TestSite::new();
     site.set_option("ext_hooks", "files");
@@ -3964,19 +3966,10 @@ fn an_admin_download_is_saved_and_needs_a_nonce_that_passed() -> Result<(), Faul
     request.action("load-toplevel_page_hyscribe-test-top", &[]);
     let invalid =
         r#"Err(SdkError::Invalid("a download from an admin page is saved, never shown"))"#;
-    let nonce = r#"Err(SdkError::Denied("a download from an admin page follows a nonce that passed in the request"))"#;
-    let ran = format!("{invalid} {nonce} 1 {invalid} Ok(())");
+    let nonce = r#"Err(SdkError::Denied("a download from an admin page follows a nonce the request sent"))"#;
+    let ran = format!("{invalid} {nonce} 1 {invalid} {nonce}");
     assert_eq!(site.option("ext_ran"), Some(text(&ran)));
-    assert_eq!(
-        request.answer(),
-        Some(Answer::File(
-            "ext_uploads/a.csv".into(),
-            "a.csv".into(),
-            None,
-            false,
-            site.open_upload("ext_uploads/a.csv").unwrap()
-        ))
-    );
+    assert_eq!(request.answer(), None);
     Ok(())
 }
 

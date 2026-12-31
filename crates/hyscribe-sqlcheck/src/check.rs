@@ -37,6 +37,8 @@ use crate::{
     Kind, NETWORK_CORE, PERSONAL, Policy, Refused, SCOPED_CORE, WHOLE_CORE, scope, whole_parts,
 };
 
+mod requests;
+
 /// Marks a placeholder's number in the walk's text, around it.
 pub(crate) const PARAM: char = '\u{E001}';
 
@@ -761,6 +763,15 @@ impl Walk<'_> {
         need(tables <= MAX_TABLES, "more than 61 tables")
     }
 
+    /// The relations of the posts table in `from` kept from the privacy
+    /// requests' rows, on the first walk ([`requests`]).
+    fn keep_out(&self, from: &mut [TableWithJoins], selection: &mut Option<Expr>) -> R<()> {
+        match self.checking() && !self.scoping {
+            true => requests::keep_out(self.policy.prefix, from, selection),
+            false => Ok(()),
+        }
+    }
+
     /// Whether a `FROM` list names a row scoped table at its top.
     fn touches(&self, list: &[TableWithJoins]) -> bool {
         let factors = list.iter().flat_map(|table| {
@@ -1040,6 +1051,7 @@ impl Walk<'_> {
         let mut rels = Vec::new();
         let mut tables = Vec::with_capacity(from.len());
         Self::few(from)?;
+        self.keep_out(from, selection)?;
         let copies = self.copies(from, selection.as_ref());
         let outer = std::mem::replace(&mut self.copies, copies);
         let walked: R<()> = from.iter_mut().try_for_each(|table| {
@@ -2036,6 +2048,11 @@ impl Walk<'_> {
         };
         let ident = single(name)?;
         self.grant(&ident.value, Access::Write)?;
+        if self.checking() && requests::is_posts(self.policy.prefix, &ident.value) {
+            let by_id = *replace_into || on.is_some();
+            let source = source.as_deref();
+            requests::inserted(self.policy.prefix, columns, source, assignments, by_id)?;
+        }
         let scoped = self.scoped(&ident.value).filter(|_| self.checking());
         if let Some(scoped) = scoped {
             need(
@@ -2233,6 +2250,7 @@ impl Walk<'_> {
             .into_iter()
             .filter(|_| one_table)
             .collect();
+        self.keep_out(std::slice::from_mut(table), selection)?;
         let mut rels = Vec::new();
         self.targets.clone_from(&targets);
         let tables = self.joined(table, &mut rels);
@@ -2243,6 +2261,9 @@ impl Walk<'_> {
             let column = assigned(assignment)
                 .last()
                 .map(|column| (*column).to_owned());
+            // A post's type is a plain literal, never the requests' type.
+            let plain = requests::plain_type(&assignment.value);
+            let typed = requests::sets_type(assignment) && !plain;
             let (qualifier, sql) = self.assignment(assignment)?;
             let target = match (one_table, qualifier) {
                 (true, _) => rels.first(),
@@ -2254,7 +2275,10 @@ impl Walk<'_> {
                 }
             };
             self.target(target)?;
-            let scoped = target.and_then(|rel| rel.table.as_deref().and_then(|t| self.scoped(t)));
+            let written = target.and_then(|rel| rel.table.as_deref());
+            let posts = written.is_some_and(|name| requests::is_posts(self.policy.prefix, name));
+            need(!(self.checking() && posts && typed), requests::MADE)?;
+            let scoped = written.and_then(|t| self.scoped(t));
             if let (Some(scoped), Some(column)) = (scoped, column) {
                 need(
                     !scope::fixed(scoped, &column),
@@ -2337,6 +2361,11 @@ impl Walk<'_> {
             one_table || !touched,
             "a multiple-table UPDATE or DELETE of a row scoped table",
         )?;
+        // The rows come from `USING` where it is, else from the list.
+        match using {
+            Some(using) => self.keep_out(using, selection)?,
+            None => self.keep_out(&mut list, selection)?,
+        }
         let written: Vec<String> = list
             .iter()
             .filter_map(|table| visible(&table.relation))

@@ -2797,6 +2797,98 @@ fn admin_grants_are_ids_and_screens() {
     );
 }
 
+/// A transient entry keeps an options prefix's rules and reaches none of
+/// core's or HyScribe's transients, by name or by prefix, whatever the case.
+#[test]
+fn transient_entries_keep_the_options_bounds() {
+    for refused in [
+        "abc*",
+        "a*bcde",
+        "abcd*e*",
+        "doing_cron",
+        "Doing_Cron",
+        "update_core",
+        "upda*",
+        "update_*",
+        "rand*",
+        "the_roots",
+        "feed*",
+        "feed_mod_x",
+        "feed_abc*",
+        "dash_v2_x",
+        "BROWSER_x",
+        "php_check_*",
+        "health-check-site-status-result",
+        "health*",
+        "wp_cache",
+        "wp_x*",
+        "wpor*",
+        "oembed_*",
+        "rss_*",
+        "scrape_key_1",
+        "hyscribe_state",
+        "_hyscribe*",
+        "settings_errors",
+        "caf\u{e9}_x",
+        "ext x ",
+        "ext\\x",
+    ] {
+        let why = transient_refusal(refused);
+        let reached = refused != "the_roots";
+        assert_eq!(why.is_some(), reached, "{refused}");
+    }
+    for kept in [
+        "ext_cache",
+        "ext_tmp_*",
+        "wpcf7_*",
+        "shop*",
+        "feeds_x",
+        "dashboard_x",
+    ] {
+        assert_eq!(transient_refusal(kept), None, "{kept}");
+    }
+    let why = transient_refusal("abc*").unwrap_or_default();
+    let start = "transient abc* is not printable ASCII";
+    assert!(why.starts_with(start), "{why}");
+    // Of either kind, the first entry that breaks them.
+    let mut grants = Grants {
+        transients: set(&["ext_*"]),
+        ..Grants::default()
+    };
+    assert_eq!(grants.transient_bounds(), Ok(()));
+    grants.site_transients = set(&["wp_a*", "zz_update_plugins"]);
+    let refusal = transient_refusal("wp_a*").unwrap_or_default();
+    assert_eq!(grants.transient_bounds(), Err(refusal));
+}
+
+/// A call to one of core's transients is refused whatever an older
+/// manifest names, as is a name the collation could read as another.
+#[test]
+fn a_transient_call_never_reaches_core_s_whatever_the_grant() {
+    let grants = Grants {
+        transients: set(&["doing_cron", "upd*", "UPD*", "ext_*", "caf\u{e9}"]),
+        site_transients: set(&["update_*", "wp_*"]),
+        ..Grants::default()
+    };
+    let own = |what: &str, name: &str| -> Result<(), String> {
+        let why = "is WordPress's or HyScribe's own, or not printable ASCII";
+        Err(format!("{what} {name} {why}"))
+    };
+    for name in ["doing_cron", "update_core", "UPDATE_core", "caf\u{e9}"] {
+        assert_eq!(grants.transient(name, false), own("transient", name));
+    }
+    for name in ["update_themes", "wp_x"] {
+        assert_eq!(grants.transient(name, true), own("site transient", name));
+    }
+    for (name, site) in [("update_x", false), ("ext_x", false), ("update_x", true)] {
+        assert_eq!(grants.transient(name, site), Ok(()), "{name}");
+    }
+    assert_eq!(
+        grants.transient("ext_x", true),
+        Err("site transient ext_x is not in the manifest".into())
+    );
+}
+
 /// The personal data requests, their posts and what an export keeps in
 /// their meta, are in no grant, by name or by a prefix that reaches them.
 #[test]

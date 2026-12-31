@@ -854,6 +854,15 @@ fn every_item_is_described() {
         ("Database tables it reads", "ext_other".into())
     );
     assert_eq!(
+        said("database.write:posts"),
+        ("Database tables it writes", crate::tables::written("posts"))
+    );
+    assert!(crate::tables::written("posts").contains("without the filtering"));
+    assert_eq!(
+        said("database.write:ext_fields"),
+        ("Database tables it writes", "ext_fields".into())
+    );
+    assert_eq!(
         said("http.hosts:api.test"),
         ("Sends requests to", "api.test".into())
     );

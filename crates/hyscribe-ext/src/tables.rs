@@ -45,6 +45,29 @@ pub(crate) fn shows(name: &str) -> Option<&'static str> {
         .map(|(_, words)| *words)
 }
 
+/// What writing a core table lets the extension change: its statements
+/// store markup as written, past the filtering WordPress gives a save.
+const CHANGES: [(&str, &str); 2] = [
+    (
+        "posts",
+        "changes any post's content, title and status, drafts and private posts included, without the filtering of a post's markup",
+    ),
+    (
+        "comments",
+        "changes any comment's text and status, held and spam ones included, without the filtering of a comment's markup",
+    ),
+];
+
+/// The written table `name` as the screens list it: with what writing it
+/// changes, for a core table [`CHANGES`] names.
+pub(crate) fn written(name: &str) -> String {
+    let changes = CHANGES.iter().find(|(table, _)| *table == name);
+    match changes {
+        Some((_, words)) => format!("{name}: {words}"),
+        None => name.to_string(),
+    }
+}
+
 /// Whether `name` is one of WordPress's tables, a single site's or a
 /// network's.
 pub(crate) fn core(name: &str) -> bool {
@@ -179,7 +202,7 @@ impl Tables {
             ),
             (
                 "Database tables it writes",
-                self.write.iter().cloned().collect(),
+                self.write.iter().map(String::as_str).map(written).collect(),
             ),
             (
                 "Personal data in the database",

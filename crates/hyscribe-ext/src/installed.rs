@@ -463,6 +463,24 @@ fn overlaps(manifest: &Manifest, folder: &Path) -> Result<(), String> {
                     other.manifest.id
                 ));
             }
+            let transients = [
+                ("transient", &mine.transients, &theirs.transients),
+                (
+                    "site transient",
+                    &mine.site_transients,
+                    &theirs.site_transients,
+                ),
+            ];
+            // The same entry in both is shared, as the same option name is.
+            for (what, mine, theirs) in transients {
+                let theirs = theirs.difference(mine).cloned().collect();
+                if let Some(name) = grants::option_clash(mine, &theirs) {
+                    return Err(format!(
+                        "{what} {name} overlaps the {what}s {} is granted",
+                        other.manifest.id
+                    ));
+                }
+            }
         }
     }
     Ok(())

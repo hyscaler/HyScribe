@@ -572,6 +572,29 @@ fn units(data: &Data) -> Result<[Option<i64>; 6], Error> {
     Ok(parts.map(|part| part.map(|part| Value::String(part).to_int())))
 }
 
+/// The statuses a list's save never gives a post: PHP saves them as asked
+/// (`auto-draft` as a draft). `inherit`, an attachment's own, is dropped by
+/// `edit_post()` before this, as in PHP.
+const INTERNAL: [&str; 5] = [
+    "auto-draft",
+    "request-pending",
+    "request-confirmed",
+    "request-failed",
+    "request-completed",
+];
+
+/// Why the post `id` may not be given the status `key`, a deliberate
+/// difference from PHP (docs/COMPATIBILITY.md): the Trash needs
+/// `delete_post`, and an internal status is never given; none when it may.
+pub(super) fn status_refusal(caps: &Caps, id: u64, key: &str) -> Option<&'static str> {
+    if INTERNAL.contains(&key) {
+        return Some("Invalid post status.");
+    }
+    let deletes = || caps.can("delete_post", &[Value::Int(id.cast_signed())]);
+    let refused = "Sorry, you are not allowed to move this item to the Trash.";
+    (key == "trash" && !deletes()).then_some(refused)
+}
+
 /// `_wp_translate_postdata( true, $data )`: the data, or its error message.
 fn translate(
     saved: &Saved,
@@ -610,6 +633,9 @@ fn translate(
     let mut status = data.text("post_status");
     if data.filled("post_status") {
         let key = hyscribe_kses::sanitize_key(&status.take().unwrap_or_default());
+        if let Some(refused) = status_refusal(caps, saved.id, &key) {
+            return Ok(Err(refused));
+        }
         let key = if key == "auto-draft" {
             "draft".into()
         } else {

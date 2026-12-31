@@ -2829,6 +2829,21 @@ fn post_criteria(sql: &mut Sql, query: &PostQuery) {
     if !query.search.is_empty() && !query.logged_in {
         sql.push(" AND post_password = ''");
     }
+    // A user's search leaves out the protected posts they may not edit:
+    // others' posts of a type whose others' posts they may not edit.
+    if let Some(protected) = query
+        .protected
+        .as_ref()
+        .filter(|_| !query.search.is_empty())
+    {
+        sql.push(" AND (post_password = '' OR post_author = ? OR post_type IN (''");
+        sql.bind(Bind::Int(protected.author));
+        for kind in &protected.types {
+            sql.push(", ?");
+            sql.bind(Bind::Text(kind.clone()));
+        }
+        sql.push("))");
+    }
     date_parts(sql, (query.year, query.month, query.day), "post_date");
     for condition in &query.time {
         sql.push(" AND ");

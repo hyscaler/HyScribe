@@ -9,6 +9,7 @@ use hyscribe_phpser::Value;
 use hyscribe_render::post::{POST_FORMATS, admin_title};
 
 use crate::fields::{Properties, fields_for_response, item_response, links_wanted};
+use crate::posts::Kind;
 use crate::request::{Params, Sanitize, arg, collection_args, typed};
 use crate::response::{Response, RestError, int, list, pages_linked, text, to_i64};
 use crate::schema::{Checked, Refusal, parse_list, parse_slug_list, sanitize_value_from_schema};
@@ -189,7 +190,18 @@ fn posts(
         post_types.push("post".into());
     }
     let (include, exclude) = include_exclude(params);
+    let kinds: Vec<Kind> = post_types
+        .iter()
+        .map(|name| {
+            if name == "page" {
+                Kind::Page
+            } else {
+                Kind::Post
+            }
+        })
+        .collect();
     let mut query = PostQuery {
+        protected: crate::posts::protected(context, &kinds),
         post_types,
         include: (!include.is_empty()).then_some(include),
         exclude,

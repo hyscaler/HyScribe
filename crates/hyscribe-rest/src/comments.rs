@@ -4,7 +4,7 @@
 //! only.
 
 use hyscribe_kses::sanitize_key;
-use hyscribe_model::{Comment, CommentOrder, CommentQuery, CommentRow, Post};
+use hyscribe_model::{Comment, CommentOrder, CommentQuery, CommentReader, CommentRow, Post};
 use hyscribe_phpser::{Key, Value, add_query_arg, hash_equals};
 use hyscribe_render::date::{Zone, format_unix, stored_unix};
 use hyscribe_render::{front_comment_text, user_name};
@@ -684,6 +684,14 @@ fn prepared(context: &Context, params: &Params) -> CommentQuery {
         _ => true,
     };
     let search = String::from_utf8_lossy(&params.text("search")).into_owned();
+    // A deliberate difference (docs/COMPATIBILITY.md): a user who does not
+    // moderate comments searches no email or address, and finds and counts
+    // only the comments they may read.
+    let moderates = context.can("moderate_comments");
+    let reader = (!search.is_empty() && !moderates).then(|| CommentReader {
+        user: context.user,
+        edits_own: context.can("edit_posts"),
+    });
     let email = params.text("author_email");
     let date = |name| {
         params
@@ -702,6 +710,7 @@ fn prepared(context: &Context, params: &Params) -> CommentQuery {
         authors: id_list(params, "author"),
         excluded_authors: id_list(params, "author_exclude"),
         author_email: (!email.is_empty()).then_some(email),
+        reader,
         search: (!search.is_empty()).then_some(search),
         after: date("after"),
         before: date("before"),

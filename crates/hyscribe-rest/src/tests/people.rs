@@ -5,7 +5,9 @@
 
 use std::cmp::Ordering;
 
-use hyscribe_model::{CommentOrder, CommentQuery, CommentRow, User, UserOrder, UserQuery};
+use hyscribe_model::{
+    CommentOrder, CommentQuery, CommentReader, CommentRow, User, UserOrder, UserQuery,
+};
 
 use hyscribe_testkit::rest_cases;
 
@@ -56,16 +58,21 @@ impl Content {
                     && !excluded(&query.excluded_types, &ty)
                     && (query.by_id || !excluded(&self.private_comment_types, &ty))
                     && query.search.as_ref().is_none_or(|search| {
-                        [
-                            &c.author,
-                            &c.author_email,
-                            &c.author_url,
-                            &c.author_ip,
-                            &c.content,
-                        ]
-                        .iter()
-                        .any(|column| like(column, search))
+                        let columns = match query.reader {
+                            Some(_) => vec![&c.author, &c.author_url, &c.content],
+                            None => vec![
+                                &c.author,
+                                &c.author_email,
+                                &c.author_url,
+                                &c.author_ip,
+                                &c.content,
+                            ],
+                        };
+                        columns.iter().any(|column| like(column, search))
                     })
+                    && query
+                        .reader
+                        .is_none_or(|reader| self.reads_comment(reader, row))
                     && query.after.as_ref().is_none_or(|after| c.date > *after)
                     && query.before.as_ref().is_none_or(|before| c.date < *before)
             })
@@ -109,6 +116,24 @@ impl Content {
 
     pub(super) fn count_comment_query(&self, query: &CommentQuery) -> u64 {
         self.comment_selected(query).len() as u64
+    }
+
+    /// Whether `reader` may read `row`, as `hyscribe_db`'s clause decides.
+    fn reads_comment(&self, reader: CommentReader, row: &CommentRow) -> bool {
+        let c = &row.comment;
+        let find = |id: u64| self.posts.iter().find(|post| post.id == id);
+        let own = |author: u64| reader.user != 0 && author == reader.user;
+        let shown = find(c.post_id).is_some_and(|post| {
+            let published = post.status == "publish"
+                || own(post.author)
+                || post.status == "inherit"
+                    && find(post.parent).is_none_or(|parent| parent.status == "publish");
+            (post.password.is_empty() || own(post.author)) && published
+        });
+        let note = matches!(c.comment_type.as_slice(), b"note" | b"reaction");
+        row.approved == "1" && !note && shown
+            || c.post_id != 0 && own(c.user_id)
+            || reader.edits_own && find(c.post_id).is_some_and(|post| own(post.author))
     }
 
     fn meta(&self, user: u64, key: &str) -> Option<&[u8]> {
@@ -466,6 +491,88 @@ fn users_are_searched_and_filtered_as_php_filters_them() {
     }
     let twice = "/?rest_route=/wp/v2/users&roles=administrator&capabilities=manage_options";
     assert_eq!(ids(twice), [1]);
+}
+
+/// The IDs and the total of a collection's answer.
+fn listed_total(content: &'static Content, who: &str, target: &str) -> (Vec<i64>, String) {
+    let served = super::get(content, who, target);
+    let total = served
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("x-wp-total"));
+    let total = total.map(|(_, value)| value.clone()).unwrap_or_default();
+    (listed(content, who, target), total)
+}
+
+/// A deliberate difference (docs/COMPATIBILITY.md): a comment search by a
+/// user who does not moderate comments matches no author's email or
+/// address, and counts only the comments they may read; a moderator's
+/// matches and counts as PHP's does.
+#[test]
+fn comment_searches_keep_to_what_the_user_may_read() {
+    let more = super::content::default_install_more();
+    let email = "/?rest_route=/wp/v2/comments&search=wapuu%40wordpress&post=1";
+    for who in ["visitor", "subscriber", "author"] {
+        assert_eq!(
+            listed_total(more, who, email),
+            (vec![], "0".into()),
+            "{who}"
+        );
+    }
+    for who in ["administrator", "editor"] {
+        assert_eq!(
+            listed_total(more, who, email),
+            (vec![1], "1".into()),
+            "{who}"
+        );
+    }
+    let name = "/?rest_route=/wp/v2/comments&search=Commenter&post=1";
+    assert_eq!(listed_total(more, "visitor", name), (vec![1], "1".into()));
+    // On a private post, the comment is neither listed nor counted for a
+    // visitor, and both for an editor. Naming the post would refuse the
+    // visitor outright, as PHP does, so the comment is named instead.
+    let private = variant(|content| {
+        let first = content.posts.iter_mut().find(|post| post.id == 1).unwrap();
+        first.status = "private".into();
+    });
+    let named = "/?rest_route=/wp/v2/comments&search=Commenter&include=1";
+    assert_eq!(
+        listed_total(private, "visitor", named),
+        (vec![], "0".into())
+    );
+    assert_eq!(
+        listed_total(private, "editor", named),
+        (vec![1], "1".into())
+    );
+}
+
+/// A deliberate difference (docs/COMPATIBILITY.md): who may not list users
+/// never finds one by the login, even asking for that column; an
+/// administrator does, as in PHP.
+#[test]
+fn logins_are_searched_by_who_may_list_users_alone() {
+    let renamed = variant(|content| {
+        let (admin, _) = content
+            .users
+            .iter_mut()
+            .find(|(user, _)| user.id == 1)
+            .unwrap();
+        admin.login = b"hidden-login".to_vec();
+    });
+    for columns in ["", "&search_columns=username"] {
+        let target = format!("/?rest_route=/wp/v2/users&search=hidden-login{columns}");
+        assert_eq!(
+            listed(renamed, "visitor", &target),
+            Vec::<i64>::new(),
+            "{columns}"
+        );
+        assert_eq!(
+            listed(renamed, "editor", &target),
+            Vec::<i64>::new(),
+            "{columns}"
+        );
+        assert_eq!(listed(renamed, "administrator", &target), [1], "{columns}");
+    }
 }
 
 fn body(content: &'static Content, who: &str, target: &str) -> String {

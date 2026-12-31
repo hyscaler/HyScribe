@@ -12,7 +12,9 @@ mod meta;
 pub(crate) mod prepare;
 pub(crate) mod write;
 
-use hyscribe_model::{FormatFilter, OrderBy, Post, PostQuery, StatusFilter, TermFilter};
+use hyscribe_model::{
+    FormatFilter, OrderBy, Post, PostQuery, ProtectedPosts, StatusFilter, TermFilter,
+};
 use hyscribe_phpser::{Value, decode, hash_equals};
 use hyscribe_render::formatting::sanitize_title_for_query;
 use hyscribe_render::rest::{Passwords, Rendering};
@@ -300,6 +302,13 @@ fn item_permission(context: &Context, params: &Params, kind: Kind) -> Result<(),
         let message = "Sorry, you are not allowed to edit this post.";
         return Err(context.forbidden("rest_forbidden_context", message));
     }
+    // A deliberate difference (docs/COMPATIBILITY.md): whether the user may
+    // read the post is decided before a password is compared, so a post
+    // they may not read answers alike whatever password is sent.
+    if !can_read(context, &post) {
+        let message = "Sorry, you are not allowed to do that.";
+        return Err(context.forbidden("rest_forbidden", message));
+    }
     let password =
         hyscribe_phpser::lookup(&params.get, "password").filter(|password| !password.is_empty());
     let matches = |given: &Value| hash_equals(&post.password, &given.to_php_string());
@@ -309,10 +318,6 @@ fn item_permission(context: &Context, params: &Params, kind: Kind) -> Result<(),
             "Incorrect post password.",
             403,
         ));
-    }
-    if !can_read(context, &post) {
-        let message = "Sorry, you are not allowed to do that.";
-        return Err(context.forbidden("rest_forbidden", message));
     }
     menu_item_access(context, kind)
 }
@@ -432,11 +437,18 @@ fn strings(params: &Params, name: &str) -> Vec<Vec<u8>> {
 /// `WP_Query`'s `post_status` of the request's statuses: `any` is every
 /// status not excluded from searches, those not internal for the posts and
 /// pages any status of theirs is.
-fn statuses(params: &Params) -> Vec<StatusFilter> {
+///
+/// A deliberate difference from PHP (docs/COMPATIBILITY.md): a status that
+/// is not public selects the user's own posts alone unless they may edit
+/// others' posts of the type, or for `private` read its private ones, so
+/// the total counts only what the user is shown.
+fn statuses(context: &Context, params: &Params, kind: Kind) -> Vec<StatusFilter> {
     let asked = strings(params, "status");
+    let others = context.can(&kind.cap("edit_others_posts"));
+    let private = context.can(&kind.cap("read_private_posts"));
     let status = |name: &str| StatusFilter {
         status: name.into(),
-        author: None,
+        author: own_only(kind, name, (others, private)).then_some(context.user),
         post_type: None,
     };
     if asked.iter().any(|name| name == b"any") {
@@ -451,6 +463,32 @@ fn statuses(params: &Params) -> Vec<StatusFilter> {
         .filter(|known| asked.contains(&known.name.as_bytes().to_vec()))
         .map(|known| status(known.name))
         .collect()
+}
+
+/// Whether a user who may edit others' posts of `kind` as `others`, and
+/// read its private ones as `private`, is shown only their own posts of
+/// `status`: any but `publish`, and an attachment's `inherit`.
+pub(crate) fn own_only(kind: Kind, status: &str, (others, private): (bool, bool)) -> bool {
+    match status {
+        "publish" => false,
+        "inherit" if kind == Kind::Attachment => false,
+        "private" => !private,
+        _ => !others,
+    }
+}
+
+/// The password protected posts of `kinds` a logged in user's search
+/// finds: their own, and all of a kind whose others' posts they may edit.
+/// A deliberate difference from PHP (docs/COMPATIBILITY.md).
+pub(crate) fn protected(context: &Context, kinds: &[Kind]) -> Option<ProtectedPosts> {
+    (context.user != 0).then(|| ProtectedPosts {
+        author: context.user,
+        types: kinds
+            .iter()
+            .filter(|kind| context.can(&kind.cap("edit_others_posts")))
+            .map(|kind| kind.name().to_string())
+            .collect(),
+    })
 }
 
 /// The `WP_Query` of `get_items()` and `prepare_items_query()`, and the
@@ -509,7 +547,7 @@ fn query(
         .collect();
     let mut query = PostQuery {
         post_types: vec![kind.name().into()],
-        statuses: statuses(params),
+        statuses: statuses(context, params, kind),
         include: (!include.is_empty()).then_some(include),
         exclude,
         authors: listed("author"),
@@ -535,6 +573,7 @@ fn query(
         }),
         exact: params.get("search_semantics").is_some(),
         logged_in: context.user != 0,
+        protected: protected(context, &[kind]),
         mime_types: crate::media::mime_types(params, kind),
         filenames: kind == Kind::Attachment,
         limit: u32::try_from(per_page).unwrap_or(u32::MAX),

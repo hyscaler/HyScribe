@@ -4611,6 +4611,7 @@ async fn narrowed(
                     ..StatusFilter::default()
                 }],
                 logged_in: viewer.is_some(),
+                protected: viewer.and_then(|viewer| viewer.seen.protected()),
                 // Conflicting dates already include nothing.
                 include: all.include.or(Some(vec![post.id])),
                 ..all

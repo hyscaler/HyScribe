@@ -391,3 +391,92 @@ async fn moves_follow_the_new_post_s_permissions() {
     }
     assert_eq!(edit(w, all, quoted, "comment_type=it's").await.0, Err(TYPE));
 }
+
+/// WordPress 7.2's refusals: a reaction is never edited, and the edit
+/// screen dies for it with a 403; a parent kept through a move must be on
+/// the new post; a note with replies or reactions stays on its post. An
+/// administrator moves a comment and its parent together as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn reactions_kept_parents_and_answered_notes_are_refused() {
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let w = &mut write;
+    let typed = |kind: &str, parent: u64| CommentFields {
+        comment_type: kind.into(),
+        ..reply(parent, "1")
+    };
+    let note = w.insert_comment(&typed("note", 0)).await.unwrap();
+    let reaction = w.insert_comment(&typed("reaction", note)).await.unwrap();
+    let lone = w.insert_comment(&typed("note", 0)).await.unwrap();
+    let child = w.insert_comment(&reply(1, "1")).await.unwrap();
+    let edit = async |w: &mut Write<'_>, comment: u64, query: &str| {
+        let post = fields(&format!("comment_ID={comment}&{query}"));
+        let edited = edit_comment(w, &asked(&post), &FILTERED, None)
+            .await
+            .unwrap();
+        (edited, w.comment(comment).await.unwrap().unwrap())
+    };
+    let (edited, kept) = edit(w, reaction, "content=Changed").await;
+    assert_eq!(edited, Err(REACTION));
+    assert_ne!(kept.content, b"Changed");
+    assert_eq!(
+        super::super::edit_refused(REACTION),
+        hyscribe_admin::posts::Answer::Denied(REACTION)
+    );
+    assert_eq!(
+        super::super::edit_refused(INVALID),
+        hyscribe_admin::posts::Answer::Died(INVALID)
+    );
+    let answered = "A note with replies or reactions cannot be moved to another post.";
+    let (edited, kept) = edit(w, note, "comment_post_ID=2").await;
+    assert_eq!((edited, kept.post_id), (Err(answered), 1));
+    let (edited, kept) = edit(w, lone, "comment_post_ID=2").await;
+    assert_eq!((edited, kept.post_id), (Ok(()), 2));
+    // Comment 1, the reply's parent, stays on post 1.
+    for query in ["comment_post_ID=2", "comment_post_ID=2&comment_parent=1"] {
+        let (edited, kept) = edit(w, child, query).await;
+        assert_eq!((edited, kept.post_id), (Err(INVALID), 1), "{query}");
+    }
+    // Moved to the top level, or after its parent, it may go.
+    let (edited, kept) = edit(w, child, "comment_post_ID=2&comment_parent=0").await;
+    assert_eq!((edited, kept.post_id, kept.parent), (Ok(()), 2, 0));
+    let parent = w.insert_comment(&reply(0, "1")).await.unwrap();
+    let under = w.insert_comment(&reply(parent, "1")).await.unwrap();
+    let (edited, _) = edit(w, parent, "comment_post_ID=2").await;
+    assert_eq!(edited, Ok(()));
+    let (edited, kept) = edit(w, under, "comment_post_ID=2").await;
+    assert_eq!((edited, kept.post_id, kept.parent), (Ok(()), 2, parent));
+    let orphan = w.insert_comment(&reply(777_777_777, "1")).await.unwrap();
+    let (edited, _) = edit(w, orphan, "comment_post_ID=2").await;
+    assert_eq!(edited, Err(INVALID));
+}
+
+/// The author's user and address are taken from a moderator alone, as the
+/// REST API takes them; an administrator sets them as WordPress lets them.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_moderators_set_the_author_s_user_and_address() {
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let before = write.comment(1).await.unwrap().unwrap();
+    let post = fields("comment_ID=1&user_id=704&comment_author_IP=10.0.0.9&content=Mine");
+    let editing = lacking(&["moderate_comments"]);
+    let edited = edit_comment(&mut write, &asked(&post), &editing, None).await;
+    assert_eq!(edited.unwrap(), Ok(()));
+    let saved = write.comment(1).await.unwrap().unwrap();
+    assert_eq!(saved.content, b"Mine");
+    assert_eq!(
+        (saved.user_id, &saved.author_ip),
+        (before.user_id, &before.author_ip)
+    );
+    // A malformed user from who may not set one is not read at all.
+    let odd = fields("comment_ID=1&user_id=-1");
+    let edited = edit_comment(&mut write, &asked(&odd), &editing, None).await;
+    assert_eq!(edited.unwrap(), Ok(()));
+    let edited = edit_comment(&mut write, &asked(&post), &FILTERED, None).await;
+    assert_eq!(edited.unwrap(), Ok(()));
+    let saved = write.comment(1).await.unwrap().unwrap();
+    assert_eq!(
+        (saved.user_id, saved.author_ip.as_slice()),
+        (704, &b"10.0.0.9"[..])
+    );
+}

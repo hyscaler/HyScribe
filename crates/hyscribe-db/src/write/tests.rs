@@ -861,6 +861,17 @@ async fn reads_for_comment_writes() {
     };
     let reply = write.insert_comment(&reply).await.unwrap();
     assert_eq!(write.child_note_ids(id).await.unwrap(), [newer, older]);
+    // Notes of any status are replies to a note, comments are none.
+    assert!(write.has_note_children(id).await.unwrap());
+    assert!(!write.has_note_children(older).await.unwrap());
+    let comment = CommentFields {
+        comment_type: "comment".into(),
+        parent: older,
+        ..note("1", "2026-01-01 00:00:04")
+    };
+    let comment = write.insert_comment(&comment).await.unwrap();
+    assert!(!write.has_note_children(older).await.unwrap());
+    write.delete_comment(comment).await.unwrap();
     // The replies of comments, the notes left out.
     assert_eq!(write.comment_child_ids(&[id, 2]).await.unwrap(), [reply]);
     // Reactions, approved or not, newest first, and not counted.

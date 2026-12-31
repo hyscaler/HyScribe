@@ -8,6 +8,15 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: Appearance, Themes printed a Live Preview button with an empty link for a classic theme that is not active, which only reloaded the screen. The button is now left out of the grid, its JSON and both templates wherever its link would be empty
 - Security: a contributor or an author could learn the title of a post they may not read, and an author or an editor that of a personal data request. The breadcrumbs block also named a draft or private page above a published one to visitors. Titles are now shown, and parents set, only where the reader has the right to that post
 - Security: a large request body could take many times its size in memory before any login was checked, so a visitor could have the service stopped on a machine with little memory. Every release up to v0.2.16 is affected, with or without extensions. A body is now held once and read once, and what is copied out of it is bounded (docs/SECURITY_MODEL.md)
+- Comment authors' email and IP addresses are kept from REST comment searches by users who do not moderate comments, and comments such users may not read are kept out of their search totals
+- Drafts, pending, scheduled and trashed posts of others are kept from authors and contributors in REST lists and their totals, and private ones from users who may not read them; the same in the content query ability
+- Password protected posts are kept out of the searches of logged in users who may not edit them, on the front end and in the REST API
+- User logins are kept from REST user searches by users who may not list users
+- A post's password is no longer compared for a user who may not read the post
+- A post a user may not read is no longer named on the comments screen filtered to it
+- Admin comment edits refuse what WordPress 7.2 refuses, and only moderators set a comment's user and IP address
+- Quick Edit, Bulk Edit and the media grid move items to the Trash only for users who may delete them, and refuse internal statuses
+- Each of these is listed among the deliberate differences in docs/COMPATIBILITY.md
 
 ## 2026-12-31: v0.2.16
 

@@ -5,8 +5,8 @@
 use std::time::Duration;
 
 use hyscribe_model::{
-    CommentOrder, CommentQuery, CommentRow, ListedUser, USER_SEARCH_COLUMNS, User, UserOrder,
-    UserQuery,
+    CommentOrder, CommentQuery, CommentReader, CommentRow, ListedUser, USER_SEARCH_COLUMNS, User,
+    UserOrder, UserQuery,
 };
 
 use crate::dialect::Dialect;
@@ -69,13 +69,28 @@ fn comment_where(sql: &mut Sql, query: &CommentQuery) {
         sql.push(" AND comment_type NOT IN ({private})");
     }
     if let Some(search) = &query.search {
-        sql.push(
-            " AND (comment_author LIKE ? OR comment_author_email LIKE ? OR comment_author_url LIKE ? \
-             OR comment_author_IP LIKE ? OR comment_content LIKE ?)",
-        );
-        for _ in 0..5 {
+        // A user who does not moderate comments searches no author's email
+        // or address (docs/COMPATIBILITY.md).
+        let columns: &[&'static str] = match query.reader {
+            Some(_) => &["comment_author", "comment_author_url", "comment_content"],
+            None => &[
+                "comment_author",
+                "comment_author_email",
+                "comment_author_url",
+                "comment_author_IP",
+                "comment_content",
+            ],
+        };
+        for (at, column) in columns.iter().copied().enumerate() {
+            sql.push(if at == 0 { " AND (" } else { " OR " });
+            sql.push(column);
+            sql.push(" LIKE ?");
             sql.bind(Bind::Text(like(search)));
         }
+        sql.push(")");
+    }
+    if let Some(reader) = query.reader {
+        readable_comments(sql, reader);
     }
     for (fragment, date) in [
         (" AND comment_date > ?", &query.after),
@@ -85,6 +100,38 @@ fn comment_where(sql: &mut Sql, query: &CommentQuery) {
             sql.push(fragment);
             sql.bind(Bind::Text(date.clone()));
         }
+    }
+}
+
+/// The comments `reader`, who does not moderate them, may read, as
+/// `check_read_permission()` decides it: an approved comment, not a note,
+/// on a post without a password (or their own) that is published (or
+/// theirs, or an attachment of a published post or of none); their own
+/// comments on a post; and the comments on their own posts when they may
+/// edit those. A deliberate difference from PHP, whose total counts every
+/// comment found (docs/COMPATIBILITY.md).
+fn readable_comments(sql: &mut Sql, reader: CommentReader) {
+    sql.push(
+        " AND ((comment_approved = '1' AND comment_type NOT IN ('note', 'reaction') \
+         AND EXISTS (SELECT 1 FROM {prefix}posts rp WHERE rp.ID = comment_post_ID \
+         AND (rp.post_password = '' OR rp.post_author = ?) \
+         AND (rp.post_status = 'publish' OR rp.post_author = ? \
+         OR rp.post_status = 'inherit' AND NOT EXISTS (SELECT 1 FROM {prefix}posts rq \
+         WHERE rq.ID = rp.post_parent AND rq.post_status <> 'publish')))) \
+         OR (? > 0 AND comment_post_ID <> 0 AND user_id = ?) \
+         OR (? = 1 AND EXISTS (SELECT 1 FROM {prefix}posts ro \
+         WHERE ro.ID = comment_post_ID AND ro.post_author = ?)))",
+    );
+    let edits = u64::from(reader.edits_own);
+    for value in [
+        reader.user,
+        reader.user,
+        reader.user,
+        reader.user,
+        edits,
+        reader.user,
+    ] {
+        sql.bind(Bind::Int(value));
     }
 }
 

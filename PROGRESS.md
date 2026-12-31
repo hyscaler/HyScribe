@@ -18,6 +18,8 @@ Last updated: 2026-12-31
 
 **v0.2.16 (2026-12-31).** A view of the Plugins screen leaves active the plugins no installed extension stands in for, and the Menus screen saves under an installed theme. Nothing else changed since v0.2.15.
 
+**Kept private since v0.2.16 (2026-12-31).** REST lists, searches and totals, front end searches, the filtered comments screen and the admin's comment and status saves keep to what the user may read or change; each difference from WordPress is listed among the security exceptions of docs/COMPATIBILITY.md.
+
 **v0.2.15 (2026-12-31).** Settings, General opens on a site with a Site Icon, and an attachment without a stored file size no longer refuses its edit screen and the media lists. Nothing else changed since v0.2.14.
 
 **v0.2.14 (2026-12-31).** The block editor works while a theme package is active, the Navigation Menu widget prints its menu, blocks under a classic theme take the theme's layout and their own styles, and a plugin's block types are in REST, the block renderer and the editors. Nothing else changed since v0.2.13.

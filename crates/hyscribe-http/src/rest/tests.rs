@@ -391,7 +391,9 @@ async fn people_match_php() {
     let golden = fixture_users(include_str!(
         "../../../hyscribe-rest/tests/golden/people.tsv"
     ));
-    assert_eq!(replay(&sites, &golden, false).await, (232, 0));
+    // Three visitor comment searches of each golden are left to
+    // `hyscribe_rest`'s replay, which checks their deliberate difference.
+    assert_eq!(replay(&sites, &golden, false).await, (229, 0));
     let sites = (
         ttd_site(false, dir.path()).await,
         ttd_site(true, dir.path()).await,
@@ -399,7 +401,7 @@ async fn people_match_php() {
     let golden = fixture_users(include_str!(
         "../../../hyscribe-rest/tests/golden/people-ttd.tsv"
     ));
-    assert_eq!(replay(&sites, &golden, true).await, (246, 0));
+    assert_eq!(replay(&sites, &golden, true).await, (243, 0));
 }
 
 /// The media, revisions and autosaves routes over both fixtures, but for
@@ -483,7 +485,12 @@ async fn replay(sites: &(Arc<Site>, Arc<Site>), golden: &str, hashed: bool) -> (
         let fields: Vec<&str> = line.split('\t').collect();
         let text = |i: usize| String::from_utf8(unhex(fields[i])).unwrap();
         let (who, method, target, flags) = (fields[0], fields[1], text(2), fields[3]);
-        if who != "visitor" && who != "administrator" {
+        // A visitor's comment search, which matches less than PHP's, is
+        // checked by `hyscribe_rest`'s own replay (`RestCase::kept_private`).
+        let held_back = hyscribe_testkit::rest_cases(line)
+            .iter()
+            .any(|case| case.kept_private());
+        if who != "visitor" && who != "administrator" || held_back {
             continue;
         }
         let flag = |name: &str| flags.split(',').any(|flag| flag == name);

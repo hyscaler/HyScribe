@@ -1054,6 +1054,29 @@ fn order_follows_the_query() {
         ..PostQuery::default()
     };
     assert!(!posts_sql(&logged_in).text.contains("post_password = ''"));
+    // A user's search finds their own protected posts and those of the
+    // types whose others' posts they may edit; a list without a search
+    // leaves protected posts in.
+    let protected = |search: Vec<String>| PostQuery {
+        search,
+        logged_in: true,
+        protected: Some(hyscribe_model::ProtectedPosts {
+            author: 7,
+            types: vec!["post".into(), "page".into()],
+        }),
+        ..PostQuery::default()
+    };
+    let clause = " AND (post_password = '' OR post_author = ? OR post_type IN ('', ?, ?))";
+    assert!(
+        posts_sql(&protected(vec!["x".into()]))
+            .text
+            .contains(clause)
+    );
+    assert!(
+        !posts_sql(&protected(Vec::new()))
+            .text
+            .contains("post_password = ''")
+    );
     // A status of one type, and of one author.
     let typed = StatusFilter {
         status: "private".into(),
@@ -2551,12 +2574,36 @@ async fn rest_queries_read_every_clause() {
         excluded_authors: vec![1],
         author_email: Some(b"wapuu@wordpress.example".to_vec()),
         search: Some("COMMENT".into()),
+        reader: None,
         after: Some("2026-10-27 00:00:00".into()),
         before: Some("2026-10-28 00:00:00".into()),
         order: vec![(CommentOrder::Include, false), (CommentOrder::Id, true)],
         limit: Some(1),
         offset: 0,
     };
+    // A user who does not moderate comments finds the comment of a
+    // published post by its author's name, never by the email.
+    let read = |search: &str, reader| CommentQuery {
+        search: Some(search.into()),
+        reader,
+        ..CommentQuery::default()
+    };
+    let visitor = Some(hyscribe_model::CommentReader::default());
+    for (search, reader, expected) in [
+        ("wapuu@", None, 1),
+        ("wapuu@", visitor, 0),
+        ("Commenter", visitor, 1),
+        ("Commenter", None, 1),
+    ] {
+        let query = read(search, reader);
+        assert_eq!(
+            db.count_comment_query(&query).await.unwrap(),
+            expected,
+            "{search}"
+        );
+        let found = db.comment_query(&query).await.unwrap();
+        assert_eq!(found.len() as u64, expected, "{search}");
+    }
     let found = db.comment_query(&comments).await.unwrap();
     assert_eq!(
         found.iter().map(|row| row.comment.id).collect::<Vec<_>>(),
@@ -2736,6 +2783,15 @@ async fn rest_queries_narrow_by_each_clause() {
                 ..all.clone()
             },
             3,
+        ),
+        // A visitor reads no held comment.
+        (
+            CommentQuery {
+                approved: Some(vec!["0".into()]),
+                reader: Some(hyscribe_model::CommentReader::default()),
+                ..all.clone()
+            },
+            0,
         ),
         (
             CommentQuery {

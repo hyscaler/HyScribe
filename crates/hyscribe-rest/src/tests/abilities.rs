@@ -69,6 +69,34 @@ fn content_queries_answer_as_php() {
     assert_eq!(not_served, 0);
 }
 
+/// A deliberate difference (docs/COMPATIBILITY.md): drafts asked for by an
+/// author are their own alone, in the list and its total; an editor gets
+/// everyone's, as in PHP.
+#[test]
+fn content_queries_count_only_the_drafts_the_user_may_see() {
+    let content = super::content::default_install_with(include_str!(
+        "../../../../reference/rest/abilities-content.sql"
+    ));
+    let content: &'static Content = Box::leak(Box::new(content));
+    let target = run_of(
+        "content-query",
+        "&input[where][type]=post&input[where][status][]=draft&input[fields][]=id",
+    );
+    let page = |who| body(&asked(content, who, &target, false));
+    let author = page("author");
+    assert!(
+        author.contains(r#"{"id":9803}"#) && !author.contains("9816"),
+        "{author}"
+    );
+    assert!(author.contains(r#""total":1,"#), "{author}");
+    let editor = page("editor");
+    assert!(
+        editor.contains("9803") && editor.contains("9816"),
+        "{editor}"
+    );
+    assert!(editor.contains(r#""total":2,"#), "{editor}");
+}
+
 use hyscribe_phpser::parse_str;
 
 use super::{Content, Oracle, Request, Served, content, serve};

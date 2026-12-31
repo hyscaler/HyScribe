@@ -60,6 +60,7 @@ async fn the_toolbar_is_php_s() {
     let mut sites = HashMap::new();
     let mut jars = HashMap::new();
     let mut failures = Vec::new();
+    let mut unedited = 0;
     for (at, line) in golden.lines().enumerate() {
         let fields: Vec<&str> = line.split('\t').collect();
         let login = match fields[0] {
@@ -77,6 +78,15 @@ async fn the_toolbar_is_php_s() {
         let path = String::from_utf8(hyscribe_testkit::unhex(fields[2])).unwrap();
         let reply = answer_with(router(Arc::clone(site)), "GET", &path, &jars[login]).await;
         let page = as_php(&as_wordpress(reply.body));
+        if matches!(login, "author" | "contributor" | "subscriber") && path == "/?s=words" {
+            // A deliberate difference (docs/COMPATIBILITY.md): PHP's search
+            // finds the administrator's password protected post for any
+            // logged in user; ours only for who may edit it.
+            assert_eq!(reply.status.as_str(), fields[3], "{login} {path}");
+            assert!(!super::private_views::in_results(&page), "{login} {path}");
+            unedited += 1;
+            continue;
+        }
         if reply.status.as_str() != fields[3] || sha256(&page) != fields[4] {
             let php = raw.lines().nth(at).and_then(|l| l.split('\t').nth(4));
             let php = php.map(|hex| String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap());
@@ -89,6 +99,8 @@ async fn the_toolbar_is_php_s() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert_eq!(golden.lines().count(), 80);
+    // The search as each of the three roles that may not edit the post.
+    assert_eq!(unedited, 3);
     let site = &sites[""];
     // An embed, whose sharing dialog differs on every view, shows none.
     let embed = "/?p=908&embed=true";

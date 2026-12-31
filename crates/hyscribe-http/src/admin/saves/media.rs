@@ -236,6 +236,22 @@ pub(super) fn save_attachment<'a>(
         let post = existing(write, id).await?;
         let changes = asked.request("changes");
         let ctx = attachments_context(write, asked, site).await?;
+        let media_trash = site.constants().media_trash;
+        let status = change(changes, "status")?.filter(|_| media_trash);
+        if let Some(status) = &status {
+            // A deliberate difference (docs/COMPATIBILITY.md): the Trash needs
+            // `delete_post`, and no internal status is given but `inherit`,
+            // an attachment's own, with which the library restores one.
+            let caps = Caps::load(write, asked.user, Some(id), site.constants()).await?;
+            // The database compares a status without its case and accents, so
+            // only one written as a key is told apart from the others.
+            let key = hyscribe_kses::sanitize_key(status);
+            if key.as_bytes() != &status[..]
+                || super::posts::status_refusal(&caps, id, &key).is_some()
+            {
+                return Ok(Ajax::Json("{\"success\":false}".into()));
+            }
+        }
         if let Some(alt) = change(changes, "alt")? {
             save_alt(write, id, &alt).await?;
         }
@@ -246,8 +262,6 @@ pub(super) fn save_attachment<'a>(
             }
             save_tags(write, id, &tags).await?;
         }
-        let media_trash = site.constants().media_trash;
-        let status = change(changes, "status")?.filter(|_| media_trash);
         if status.as_deref() == Some(b"trash") {
             delete_attachment(write, (&ctx, site), id, false).await?;
             return Ok(Ajax::Json("{\"success\":true}".into()));

@@ -688,6 +688,55 @@ impl RestCase {
     pub fn flag(&self, name: &str) -> bool {
         self.flags.split(',').any(|flag| flag == name)
     }
+
+    /// Whether PHP's answer is one HyScribe deliberately narrows for a user
+    /// who may not see all of it (docs/COMPATIBILITY.md, security
+    /// exceptions): a collection of posts in a status that is not public
+    /// asked by an author, contributor or subscriber, who are shown their
+    /// own posts alone; such a user's search, which finds no password
+    /// protected post of others; and a comment search by a user who does
+    /// not moderate comments, which matches no author's email or address
+    /// and counts only comments they may read. Only the status is PHP's.
+    pub fn kept_private(&self) -> bool {
+        let (path, query) = self
+            .target
+            .split_once('?')
+            .unwrap_or((self.target.as_str(), ""));
+        let query = query.replace("%5B", "[").replace("%5D", "]");
+        let param = |name: &str| -> String {
+            let pairs = query.split('&').filter_map(|pair| pair.split_once('='));
+            let named = pairs.filter(|(key, _)| key.trim_end_matches("[]") == name);
+            let values: Vec<&str> = named.map(|(_, value)| value).collect();
+            values.join(",").replace("%2C", ",")
+        };
+        let route = path
+            .strip_prefix("/wp-json")
+            .map_or_else(|| param("rest_route"), str::to_string);
+        let low = matches!(self.who.as_str(), "author" | "contributor" | "subscriber");
+        let posts = [
+            "/wp/v2/posts",
+            "/wp/v2/pages",
+            "/wp/v2/blocks",
+            "/wp/v2/navigation",
+        ];
+        let posts = posts.contains(&route.as_str()) || route == "/wp/v2/media";
+        let hidden = |status: &str| {
+            status
+                .split(',')
+                .any(|name| !matches!(name, "" | "publish" | "inherit"))
+        };
+        let searched = !param("search").is_empty();
+        let comments = route == "/wp/v2/comments" && (low || self.who == "visitor");
+        // The content query lists every status for a list of IDs or slugs.
+        let listed = query.contains("[ids]") || query.contains("[slugs]");
+        let content = route == "/wp-abilities/v1/abilities/core/content-query/run"
+            && (hidden(&param("input[where][status]")) || listed);
+        self.method == "GET"
+            && (low && posts && (hidden(&param("status")) || searched)
+                || low && searched && route == "/wp/v2/search"
+                || low && content
+                || comments && searched)
+    }
 }
 
 /// The cases of a golden file of `reference/rest/golden.sh`.

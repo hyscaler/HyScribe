@@ -853,6 +853,11 @@ async fn answers_match_php(
         }
         let status = response.status();
         assert_eq!(status.as_u16(), case.status, "{what}");
+        // A deliberate difference: a low role is shown less than PHP shows
+        // it (`RestCase::kept_private`), so only the status is PHP's.
+        if case.kept_private() {
+            continue;
+        }
         let mut php = case.headers.clone();
         php.sort();
         assert_eq!(kept(response.headers(), masks), php, "{what}");

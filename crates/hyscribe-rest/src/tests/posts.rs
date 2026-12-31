@@ -239,6 +239,11 @@ pub(super) fn replay(
             continue;
         }
         assert_eq!(served.status, case.status, "{what}");
+        // A deliberate difference: a low role is shown less than PHP shows
+        // it (`RestCase::kept_private`), so only the status is PHP's.
+        if case.kept_private() {
+            continue;
+        }
         let mut php = case.headers.clone();
         php.sort();
         assert_eq!(rest_headers(&served.headers), php, "{what}");
@@ -274,17 +279,155 @@ fn posts_match_php() {
 /// date handling makes it.
 #[test]
 fn private_post_links_and_zero_dates_match_php() {
-    static CONTENT: OnceLock<super::Content> = OnceLock::new();
-    let content = CONTENT.get_or_init(|| {
-        super::content::default_install_with(include_str!(
-            "../../../../reference/rest/post-links.sql"
-        ))
-    });
+    let content = post_links();
     let golden = include_str!("../../tests/golden/post-links.tsv");
     assert_eq!(rest_cases(golden).len(), 6 * 15);
     let (failures, not_served) = super::mismatches(&[(content, golden, false)], true, &|_| false);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert_eq!(not_served, 0);
+}
+
+/// The default install with `reference/rest/post-links.sql`.
+fn post_links() -> &'static super::Content {
+    static CONTENT: OnceLock<super::Content> = OnceLock::new();
+    CONTENT.get_or_init(|| {
+        super::content::default_install_with(include_str!(
+            "../../../../reference/rest/post-links.sql"
+        ))
+    })
+}
+
+/// The IDs of a collection's answer to `who` and its total.
+fn ids_and_total(who: &str, target: &str) -> (Vec<i64>, String) {
+    ids_and_total_over(post_links(), who, target)
+}
+
+/// [`ids_and_total`] over `content`.
+fn ids_and_total_over(
+    content: &'static super::Content,
+    who: &str,
+    target: &str,
+) -> (Vec<i64>, String) {
+    let served = super::get(content, who, target);
+    let total = served
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("x-wp-total"));
+    let total = total.map(|(_, value)| value.clone()).unwrap_or_default();
+    let data = hyscribe_phpser::json_decode(&served.body).unwrap();
+    let items = data.as_array().unwrap_or_default().to_vec();
+    let ids = items
+        .iter()
+        .map(|(_, item)| item.get_str("id").unwrap().to_int());
+    (ids.collect(), total)
+}
+
+/// A deliberate difference (docs/COMPATIBILITY.md): a collection in a
+/// status that is not public lists and counts only the user's own posts
+/// unless they may edit others' posts, or for `private` read others'
+/// private posts; an editor is answered as PHP answers.
+#[test]
+fn hidden_statuses_list_and_count_only_what_the_user_may_see() {
+    let posts = "/?rest_route=/wp/v2/posts&status=";
+    let cases: [(&str, &str, &[i64]); 6] = [
+        ("author", "private", &[9304]),
+        ("editor", "private", &[9304, 9301]),
+        ("author", "pending", &[]),
+        ("editor", "pending", &[9305]),
+        ("contributor", "draft", &[]),
+        ("editor", "draft", &[9302]),
+    ];
+    for (who, status, expected) in cases {
+        let (ids, total) = ids_and_total(who, &format!("{posts}{status}"));
+        assert_eq!(
+            (ids.as_slice(), total),
+            (expected, expected.len().to_string()),
+            "{who}"
+        );
+    }
+    // A published post is listed for everyone, whoever wrote it.
+    let (ids, _) = ids_and_total("author", "/?rest_route=/wp/v2/posts&status=publish");
+    assert!(ids.contains(&1));
+}
+
+/// Each status that is not public has its own capability, and an
+/// attachment's `inherit` is public where a post's is not.
+#[test]
+fn own_posts_alone_follow_the_status_and_its_capability() {
+    use crate::posts::{Kind, own_only};
+    assert!(!own_only(Kind::Post, "publish", (false, false)));
+    assert!(own_only(Kind::Post, "private", (true, false)));
+    assert!(!own_only(Kind::Post, "private", (false, true)));
+    assert!(own_only(Kind::Post, "draft", (false, true)));
+    assert!(!own_only(Kind::Post, "draft", (true, false)));
+    assert!(own_only(Kind::Post, "inherit", (false, true)));
+    assert!(!own_only(Kind::Attachment, "inherit", (false, false)));
+}
+
+/// A deliberate difference (docs/COMPATIBILITY.md): a logged in user's
+/// search finds a password protected post only when they wrote it or may
+/// edit others' posts of its type, on the posts route and the search
+/// route alike; an editor's finds it as PHP's does, a visitor's never.
+#[test]
+fn searches_find_protected_posts_for_their_editors() {
+    // Two protected posts, the administrator's and the author's; queries
+    // read the posts of the state, not those of `Content`.
+    let row = |id: u64, author: u64| {
+        format!(
+            "({id},{author},'2026-11-07 10:00:00','2026-11-07 10:00:00','Words.','Locked {id}','',\
+             'publish','open','open','secret','locked-{id}','','','2026-11-07 10:00:00',\
+             '2026-11-07 10:00:00','',0,'http://wp.test/?p={id}',0,'post','',0)"
+        )
+    };
+    let state = format!(
+        "INSERT INTO `wp_posts` VALUES {},{};\n",
+        row(9401, 1),
+        row(9402, 702)
+    );
+    let locked: &'static super::Content =
+        Box::leak(Box::new(super::content::default_install_with(&state)));
+    for route in [
+        "/wp/v2/posts",
+        "/wp/v2/search",
+        "/wp/v2/search&subtype=post",
+    ] {
+        let target = format!("/?rest_route={route}&search=Locked");
+        let cases: [(&str, &[i64]); 5] = [
+            ("visitor", &[]),
+            ("subscriber", &[]),
+            ("author", &[9402]),
+            ("editor", &[9401, 9402]),
+            ("administrator", &[9401, 9402]),
+        ];
+        for (who, found) in cases {
+            let (mut ids, total) = ids_and_total_over(locked, who, &target);
+            ids.sort_unstable();
+            assert_eq!(
+                (ids.as_slice(), total),
+                (found, found.len().to_string()),
+                "{route} {who}"
+            );
+        }
+    }
+}
+
+/// A deliberate difference (docs/COMPATIBILITY.md): a post the user may
+/// not read is refused as such whatever password is sent; who may read it
+/// is told a wrong password is wrong, as in PHP.
+#[test]
+fn readability_is_decided_before_the_password() {
+    let target = "/?rest_route=/wp/v2/posts/9305&password=x";
+    let refused = super::get(post_links(), "visitor", target);
+    assert_eq!(refused.status, 401);
+    assert!(
+        String::from_utf8(refused.body)
+            .unwrap()
+            .contains("\"rest_forbidden\"")
+    );
+    let wrong = super::get(post_links(), "administrator", target);
+    assert_eq!(wrong.status, 403);
+    let body = String::from_utf8(wrong.body).unwrap();
+    assert!(body.contains("rest_post_incorrect_password"));
 }
 
 /// `absint( ( $page - 1 ) * $per_page )` as PHP 8 computes it, for the

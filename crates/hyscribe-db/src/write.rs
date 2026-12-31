@@ -1123,6 +1123,16 @@ impl<'w> Write<'w> {
         self.ids(query.bind(parent)).await
     }
 
+    /// Whether a note or reaction of any status replies to `parent`, as
+    /// `_wp_check_comment_target_post()` (7.2) counts a note's.
+    pub async fn has_note_children(&mut self, parent: u64) -> Result<bool, DbError> {
+        let query = self.sql(
+            "SELECT comment_ID FROM {prefix}comments WHERE comment_parent = ? \
+             AND comment_type IN ('note', 'reaction') LIMIT 1",
+        );
+        Ok(!self.ids(query.bind(parent)).await?.is_empty())
+    }
+
     /// The reactions to `parent`, newest first: the approved ones, as
     /// `wp_trash_comment()` finds a note's reactions, or those of every
     /// status, as `wp_delete_comment()` does.

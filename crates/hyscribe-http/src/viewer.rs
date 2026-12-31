@@ -113,18 +113,21 @@ impl Viewer {
     /// toolbar, as the REST API and the admin render for them.
     pub(crate) fn read(reads: &LoginReads<'_>, id: u64, token: Vec<u8>) -> Viewer {
         let caps = Capabilities::load(reads, reads.site.db.prefix(), id);
-        let read_private = LISTED
-            .iter()
-            .filter(|kind| {
-                let cap = post_type_cap(kind, "read_private_posts").unwrap_or_default();
-                caps.has_cap(reads, &cap, &[])
-            })
-            .map(|kind| (*kind).to_string())
-            .collect();
+        let granted = |cap: &str| -> Vec<String> {
+            LISTED
+                .iter()
+                .filter(|kind| {
+                    let cap = post_type_cap(kind, cap).unwrap_or_default();
+                    caps.has_cap(reads, &cap, &[])
+                })
+                .map(|kind| (*kind).to_string())
+                .collect()
+        };
         Viewer {
             seen: hyscribe_model::Viewer {
                 user: id,
-                read_private,
+                read_private: granted("read_private_posts"),
+                edit_others: granted("edit_others_posts"),
                 ..hyscribe_model::Viewer::default()
             },
             caps,
@@ -292,11 +295,12 @@ pub(crate) fn linked(post: &Post) -> Post {
 }
 
 /// `query`, a list's, as `WP_Query` makes it for the user: their readable
-/// private posts in, and a search's password protected posts.
+/// private posts in, and a search's password protected posts they may edit.
 pub(crate) fn listing(mut query: PostQuery, viewer: Option<&Arc<Viewer>>) -> PostQuery {
     if let Some(viewer) = viewer {
         query.statuses = viewer.seen.statuses(&query.post_types);
         query.logged_in = true;
+        query.protected = viewer.seen.protected();
     }
     query
 }

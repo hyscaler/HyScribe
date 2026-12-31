@@ -503,8 +503,17 @@ fn matches(site: &Fixture, query: &PostQuery, post: &Post) -> bool {
             .is_none_or(|order| order == post.menu_order)
         && searched
         && (query.mime_types.is_empty() || query.mime_types.contains(&post.mime_type))
-        && (query.search.is_empty() || query.logged_in || post.password.is_empty())
+        && (query.search.is_empty() || post.password.is_empty() || protected_found(query, post))
         && format
+}
+
+/// Whether a search finds the password protected `post`: a logged in
+/// user's finds their own and those of a type they may edit others' of.
+fn protected_found(query: &PostQuery, post: &Post) -> bool {
+    query.logged_in
+        && query.protected.as_ref().is_none_or(|protected| {
+            protected.author == post.author || protected.types.contains(&post.post_type)
+        })
 }
 
 fn string_of(bytes: &[u8]) -> String {

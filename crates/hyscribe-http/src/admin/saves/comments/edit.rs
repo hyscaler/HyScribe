@@ -45,8 +45,17 @@ fn unsigned(asked: &Asked, name: &str) -> Result<Option<u64>, Error> {
         .transpose()
 }
 
+/// `edit_comment()`'s `wp_die()` for a reaction (7.2), sent with a 403.
+pub(super) const REACTION: &str =
+    "Reactions cannot be edited. Remove the reaction and add a new one instead.";
+
 /// `edit_comment()` with `wp_update_comment( $_POST, true )`: `Err` with
-/// the `WP_Error`'s message PHP dies with, as the screen or Ajax sends it.
+/// the `WP_Error`'s message PHP dies with, as the screen or Ajax sends it,
+/// or [`REACTION`].
+///
+/// The author's user and address are taken only from a user who may
+/// moderate comments, as the REST API takes them; PHP takes them from any
+/// user who may edit the comment.
 pub(super) async fn edit_comment(
     write: &mut Write<'_>,
     asked: &Asked<'_>,
@@ -69,6 +78,10 @@ pub(super) async fn edit_comment(
     let Some(comment) = comment else {
         return Ok(Err("Invalid comment ID."));
     };
+    // Reactions are only validated on creation (7.2): removing one is a delete.
+    if comment.comment_type == "reaction" {
+        return Ok(Err(REACTION));
+    }
     // The type cannot change (WordPress 7.1.5); PHP compares the slashed `$_POST`.
     let given_type = asked.post("comment_type");
     if given_type.is_some_and(|given| {
@@ -80,7 +93,8 @@ pub(super) async fn edit_comment(
     let mut post_id = comment.post_id;
     let target = asked.post("comment_post_ID").map(Value::to_int);
     if let Some(target) = target.filter(|&target| u64::try_from(target) != Ok(post_id)) {
-        if let Some(refused) = target_error(write, site, &comment, target).await? {
+        let moved = (id.unsigned_abs(), &comment);
+        if let Some(refused) = target_error(write, site, moved, target).await? {
             return Ok(Err(refused));
         }
         post_id = target.unsigned_abs();
@@ -92,6 +106,16 @@ pub(super) async fn edit_comment(
     {
         return Ok(Err(invalid));
     }
+    // A kept parent must be on the destination post too (7.2); a new one
+    // was checked above, and 0 is none.
+    let kept = parent.is_none_or(|parent| i64::try_from(comment.parent) == Ok(parent));
+    if post_id != comment.post_id && kept && comment.parent != 0 {
+        let found = write.comment(comment.parent).await?;
+        if found.is_none_or(|found| found.post_id != post_id) {
+            return Ok(Err("Invalid parent comment."));
+        }
+    }
+    let moderates = read(|| site.current_user_can("moderate_comments", &[]));
     let id = id.unsigned_abs();
     let text = |bytes: Vec<u8>| text(&bytes);
     let edit = CommentEdit {
@@ -100,7 +124,10 @@ pub(super) async fn edit_comment(
         author: renamed(asked, "newcomment_author", "comment_author")?,
         author_email: renamed(asked, "newcomment_author_email", "comment_author_email")?,
         author_url: renamed(asked, "newcomment_author_url", "comment_author_url")?,
-        author_ip: field(asked, "comment_author_IP")?,
+        author_ip: match moderates {
+            true => field(asked, "comment_author_IP")?,
+            false => None,
+        },
         date: edited_date(asked)?.map_or_else(
             || field(asked, "comment_date").map(|d| d.map(text)),
             |d| Ok(Some(d)),
@@ -111,7 +138,10 @@ pub(super) async fn edit_comment(
         agent: field(asked, "comment_agent")?,
         comment_type: given_type.map(|_| comment.comment_type.clone()),
         parent: parent.map(i64::unsigned_abs),
-        user_id: unsigned(asked, "user_id")?,
+        user_id: match moderates {
+            true => unsigned(asked, "user_id")?,
+            false => None,
+        },
     };
     let context = Context {
         now: asked.now,
@@ -181,11 +211,11 @@ fn edited_date(asked: &Asked) -> Result<Option<String>, Error> {
 }
 
 /// `_wp_check_comment_target_post()`: `None` when the user may move the
-/// comment to the post `target`, else the error's message.
+/// comment `id` to the post `target`, else the error's message.
 async fn target_error(
     write: &mut Write<'_>,
     site: &dyn Acting,
-    comment: &CommentFields,
+    (id, comment): (u64, &CommentFields),
     target: i64,
 ) -> Result<Option<&'static str>, Error> {
     // A negative ID, like 0, finds no post.
@@ -211,6 +241,12 @@ async fn target_error(
     }
     if post.status == "trash" || !can("read_post", &target) {
         return Ok(refused);
+    }
+    // Replies and reactions stay on the note's post (7.2).
+    if write.has_note_children(id).await? {
+        return Ok(Some(
+            "A note with replies or reactions cannot be moved to another post.",
+        ));
     }
     Ok(None)
 }

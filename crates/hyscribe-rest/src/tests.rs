@@ -552,6 +552,14 @@ fn mismatches(
                 not_served += 1;
                 continue;
             }
+            // A deliberate difference: a low role is shown less than PHP
+            // shows it, so only the status is PHP's.
+            if case.kept_private() {
+                if served.status != case.status {
+                    failures.push(format!("{what}: {} kept private", served.status));
+                }
+                continue;
+            }
             // PHP stopped once its permission check passed; the callback's
             // own refusal is checked by the golden of its writes.
             let refused = served.status >= 400 && served.status != 401 && served.status != 403;

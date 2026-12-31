@@ -274,7 +274,9 @@ fn search(context: &Context, params: &Params) -> Option<(Vec<String>, String)> {
             "display_name",
         ]
     } else {
-        vec!["ID", "user_login", "user_nicename", "display_name"]
+        // A deliberate difference (docs/COMPATIBILITY.md): who may not list
+        // users never matches a login, which is part of their credentials.
+        vec!["ID", "user_nicename", "display_name"]
     };
     let asked: Vec<&str> = strings(params, "search_columns")
         .iter()

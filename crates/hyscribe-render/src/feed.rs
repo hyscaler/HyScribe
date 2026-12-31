@@ -22,6 +22,7 @@ use crate::core_blocks::{
 use crate::date::{self, Zone};
 use crate::discussion::{comments_hash, comments_number};
 use crate::formatting::{contains, convert_chars, ent2ncr, html_entity_decode};
+use crate::global::{publishing, with_post};
 use crate::link::host;
 use crate::permalinks;
 use crate::post::{get_the_guid, the_title};
@@ -75,8 +76,9 @@ pub fn rss2(
     let request = &in_feed(request);
     let mut renderer = Renderer::new(theme, site, request);
     for post in &request.posts {
-        renderer.context.post_id = Some(post.id);
-        out.extend(item(&mut renderer, post));
+        out.extend(in_loop(&mut renderer, post, |renderer| {
+            item(renderer, post)
+        }));
     }
     out.extend_from_slice(b"</channel>\n</rss>\n");
     out
@@ -97,6 +99,17 @@ fn site_icon(site: &dyn Site, title: &[u8], url: &[u8]) -> Vec<u8> {
         b"</link>\n\t<width>32</width>\n\t<height>32</height>\n</image> \n",
     ]
     .concat()
+}
+
+/// `run` with `post` the loop's global post, as `the_post()` sets it.
+fn in_loop<T>(
+    renderer: &mut Renderer<'_>,
+    post: &Post,
+    run: impl FnOnce(&mut Renderer<'_>) -> T,
+) -> T {
+    renderer.context.post_id = Some(post.id);
+    let global = renderer.global();
+    publishing(global, || run(renderer))
 }
 
 /// The request as `is_feed()`, in which posts show in full.
@@ -166,7 +179,9 @@ pub fn rss2_comments(
     ]
     .concat();
     for comment in comments {
-        out.extend(comment_item(&renderer, comment));
+        out.extend(with_post(comment.post_id, || {
+            comment_item(&renderer, comment)
+        }));
     }
     out.extend_from_slice(b"</channel>\n</rss>\n");
     out
@@ -314,30 +329,29 @@ pub fn rdf(
     out.extend_from_slice(b"\t\t</rdf:Seq>\n\t</items>\n</channel>\n");
     let use_excerpt = !is_empty_string(&option("rss_use_excerpt"));
     for (post, permalink) in request.posts.iter().zip(&permalinks) {
-        renderer.context.post_id = Some(post.id);
-        let subjects: Vec<u8> = category_names(site, post, convert_chars)
-            .iter()
-            .flat_map(|name| {
+        out.extend(in_loop(&mut renderer, post, |renderer| {
+            let subjects: Vec<u8> = category_names(site, post, convert_chars)
+                .iter()
+                .flat_map(|name| {
+                    [
+                        b"\t\t<dc:subject><![CDATA[".as_slice(),
+                        name,
+                        b"]]></dc:subject>\n",
+                    ]
+                    .concat()
+                })
+                .collect();
+            let excerpt = excerpt_rss(renderer, post);
+            let content = if use_excerpt {
+                Vec::new()
+            } else {
                 [
-                    b"\t\t<dc:subject><![CDATA[".as_slice(),
-                    name,
-                    b"]]></dc:subject>\n",
+                    b"\t<content:encoded><![CDATA[".as_slice(),
+                    &content_feed(renderer, post),
+                    b"]]></content:encoded>\n\t",
                 ]
                 .concat()
-            })
-            .collect();
-        let excerpt = excerpt_rss(&mut renderer, post);
-        let content = if use_excerpt {
-            Vec::new()
-        } else {
-            [
-                b"\t<content:encoded><![CDATA[".as_slice(),
-                &content_feed(&mut renderer, post),
-                b"]]></content:encoded>\n\t",
-            ]
-            .concat()
-        };
-        out.extend(
+            };
             [
                 b"<item rdf:about=\"".as_slice(),
                 permalink,
@@ -357,8 +371,8 @@ pub fn rdf(
                 &content,
                 b"\n\t</item>\n",
             ]
-            .concat(),
-        );
+            .concat()
+        }));
     }
     out.extend_from_slice(b"</rdf:RDF>\n");
     out
@@ -402,20 +416,19 @@ pub fn rss092(
     .concat();
     let mut renderer = Renderer::new(theme, site, request);
     for post in &request.posts {
-        renderer.context.post_id = Some(post.id);
-        let link = esc_url(&renderer.context.permalink(post));
-        out.extend(
+        out.extend(in_loop(&mut renderer, post, |renderer| {
+            let link = esc_url(&renderer.context.permalink(post));
             [
                 b"\t<item>\n\t\t<title>".as_slice(),
                 &title_rss(post),
                 b"</title>\n\t\t<description><![CDATA[",
-                &excerpt_rss(&mut renderer, post),
+                &excerpt_rss(renderer, post),
                 b"]]></description>\n\t\t<link>",
                 &link,
                 b"</link>\n\t\t\t</item>\n",
             ]
-            .concat(),
-        );
+            .concat()
+        }));
     }
     out.extend_from_slice(b"</channel>\n</rss>\n");
     out
@@ -496,7 +509,9 @@ pub fn atom_comments(
     ]
     .concat();
     for comment in comments {
-        out.extend(atom_comment_entry(&renderer, comment, &html_type));
+        out.extend(with_post(comment.post_id, || {
+            atom_comment_entry(&renderer, comment, &html_type)
+        }));
     }
     out.extend_from_slice(b"</feed>\n");
     out
@@ -709,8 +724,9 @@ pub fn atom(
     let request = &in_feed(request);
     let mut renderer = Renderer::new(theme, site, request);
     for post in &request.posts {
-        renderer.context.post_id = Some(post.id);
-        out.extend(entry(&mut renderer, post));
+        out.extend(in_loop(&mut renderer, post, |renderer| {
+            entry(renderer, post)
+        }));
     }
     out.extend_from_slice(b"</feed>\n");
     out

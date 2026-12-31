@@ -103,6 +103,8 @@ hyscribe_sdk::callbacks! {
         TmplLength => template_length,
         TmplMore => template_more,
         TmplMoreLink => template_more_link,
+        GlobalLength => global_length,
+        GlobalMore => global_more,
         TmplCalendar => template_calendar,
         TmplTitle => template_title,
         TmplPrefix => template_prefix,
@@ -5323,6 +5325,27 @@ fn template_length(args: Vec<Value>) -> Answer {
 /// `excerpt_more`: a word of its own in place of core's.
 fn template_more(args: Vec<Value>) -> Answer {
     valued_when(template_on(), args, |_, _| text(" ext-more".into()))
+}
+
+/// Whether `ext_hooks` is `restglobal`: the excerpt hooks name the post
+/// they are made for.
+fn global_on() -> bool {
+    switched().as_deref() == Some("restglobal")
+}
+
+/// `excerpt_length`: three words.
+fn global_length(args: Vec<Value>) -> Answer {
+    valued_when(global_on(), args, |_, _| Ok(Value::Int(3)))
+}
+
+/// `excerpt_more`: the ID, title and link of the global post.
+fn global_more(args: Vec<Value>) -> Answer {
+    valued_when(global_on(), args, |_, _| {
+        let id = context::get_the_id().map_err(why)?.unwrap_or_default();
+        let title = reads::get_post_field("post_title", id).map_err(why)?;
+        let link = reads::get_permalink(id).map_err(why)?.unwrap_or_default();
+        text(format!(" [more:{id}|{title}|{link}]"))
+    })
 }
 
 /// `the_content_more_link`: a mark with the link's text.
@@ -12044,6 +12067,8 @@ const FILTERS: &[(&str, Cb, i32, u32)] = &[
     ("wp_unique_filename", Cb::UniqueFilename, 10, 3),
     ("excerpt_length", Cb::TmplLength, 10, 1),
     ("excerpt_more", Cb::TmplMore, 10, 1),
+    ("excerpt_length", Cb::GlobalLength, 10, 1),
+    ("excerpt_more", Cb::GlobalMore, 10, 1),
     ("the_content_more_link", Cb::TmplMoreLink, 10, 2),
     ("get_calendar", Cb::TmplCalendar, 10, 2),
     ("get_the_archive_title", Cb::TmplTitle, 10, 3),

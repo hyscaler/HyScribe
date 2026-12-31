@@ -17,6 +17,7 @@ mod batch;
 pub(crate) mod content;
 mod embed;
 mod entities;
+mod global_post;
 mod icons;
 mod index;
 mod media;

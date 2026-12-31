@@ -6,6 +6,7 @@
 use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value, add_query_arg, hash_equals};
 use hyscribe_render::date::{format_unix, site_zone, stored_unix};
+use hyscribe_render::global::with_post;
 use hyscribe_render::link::{item_route, items_route};
 use hyscribe_render::post::{admin_title, get_the_guid};
 use hyscribe_render::rest::{Passwords, Rendering};
@@ -284,7 +285,8 @@ pub(crate) fn sample_permalink(context: &Context, post: &Post) -> (Vec<u8>, Vec<
     (link, hyscribe_phpser::urldecode(&slug))
 }
 
-/// `prepare_item_for_response()`, through `rest_prepare_{$post_type}`.
+/// `prepare_item_for_response()`, through `rest_prepare_{$post_type}`, with
+/// the post the global one as PHP sets it, for every filter's callbacks.
 pub(super) fn post(
     context: &Context,
     params: &Params,
@@ -292,12 +294,19 @@ pub(super) fn post(
     post: &Post,
     rendering: &mut Rendering,
 ) -> Result<Response, RestError> {
-    let response = prepared(context, params, kind, post, rendering)?;
-    let object = || super::without_password(post);
-    let name = kind.name();
-    Ok(crate::filters::prepared(
-        context, params, name, response, object,
-    ))
+    let mut prepare = || {
+        let response = prepared(context, params, kind, post, rendering)?;
+        let object = || super::without_password(post);
+        let name = kind.name();
+        Ok(crate::filters::prepared(
+            context, params, name, response, object,
+        ))
+    };
+    // The menu items' controller sets no global post.
+    match kind {
+        Kind::MenuItem => prepare(),
+        _ => with_post(post.id, prepare),
+    }
 }
 
 /// [`post`] before its filter.

@@ -8,6 +8,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Export Personal Data and Erase Personal Data now accept requests by username or email address, send or resend confirmation links, and mark requests complete or delete them individually or in bulk
 - Fixed: saving the Menus screen under an installed theme answered 500 and wrote nothing, since v0.2.14. The theme's name was read in a way the save does not allow. Every action of the screen is now tested under an installed theme
 - Fixed: a view of the Plugins screen deactivated each active plugin no installed extension stands in for, so PHP WordPress ran without it after a switch back. WordPress deactivates a plugin only when its file is gone, which HyScribe cannot see, so such a plugin now stays active and the screen names it as one HyScribe does not run. A path that climbs out of the plugins folder is still deactivated, as in WordPress
+- Fixed: an extension's callbacks on `get_the_guid`, `the_title`, `rest_prepare_{$post_type}` and the excerpt hooks could not ask which post the REST API was preparing, nor in a feed item, a revision or the content abilities. Each now finds its post as `get_the_ID()` answers, as in PHP, the post it replaced put back afterwards, recorded from PHP 7.2 for posts, pages, media and the feeds
 
 ## 2026-12-31: v0.2.15
 

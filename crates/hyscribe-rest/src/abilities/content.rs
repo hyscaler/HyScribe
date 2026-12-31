@@ -8,6 +8,7 @@ use hyscribe_model::{OrderBy, Post, PostQuery, StatusFilter, User, UserQuery};
 use hyscribe_phpser::{Key, Value, is_empty_string};
 use hyscribe_render::date::{Zone, format_unix, site_zone, stored_unix};
 use hyscribe_render::formatting::sanitize_title;
+use hyscribe_render::global::with_post;
 use hyscribe_render::post::admin_title;
 use hyscribe_render::rest::{Passwords, Rendering};
 
@@ -274,7 +275,9 @@ fn format_post(
     if required && can_edit {
         rendering.ask(Passwords::Given(post.id));
     }
-    let formatted = post_fields(context, post, fields, rendering, (can_edit, withheld));
+    let formatted = with_post(post.id, || {
+        post_fields(context, post, fields, rendering, (can_edit, withheld))
+    });
     rendering.ask(Passwords::Asked);
     formatted
 }

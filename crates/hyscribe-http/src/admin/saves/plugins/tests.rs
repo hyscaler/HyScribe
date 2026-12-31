@@ -5441,6 +5441,121 @@ async fn the_extension_s_shortcode_and_styles_reach_page_views() {
     }
 }
 
+/// `reference/plugins/global-golden.sh`'s rows of `kind`: path and marks.
+fn php_global(kind: &str) -> Vec<(String, String)> {
+    let golden = include_str!("../../../../tests/golden/extension-global.tsv");
+    let rows = golden
+        .lines()
+        .map(|line| line.split('\t').collect::<Vec<_>>());
+    let rows = rows.filter(|row| row[0] == kind);
+    let unhex = |hex: &str| String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap();
+    rows.map(|row| (row[1].to_string(), unhex(row[2])))
+        .collect()
+}
+
+/// The `[more:...]` marks in `text`, a line each, as `global-golden.sh`
+/// keeps them: the slashes of JSON unescaped.
+fn more_marks(text: &str) -> String {
+    let text = text.replace("\\/", "/");
+    let mut found = Vec::new();
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find("[more:") {
+        let tail = rest.get(at..).unwrap();
+        let end = tail.find(']').unwrap();
+        found.push(tail.get(..=end).unwrap());
+        rest = tail.get(end + 1..).unwrap();
+    }
+    found.join("\n")
+}
+
+/// An excerpt's hooks find the post it is made for, as PHP's global post
+/// answers them: in the REST API's posts, pages and media and in every
+/// feed, a collection's posts each with its own link, and a batch's
+/// requests each in turn (PHP's rows of `extension-global.tsv`).
+#[tokio::test(flavor = "multi_thread")]
+async fn excerpt_hooks_find_the_post_the_excerpt_is_made_for() {
+    use crate::admin::tests::{SAVES, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let content = include_str!("../../../../../../reference/plugins/global.sql");
+    raw_sql(&config, content).await;
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let mut write = writer.begin().await.unwrap();
+    let on = Value::String(b"restglobal".to_vec());
+    update_option(&mut write, "ext_hooks", &on, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let get = async |target: &str| {
+        let request = axum::http::Request::builder()
+            .uri(target)
+            .header(axum::http::header::HOST, "127.0.0.1:8081")
+            .extension(crate::Peer(std::net::Ipv4Addr::LOCALHOST.into()))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = tower::ServiceExt::oneshot(crate::live(site.clone()), request).await;
+        let response = response.unwrap();
+        let status = response.status();
+        (status, page_of(response).await)
+    };
+    let mut rows = 0;
+    for (kind, target) in [("rest-global", "/?rest_route="), ("feed-global", "")] {
+        for (path, php) in php_global(kind) {
+            let (status, text) = get(&format!("{target}{path}")).await;
+            assert_eq!(status, 200, "{path}");
+            assert_eq!(more_marks(&text), php, "{kind} {path}");
+            rows += 1;
+        }
+    }
+    assert_eq!(rows, 7);
+    // The collection's two posts, each with its own link.
+    let (_, posts) = get("/?rest_route=/wp/v2/posts&include=7411,7412&orderby=include").await;
+    let marks = more_marks(&posts);
+    assert_eq!(marks.lines().count(), 2, "{marks}");
+    assert!(marks.contains("[more:7411|Alpha|http://127.0.0.1:8081/?p=7411]"));
+    assert!(marks.contains("[more:7412|Beta|http://127.0.0.1:8081/?p=7412]"));
+    // A batch prepares its requests one after the other, each as the
+    // global post of its own.
+    let rest_nonce = session_nonce(&site, &cookies, "wp_rest").await;
+    let requests = r#"{"requests":[{"method":"PUT","path":"/wp/v2/posts/7412?_fields=id,excerpt","body":{"slug":"beta"}},{"method":"PUT","path":"/wp/v2/posts/7411?_fields=id,excerpt","body":{"slug":"alpha"}}]}"#;
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/?rest_route=/batch/v1")
+        .header(axum::http::header::HOST, "127.0.0.1:8081")
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .header(axum::http::header::COOKIE, &cookies)
+        .header("x-wp-nonce", &rest_nonce)
+        .extension(crate::Peer(std::net::Ipv4Addr::LOCALHOST.into()))
+        .body(axum::body::Body::from(requests))
+        .unwrap();
+    let response = tower::ServiceExt::oneshot(crate::live(site.clone()), request).await;
+    let batch = page_of(response.unwrap()).await;
+    assert_eq!(
+        more_marks(&batch),
+        "[more:7412|Beta|http://127.0.0.1:8081/?p=7412]\n[more:7411|Alpha|http://127.0.0.1:8081/?p=7411]",
+        "{batch}"
+    );
+}
+
 /// `reference/plugins/block-assets-golden.sh`'s rows of `kind`: the path
 /// and what PHP printed there.
 fn php_block_assets(kind: &str) -> Vec<(String, String)> {

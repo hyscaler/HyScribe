@@ -9,6 +9,7 @@
 use hyscribe_model::hooks::apply_filters;
 use hyscribe_model::{OrderBy, Post, PostQuery, StatusFilter};
 use hyscribe_phpser::{Key, Value, add_query_arg, lookup};
+use hyscribe_render::global::{Global, publishing, with_post};
 use hyscribe_render::order_by;
 use hyscribe_render::post::{admin_title, get_the_guid};
 use hyscribe_render::rest::Rendering;
@@ -430,9 +431,12 @@ fn prepare(
     parent: Option<&Post>,
     rendering: &mut Rendering,
 ) -> Response {
-    let response = prepared_item(context, of, revision, parent, rendering);
     let object = || crate::posts::without_password(revision);
-    let response = crate::filters::prepared(context, of.0, "revision", response, object);
+    let response = with_post(revision.id, || {
+        let response = prepared_item(context, of, revision, parent, rendering);
+        crate::filters::prepared(context, of.0, "revision", response, object)
+    });
+    // The autosaves' filter runs after the previous global post is back.
     match parent {
         Some(_) => crate::filters::prepared(context, of.0, "autosave", response, object),
         None => response,
@@ -528,10 +532,11 @@ fn prepared_item(
     }
     if let Some(parent) = parent.filter(|_| has("preview_link")) {
         let autosave = revision.id != parent.id;
-        put(
-            "preview_link",
-            text(preview_link(context, kind, parent, autosave)),
-        );
+        // The autosaves' controller adds it once the global post is back.
+        let link = publishing(Global::default(), || {
+            preview_link(context, kind, parent, autosave)
+        });
+        put("preview_link", text(link));
     }
     let shown = params.context();
     let data: Vec<(Key, Value)> = filter_by_context(data, &properties, &shown)

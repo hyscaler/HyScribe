@@ -2838,6 +2838,24 @@ add_filter(
 		return $hyscribe_test_template() ? ' ext-more' : $more;
 	}
 );
+// While `ext_hooks` is `restglobal`: an excerpt of three words ending with
+// the ID, title and link of the post it is made for.
+add_filter(
+	'excerpt_length',
+	function ( $length ) {
+		return 'restglobal' === get_option( 'ext_hooks' ) ? 3 : $length;
+	}
+);
+add_filter(
+	'excerpt_more',
+	function ( $more ) {
+		if ( 'restglobal' !== get_option( 'ext_hooks' ) ) {
+			return $more;
+		}
+		$id = get_the_ID();
+		return ' [more:' . $id . '|' . get_post_field( 'post_title', $id ) . '|' . get_permalink() . ']';
+	}
+);
 add_filter(
 	'the_content_more_link',
 	function ( $link, $text ) use ( $hyscribe_test_template ) {

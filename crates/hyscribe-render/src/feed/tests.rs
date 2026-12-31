@@ -458,3 +458,91 @@ fn a_feed_links_itself_over_the_site_s_scheme() {
         assert_eq!(link, format!("{home}/feed/"));
     }
 }
+
+/// The filters of a feed's items run with the item's post the global one,
+/// in the loop for a post's feed and outside it for a comment's, each item
+/// with its own, and nothing stays published after.
+#[test]
+fn a_feed_item_is_the_global_post_for_its_filters() {
+    use hyscribe_model::hooks::{Dispatch, scoped};
+    use std::sync::{Arc, Mutex};
+
+    const HOOKS: [&str; 4] = ["get_the_guid", "the_title", "excerpt_more", "the_content"];
+    #[derive(Default)]
+    struct Asked(Mutex<Vec<(String, Option<u64>, bool)>>);
+    impl Dispatch for Asked {
+        fn attached(&self, hook: &str) -> bool {
+            HOOKS.contains(&hook) || hook == "excerpt_length"
+        }
+        fn filter(&self, hook: &str, value: Value, _: &[Value]) -> Value {
+            let found = crate::global::global();
+            let (post, looping) = found.map_or((None, false), |g| (g.post, g.in_the_loop));
+            self.0.lock().unwrap().push((hook.into(), post, looping));
+            match hook {
+                "excerpt_length" => Value::Int(2),
+                _ => value,
+            }
+        }
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+
+    let theme = twentytwentyfive();
+    let site = DefaultInstall {
+        home: b"http://127.0.0.1:8081".to_vec(),
+    };
+    let first = site.post(1).unwrap();
+    let second = Post {
+        id: 2,
+        guid: b"http://127.0.0.1:8081/?p=2".to_vec(),
+        ..first.clone()
+    };
+    let request = Request {
+        posts: vec![first, second],
+        ..site.request("")
+    };
+    let comments = site.comments(1);
+    let feeds: [(&str, &dyn Fn() -> Vec<u8>); 6] = [
+        ("rss2", &|| rss2(&theme, &site, &request, b"T", None, None)),
+        ("rdf", &|| rdf(&theme, &site, &request, b"T", None)),
+        ("rss092", &|| rss092(&theme, &site, &request, b"T", None)),
+        ("atom", &|| atom(&theme, &site, &request, b"T", None, None)),
+        ("rss2 comments", &|| {
+            rss2_comments(&theme, &site, &request, b"T", false, &comments, None)
+        }),
+        ("atom comments", &|| {
+            atom_comments(&theme, &site, &request, b"T", &comments, None)
+        }),
+    ];
+    for (name, feed) in feeds {
+        let asked = Arc::new(Asked::default());
+        let dispatch: Arc<dyn Dispatch> = asked.clone();
+        scoped(&dispatch, feed);
+        assert!(crate::global::global().is_none(), "{name}");
+        let seen = asked.0.lock().unwrap().clone();
+        let ran = |hook: &str| -> Vec<(Option<u64>, bool)> {
+            let named = seen.iter().filter(|(called, ..)| called == hook);
+            named.map(|(_, post, looping)| (*post, *looping)).collect()
+        };
+        if name.ends_with("comments") {
+            // Each comment's post, as `$GLOBALS['post']` is set for it.
+            let guids = ran("get_the_guid");
+            assert!(!guids.is_empty(), "{name}");
+            assert!(
+                guids.iter().all(|found| *found == (Some(1), false)),
+                "{name}"
+            );
+            continue;
+        }
+        let each = |hook: &str| {
+            let mut posts = ran(hook);
+            posts.dedup();
+            posts
+        };
+        let looped = vec![(Some(1), true), (Some(2), true)];
+        assert_eq!(each("the_title"), looped, "{name}");
+        assert_eq!(each("excerpt_more"), looped, "{name}");
+        if ["rss2", "atom"].contains(&name) {
+            assert_eq!(each("get_the_guid"), looped, "{name}");
+        }
+    }
+}

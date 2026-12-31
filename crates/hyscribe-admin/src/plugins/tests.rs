@@ -53,6 +53,27 @@ fn without_grants(page: &str) -> String {
     out + rest
 }
 
+/// PHP's page with its notices of plugins whose files are gone, which it
+/// deactivated, as HyScribe's one notice that it does not run them.
+fn unported(php: &str) -> String {
+    let open = "<div class=\"notice error\" id=\"message\"><p>The plugin <code>";
+    let gone =
+        "</code> has been deactivated due to an error: Plugin file does not exist.</p></div>";
+    let Some((before, _)) = php.split_once(gone) else {
+        return php.to_string();
+    };
+    let before = before.rsplit_once(open).unwrap().0;
+    let mut rest = php.strip_prefix(before).unwrap();
+    let mut files = Vec::new();
+    while let Some((file, after)) = rest.strip_prefix(open).and_then(|at| at.split_once(gone)) {
+        files.push(format!("<code>{file}</code>"));
+        rest = after;
+    }
+    let said = "HyScribe does not run these active plugins, as no installed extension stands in for them. They stay active for WordPress:";
+    let files = files.join(", ");
+    format!("{before}<div class=\"notice notice-warning\"><p>{said} {files}</p></div>{rest}")
+}
+
 /// With no plugin installed, the plugin folder of the PHP oracle's image
 /// and the empty list's pointer to `hyscribe plugin install` are the places
 /// the page differs.
@@ -67,7 +88,7 @@ fn plugins_are_php_s() {
         // extensions come from.
         let php = php.as_deref().map(|php| {
             assert_eq!(php.matches(NONE_AVAILABLE).count(), 1);
-            folder(php).replace(NONE_AVAILABLE, NONE_INSTALLED)
+            unported(&folder(php)).replace(NONE_AVAILABLE, NONE_INSTALLED)
         });
         let ours = plugins(role, &request, (&[], false), &Args::default()).unwrap();
         failures.extend(check(role, ours, php.as_ref()));
@@ -124,7 +145,8 @@ fn installed_plugins_are_listed_as_php_lists_them() {
             continue;
         }
         count += 1;
-        let php = folder(&hs_admin_page(&String::from_utf8(unhex(page)).unwrap()));
+        let php = String::from_utf8(unhex(page)).unwrap();
+        let php = unported(&folder(&hs_admin_page(&php)));
         let update = match variant {
             "x24revoked" => Some(Update::Revoked(REASON.into())),
             _ if variant.starts_with("x24") => Some(Update::Offer("0.2.0".into())),

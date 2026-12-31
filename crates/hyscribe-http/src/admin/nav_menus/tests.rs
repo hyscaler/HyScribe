@@ -635,3 +635,65 @@ async fn the_screen_follows_the_browser_and_the_theme() {
     assert_eq!(status, 200);
     assert!(!page.contains(formats));
 }
+
+/// Under an installed theme, whose name comes with styles read from the
+/// database, every action of the screen saves: an item, the locations in
+/// the theme's own mods, a new item, one added over Ajax and a deletion.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_menus_are_saved_under_an_installed_theme() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    super::super::saves::approved_theme(dir.path());
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    load_default_install(&db).await.unwrap();
+    let theme = "UPDATE wp_options SET option_value = 'hyscribe-theme' WHERE option_name IN ('stylesheet', 'template');";
+    let sql = format!("SELECT 1;{}{theme}", state_sql("content"));
+    run_sql(&db, sql).await.unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let writer = Writer::open(&db, Mode::Primary).await.unwrap();
+    let site = Arc::into_inner(site).unwrap().with_writer(writer);
+    let site = site.with_extensions(&dir.path().join("plugins"), &dir.path().join("themes"));
+    let site = Arc::new(site);
+    let item = "menu-item%5B-1%5D%5Bmenu-item-type%5D=custom&menu-item%5B-1%5D%5Bmenu-item-url%5D=https%3A%2F%2Fexample.test%2F&menu-item%5B-1%5D%5Bmenu-item-title%5D";
+    let column = "menu-settings-column-nonce=%nonce:add-menu_item%";
+    for (uri, form) in [
+        (
+            "/hs-admin/nav-menus?action=edit&menu=902",
+            "action=update&menu=902&menu-name=Side&update-nav-menu-nonce=%nonce:update-nav_menu%&menu-locations%5Bmenu-1%5D=902&menu-item-db-id%5B921%5D=921&menu-item-title%5B921%5D=Renamed&menu-item-type%5B921%5D=custom&menu-item-url%5B921%5D=%2Fside&menu-item-position%5B921%5D=1&menu-item-parent-id%5B921%5D=0".to_string(),
+        ),
+        (
+            "/hs-admin/nav-menus?menu=902",
+            format!("menu=902&action=add-menu-item&{column}&{item}=Added"),
+        ),
+        (
+            "/hs-admin/admin-ajax",
+            format!("action=add-menu-item&menu=902&{column}&{item}=Over+Ajax"),
+        ),
+        (
+            "/hs-admin/admin-ajax",
+            format!("action=menu-locations-save&{column}&menu-locations%5Bmenu-1%5D=902&menu-locations%5Bmenu-2%5D=901"),
+        ),
+        (
+            "/hs-admin/nav-menus?action=delete&menu=903&_wpnonce=%nonce:delete-nav_menu-903%",
+            String::new(),
+        ),
+    ] {
+        let uri = nonced(&site, &cookies, uri.to_string()).await;
+        let form = nonced(&site, &cookies, form).await;
+        let answer = super::super::saves::live(&site, &uri, &cookies, Some(form)).await;
+        assert_eq!(answer.status(), 200, "{uri}");
+    }
+    let items = site.db.posts_of_type("nav_menu_item").await.unwrap();
+    for title in ["Renamed", "Added", "Over Ajax"] {
+        let named = items.iter().filter(|item| item.title == title.as_bytes());
+        assert_eq!(named.count(), 1, "{title}");
+    }
+    let mods = site.db.option("theme_mods_hyscribe-theme").await.unwrap();
+    let mods = String::from_utf8(mods.unwrap()).unwrap();
+    let places = "s:18:\"nav_menu_locations\";a:2:{s:6:\"menu-1\";i:902;s:6:\"menu-2\";i:901;}";
+    assert!(mods.contains(places), "{mods}");
+    assert_eq!(site.db.term(903, "nav_menu").await.unwrap(), None);
+}

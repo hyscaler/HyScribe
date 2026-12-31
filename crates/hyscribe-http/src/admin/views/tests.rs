@@ -17,7 +17,7 @@ fn view(settings: bool, rules: bool) -> View {
         draft: false,
         settings,
         rules,
-        plugins: None,
+        plugins: false,
         editor: None,
         site_editor: false,
         lock: None,
@@ -48,7 +48,7 @@ async fn a_widgets_view_fails_with_its_statement() {
 async fn a_settings_view_fails_with_its_statement() {
     let writer = writer().await;
     let view = View {
-        plugins: Some(vec!["a/a.php".into()]),
+        plugins: true,
         ..view(true, true)
     };
     let ctx = context(1, SITE, SITE, Default::default());

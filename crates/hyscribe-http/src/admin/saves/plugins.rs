@@ -412,16 +412,15 @@ fn basename(file: &[u8]) -> Vec<u8> {
 }
 
 /// What a view of the Plugins screen writes after its header, as
-/// `validate_active_plugins()` does: each active plugin that `present` does
-/// not hold, or whose path climbs out of its folder, is deactivated
-/// silently, with no hook and no `recently_activated`, the others keeping
-/// their keys. Nothing is written where all are valid, or where
+/// `validate_active_plugins()` does: each active plugin whose path climbs
+/// out of its folder is deactivated silently, with no hook and no
+/// `recently_activated`, the others keeping their keys. PHP also deactivates
+/// one whose file is gone, which HyScribe cannot tell: it does not see PHP's
+/// plugins folder, so a plugin without an extension in its place stays
+/// active. Nothing is written where all are valid, or where
 /// `active_plugins` is not a list of file names, which the screen does not
 /// answer.
-pub(in crate::admin) async fn validate_active(
-    write: &mut Write<'_>,
-    present: &[String],
-) -> Result<(), Error> {
+pub(in crate::admin) async fn validate_active(write: &mut Write<'_>) -> Result<(), Error> {
     let stored = write.option_value("active_plugins").await?;
     let Some(listed) = hyscribe_admin::plugins::option_array(stored.as_deref()) else {
         return Ok(());
@@ -438,8 +437,7 @@ pub(in crate::admin) async fn validate_active(
     };
     let gone = |file: &[u8]| {
         let name = String::from_utf8_lossy(file).into_owned();
-        let valid = !hyscribe_admin::plugins::invalid_path(&name) && present.contains(&name);
-        !valid && basename(file) == file
+        hyscribe_admin::plugins::invalid_path(&name) && basename(file) == file
     };
     let kept: Vec<(Key, Value)> = listed
         .iter()

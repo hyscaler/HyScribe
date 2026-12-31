@@ -520,5 +520,9 @@ pub(super) async fn act<'w, T: Mailed>(
     Ok(answer.mailed(waited, sent))
 }
 
+/// The test theme and requests through the router, for the screens' tests.
+#[cfg(test)]
+pub(super) use widgets::tests::{approved_theme, live};
+
 #[cfg(test)]
 pub(crate) mod tests;

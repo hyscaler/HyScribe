@@ -1050,3 +1050,45 @@ fn a_plugin_s_pattern_is_found_by_name() {
     assert_eq!(plugins.pattern(b"a/x"), Some(&Value::Int(1)));
     assert_eq!(plugins.pattern(b"a"), None);
 }
+
+#[test]
+fn mods_move_only_what_the_old_name_held() {
+    use std::cell::RefCell;
+    let moved = RefCell::new(Vec::new());
+    let read = |options: &[(&str, &str)], header: &str| {
+        moved.borrow_mut().clear();
+        let stored = |name: &str| {
+            let found = options.iter().find(|(known, _)| *known == name);
+            found.map(|(_, value)| value.as_bytes().to_vec())
+        };
+        let read = mods(
+            "t",
+            stored,
+            || header.to_owned(),
+            |name| {
+                moved.borrow_mut().push(name.to_owned());
+            },
+        );
+        (read, moved.borrow().clone())
+    };
+    let old = r#"a:1:{s:1:"k";i:1;}"#;
+    let entries = vec![(Key::String(b"k".to_vec()), Value::Int(1))];
+    let named = [("current_theme", "Named"), ("mods_Named", old)];
+    let found = (Value::Array(entries.clone()), vec!["Named".to_owned()]);
+    assert_eq!(read(&named, "Header"), found);
+    let header = [("mods_Header", old)];
+    let found = (Value::Array(entries.clone()), vec!["Header".to_owned()]);
+    assert_eq!(read(&header, "Header"), found);
+    let none = [("current_theme", "Named")];
+    assert_eq!(
+        read(&none, "Header"),
+        (Value::Array(Vec::new()), Vec::new())
+    );
+    let modern = [("theme_mods_t", old), ("mods_Header", "a:0:{}")];
+    assert_eq!(read(&modern, "Header"), (Value::Array(entries), Vec::new()));
+    let plain = [("theme_mods_t", "text")];
+    assert_eq!(
+        read(&plain, "Header"),
+        (Value::Array(Vec::new()), Vec::new())
+    );
+}

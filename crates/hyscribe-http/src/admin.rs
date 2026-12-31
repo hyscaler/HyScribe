@@ -1530,6 +1530,9 @@ impl PostsSite for Admin<'_> {
     fn option(&self, name: &str) -> Option<Vec<u8>> {
         CapabilityData::option(self.reads, name)
     }
+    fn theme_mods(&self) -> Value {
+        self.reads.reads.mods(&self.site.option("stylesheet"), true)
+    }
     fn max_upload_size(&self) -> u64 {
         let configured = self.site.install.upload_max_size;
         self.site

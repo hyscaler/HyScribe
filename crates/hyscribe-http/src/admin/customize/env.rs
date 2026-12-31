@@ -14,7 +14,7 @@ use hyscribe_admin::widgets::{Customized, customized};
 use hyscribe_auth::caps::post_type_cap;
 use hyscribe_ext::CustomizeKind;
 use hyscribe_kses::{parse_url, str_replace};
-use hyscribe_phpser::{Key, Maybe, Value, maybe_unserialize};
+use hyscribe_phpser::{Key, Value};
 use hyscribe_render::attachment::upload_baseurl;
 use hyscribe_render::formatting::sanitize_title;
 use hyscribe_render::site::Site as _;
@@ -504,12 +504,7 @@ impl Env for Admin<'_> {
     }
 
     fn theme_mod(&self, name: &str) -> Option<Value> {
-        let key = format!("theme_mods_{}", PageSite::stylesheet(self));
-        let stored = PostsSite::option(self, &key)?;
-        match maybe_unserialize(&stored) {
-            Maybe::Value(mods) => mods.get_str(name).cloned(),
-            _ => None,
-        }
+        PostsSite::theme_mods(self).get_str(name).cloned()
     }
 
     fn dropdown_pages(&self, name: &str, selected: &str) -> String {

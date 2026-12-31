@@ -1911,9 +1911,8 @@ impl Theme {
     }
 
     /// The theme's mods over `site`, read once: what the request has
-    /// written holds after. None for mods that cannot be read, as those kept
-    /// under the theme's name. The mods as stored, over a site without the
-    /// preview, when `stored`. In a transaction that wrote the options they
+    /// written holds after. None on a database error. When `stored`, read
+    /// without the preview. In a transaction that wrote the options they
     /// are read again and not kept, as it may be undone.
     fn held(&self, site: &Site, reads: &Reads<'_>, stored: bool) -> Option<Mods> {
         let kept = |state: &mut State, read: Option<Mods>| {
@@ -1933,7 +1932,7 @@ impl Theme {
             return Some(mods);
         }
         let theme = (site.option("template"), site.option("stylesheet"));
-        let read = Mods::read(reads, (&theme.0, &theme.1)).ok()?;
+        let read = Mods::read(reads, (&theme.0, &theme.1));
         // A failed read looks like a theme with no mods.
         if reads.met_error() {
             return None;
@@ -1971,7 +1970,10 @@ impl Theme {
     ) -> Result<T, String> {
         let (site, handle, apart) = self.mods_apart(stored)?;
         tokio::task::block_in_place(|| {
-            let reads = Reads::new(&site, handle);
+            let mut reads = Reads::new(&site, handle);
+            if self.admin() {
+                reads.in_admin();
+            }
             let answered = match self.held(&site, &reads, apart) {
                 Some(mods) => answer(&mods, &reads),
                 None => Err(Unserved),

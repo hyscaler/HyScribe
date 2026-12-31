@@ -109,6 +109,45 @@ pub fn template_of(slug: &str) -> Option<&'static str> {
     Some(data.parent().map_or(data.slug, |parent| parent.slug))
 }
 
+/// `WP_Theme::get( 'Name' )` for an embedded theme, or the stylesheet
+/// when WordPress could not find the theme.
+pub fn name_of(slug: &str) -> String {
+    match THEMES.iter().find(|data| data.slug == slug) {
+        Some(data) => header(data.style_css(), "Theme Name"),
+        None => slug.to_owned(),
+    }
+}
+
+/// `get_theme_mods()`. Only a missing or false option falls back to the
+/// name used before 3.4. The admin moves it before the array check.
+pub fn mods(
+    stylesheet: &str,
+    option: impl Fn(&str) -> Option<Vec<u8>>,
+    header: impl FnOnce() -> String,
+    migrate: impl FnOnce(&str),
+) -> Value {
+    let read = |name: &str| {
+        option(name)
+            .as_deref()
+            .map_or(Value::Bool(false), crate::classic::unserialized)
+    };
+    let mut mods = read(&format!("theme_mods_{stylesheet}"));
+    if mods == Value::Bool(false) {
+        let name = match read("current_theme") {
+            Value::Bool(false) => header(),
+            name => String::from_utf8_lossy(&name.to_php_string()).into_owned(),
+        };
+        mods = read(&format!("mods_{name}"));
+        if mods != Value::Bool(false) {
+            migrate(&name);
+        }
+    }
+    match mods {
+        Value::Array(_) => mods,
+        _ => Value::Array(Vec::new()),
+    }
+}
+
 /// The `Theme Name` of the parent of the embedded child theme `slug`, none
 /// for a theme that is no child.
 pub fn parent_name(slug: &str) -> Option<String> {

@@ -85,7 +85,7 @@ impl Site for Attached {
     fn post(&self, id: u64) -> Option<Post> {
         let file = match id {
             9001 => "photo.jpg",
-            9002 | 9004 => "plain.jpg",
+            9002 | 9004 | 9005 => "plain.jpg",
             _ => return self.install.post(id),
         };
         Some(Post {
@@ -105,13 +105,17 @@ impl Site for Attached {
     fn post_meta(&self, post_id: u64, key: &str) -> Option<Vec<u8>> {
         match (post_id, key) {
             (9001, "_wp_attached_file") => Some(b"2024/05/photo.jpg".to_vec()),
-            (9002 | 9004, "_wp_attached_file") => Some(b"2024/05/plain.jpg".to_vec()),
+            (9002 | 9004 | 9005, "_wp_attached_file") => Some(b"2024/05/plain.jpg".to_vec()),
             // Only a width: no size to ask for.
             (9004, "_wp_attachment_metadata") => {
                 Some(encode(&array(vec![("width", Value::Int(1200))])))
             }
+            (9005, "_wp_attachment_metadata") => Some(encode(&array(vec![
+                ("width", Value::Null),
+                ("height", Value::Null),
+            ]))),
             (9001, "_wp_attachment_metadata") => Some(photo_metadata()),
-            (9001 | 9002 | 9004, _) => None,
+            (9001 | 9002 | 9004 | 9005, _) => None,
             _ => self.install.post_meta(post_id, key),
         }
     }
@@ -140,6 +144,47 @@ fn user_styles(mode: &str) -> String {
         _ => "",
     };
     format!(r#"{{"version":3,"isGlobalStylesUserThemeJSON":true,"settings":{{{settings}}}}}"#)
+}
+
+#[test]
+fn null_dimensions_use_the_lightbox_default() {
+    let theme = twentytwentyfive_with(user_styles("block").as_bytes(), &[]);
+    let site = Attached::new();
+    let request = Request::default();
+    let mut renderer = Renderer::new(&theme, &site, &request);
+    renderer.render(
+        br#"<!-- wp:image {"id":9005} --><figure><img src="x"></figure><!-- /wp:image -->"#,
+    );
+    let state = Value::Array(renderer.assets.state.clone());
+    let metadata = state.get_path(&["core/image", "metadata"]).unwrap();
+    let images = metadata.as_array().unwrap();
+    assert_eq!(images.len(), 1);
+    for side in ["targetWidth", "targetHeight"] {
+        assert_eq!(images[0].1.get_str(side), Some(&text("none")));
+    }
+}
+
+#[test]
+fn zero_dimensions_are_kept_but_request_the_large_srcset() {
+    let theme = twentytwentyfive_with(user_styles("block").as_bytes(), &[]);
+    let site = Attached::new();
+    let request = Request::default();
+    let html = br#"<!-- wp:image {"id":9005} --><figure><img src="x"></figure><!-- /wp:image -->"#;
+    for (width, height) in [(0, 800), (1200, 0)] {
+        let (width, height) = (Value::Int(width), Value::Int(height));
+        let meta = array(vec![("width", width.clone()), ("height", height.clone())]);
+        let mut renderer = Renderer::new(&theme, &site, &request);
+        let filters = [("wp_get_attachment_metadata", meta)];
+        let (_, fired) = hyscribe_testkit::hooks::recorded(&filters, || renderer.render(html));
+        let hook = "wp_get_attachment_image_src";
+        let (_, _, args) = fired.iter().find(|item| item.0 == hook).unwrap();
+        assert_eq!(args, &[Value::Int(9005), text("large"), Value::Bool(false)]);
+        let state = Value::Array(renderer.assets.state.clone());
+        let metadata = state.get_path(&["core/image", "metadata"]).unwrap();
+        let image = &metadata.as_array().unwrap()[0].1;
+        assert_eq!(image.get_str("targetWidth"), Some(&width));
+        assert_eq!(image.get_str("targetHeight"), Some(&height));
+    }
 }
 
 /// The ids `uniqid()` gave, numbered in the order they first appear in

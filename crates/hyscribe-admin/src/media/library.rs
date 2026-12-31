@@ -589,21 +589,51 @@ fn view_switch(mode: &str, uri: &str) -> String {
     )
 }
 
-/// `media_states()`: the custom logo's, as the screen's theme mods give it.
-fn media_states(site: &dyn MediaSite, post: &Post) -> String {
-    let stylesheet = crate::text(&site.option("stylesheet").unwrap_or_default());
-    let mods = site
-        .option(&format!("theme_mods_{stylesheet}"))
-        .unwrap_or_default();
-    let logo = match maybe_unserialize(&mods) {
-        Maybe::Value(mods) => mods.get_str("custom_logo").map_or(0, Value::to_int),
-        _ => 0,
-    };
-    if logo == post.id as i64 {
-        " &mdash; <span class='post-state'>Logo</span>".into()
-    } else {
-        String::new()
+/// `get_media_states()` for the library list and grid.
+pub fn get_media_states(site: &dyn MediaSite, post: &Post) -> Vec<String> {
+    let id = post.id.cast_signed();
+    let mut states: Vec<String> = Vec::new();
+    let icon = site.option("site_icon").unwrap_or_default();
+    if Value::String(icon).to_int() == id {
+        states.push("Site Icon".into());
     }
+    // `_override_custom_logo_theme_mod()` puts the `site_logo` option before the mod.
+    let logo = match site.option("site_logo") {
+        Some(logo) => Value::String(logo).to_int(),
+        None => site
+            .theme_mods()
+            .get_str("custom_logo")
+            .map_or(0, Value::to_int),
+    };
+    if logo == id {
+        states.push("Logo".into());
+    }
+    let hook = "display_media_states";
+    if hyscribe_model::hooks::has_filter(hook) {
+        let filtered = hyscribe_model::hooks::apply_filters(
+            hook,
+            states.clone(),
+            &[&crate::posts::hook_post(post)],
+        );
+        if filtered.len() <= 64 && filtered.iter().all(|label| label.len() <= 1024) {
+            return filtered;
+        }
+    }
+    states
+}
+
+/// `_media_states()` keeps the separator inside the preceding span.
+fn media_states(site: &dyn MediaSite, post: &Post) -> String {
+    let states = get_media_states(site, post);
+    if states.is_empty() {
+        return String::new();
+    }
+    let labels: Vec<_> = states
+        .iter()
+        .map(|state| esc_html(state.as_bytes()))
+        .collect();
+    let labels = labels.join(", </span><span class='post-state'>");
+    format!(" &mdash; <span class='post-state'>{labels}</span>")
 }
 
 /// `column_title()`: the thumbnail and title, linked to the editor, and

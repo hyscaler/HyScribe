@@ -4018,9 +4018,9 @@ async fn mods_are_refused_where_they_cannot_be_read() {
         assert_eq!(Value::Array(lock(&written).clone()), kept);
         let theme = Theme::default();
         theme.read_from(&legacy);
-        assert_eq!(theme.answer(&get), Err(UNSERVED.into()));
+        assert_eq!(theme.answer(&get), Ok(Value::Bool(false)));
         let mods = ThemeCall::Get("get_theme_mods".into(), Vec::new());
-        assert_eq!(theme.answer(&mods), Err(UNSERVED.into()));
+        assert_eq!(theme.answer(&mods), Ok(Value::Array(Vec::new())));
         let unwritten: ModsWriter<'_> = &|_, _, _| panic!("nothing is written");
         let last = ThemeCall::RemoveMod("a".into());
         for site in [&named, &nameless] {
@@ -4062,8 +4062,7 @@ async fn mods_are_refused_where_they_cannot_be_read() {
 }
 
 /// `body_class()` shows a custom background the theme changed: the first
-/// default color it gave is the one compared, and mods that cannot be read
-/// leave it not served.
+/// default color it gave is the one compared. A scalar option gives no mods.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_changed_background_is_a_body_class_of_the_page() {
     let fixture = hyscribe_testkit::fixture_database();
@@ -4100,7 +4099,7 @@ async fn a_changed_background_is_a_body_class_of_the_page() {
         let plain = Theme::default();
         plain.begin((&tinted, &request), &hello_files(), (&untitled(), None));
         assert!(!has(plain.answer(&body)));
-        assert_eq!(classes(&legacy, &["d1e4dd"]), Err(UNSERVED.into()));
+        assert!(!has(classes(&legacy, &["d1e4dd"])));
         // Without arguments the default color is none.
         let bare = Theme::default();
         let support = ThemeCall::AddSupport("custom-background".into(), Vec::new());
@@ -5730,8 +5729,7 @@ async fn twenty_twenty_one_s_custom_background_prints_as_php() {
 }
 
 /// The head's background style: a theme's own `wp-head-callback` prints none
-/// of core's, and mods that cannot be read or a default that is a pattern
-/// the theme's URIs cannot fill leave the page not served.
+/// of core's. A pattern the theme's URIs cannot fill leaves the page unserved.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_head_s_background_style_is_served_as_far_as_ported() {
     let fixture = hyscribe_testkit::fixture_database();
@@ -5776,7 +5774,7 @@ async fn the_head_s_background_style_is_served_as_far_as_ported() {
         assert!(!printed(head(&tinted, own)));
         let core = vec![("wp-head-callback", text("_custom_background_cb"))];
         assert!(printed(head(&tinted, core)));
-        assert_eq!(head(&legacy, plain.clone()), Err(UNSERVED.into()));
+        assert!(!printed(head(&legacy, plain.clone())));
         // A color that would open a tag, which the preview refuses as well.
         assert_eq!(head(&opened, plain.clone()), Err(UNSERVED.into()));
         let theme = Theme::default();
@@ -10745,12 +10743,10 @@ fn default_headers_are_one_bounded_list() {
     assert_eq!(lock(&theme.0).default_headers.len(), MOST_DEFAULT_HEADERS);
 }
 
-/// A header's text color is not served where the theme's mods cannot be
-/// read.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_header_s_mods_that_cannot_be_read_are_not_served() {
+async fn a_header_reads_its_color_from_named_mods() {
     let fixture = hyscribe_testkit::fixture_database();
-    let legacy = "current_theme=Hello&mods_Hello=x&template=t&stylesheet=t";
+    let legacy = "current_theme=Hello&mods_Hello=a%3A1%3A%7Bs%3A16%3A%22header_textcolor%22%3Bs%3A6%3A%22abcdef%22%3B%7D&template=t&stylesheet=t";
     let legacy = site_on(&fixture, legacy).await;
     let plain = site_on(&fixture, "template=t&stylesheet=t").await;
     let (request, _, _) = page_of(&plain, "/").await.unwrap();
@@ -10764,7 +10760,7 @@ async fn a_header_s_mods_that_cannot_be_read_are_not_served() {
             theme.answer(&get("get_header_textcolor", &[]))
         };
         assert_eq!(color(&plain), Ok(text("123456")));
-        assert_eq!(color(&legacy), Err(UNSERVED.into()));
+        assert_eq!(color(&legacy), Ok(text("abcdef")));
     });
 }
 

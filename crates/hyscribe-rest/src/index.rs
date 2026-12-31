@@ -238,8 +238,7 @@ fn index(context: &Context, params: &Params) -> Result<Response, RestError> {
         // (`_override_custom_logo_theme_mod()`).
         let logo = context.option("site_logo").map_or_else(
             || {
-                let mods = format!("theme_mods_{stylesheet}");
-                let logo = crate::navigation::option_entry(context, &mods, "custom_logo");
+                let logo = context.theme_mod(&stylesheet, "custom_logo");
                 logo.filter(|logo| *logo != Value::Null)
                     .unwrap_or(Value::Int(0))
             },

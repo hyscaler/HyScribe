@@ -5,6 +5,73 @@ use crate::admin_bar::Browser;
 use crate::media::NewArgs;
 use crate::tests::{MEDIA_QUERIES, Role, SITE};
 
+#[test]
+fn the_site_icon_precedes_the_logo_in_the_title() {
+    let post = Post {
+        id: 1692,
+        password: b"private".to_vec(),
+        ..Post::default()
+    };
+    let site = Role("m4both:administrator");
+    let icon = "<span class='post-state'>Site Icon, </span>";
+    let logo = "<span class='post-state'>Logo</span>";
+    assert_eq!(media_states(&site, &post), format!(" &mdash; {icon}{logo}"));
+    let icon_only = Role("s1icon:administrator");
+    let other = Post {
+        id: 5,
+        ..Post::default()
+    };
+    assert_eq!(
+        media_states(&icon_only, &other),
+        " &mdash; <span class='post-state'>Site Icon</span>"
+    );
+    assert!(media_states(&site, &other).is_empty());
+    // A stored Site Logo answers for the theme's own logo.
+    let logo = Role("m4sitelogo:administrator");
+    let site_logo = Post {
+        id: 77,
+        ..Post::default()
+    };
+    assert_eq!(
+        media_states(&logo, &site_logo),
+        " &mdash; <span class='post-state'>Logo</span>"
+    );
+    assert!(media_states(&logo, &post).is_empty());
+    let states = |names: &[&str]| {
+        let values = names
+            .iter()
+            .map(|name| Value::String(name.as_bytes().to_vec()));
+        Value::Array((0..).map(Key::Int).zip(values).collect())
+    };
+    let hook = "display_media_states";
+    let (html, fired) = hyscribe_testkit::hooks::recorded(&[(hook, states(&["<Chosen>"]))], || {
+        media_states(&site, &post)
+    });
+    assert_eq!(
+        html,
+        " &mdash; <span class='post-state'>&lt;Chosen&gt;</span>"
+    );
+    let (_, initial, args) = fired.iter().find(|item| item.0 == hook).unwrap();
+    assert_eq!(initial, &states(&["Site Icon", "Logo"]));
+    assert_eq!(args, &[crate::posts::hook_post(&post)]);
+    for (count, label, accepted) in [
+        (64, "s".repeat(1024), true),
+        (65, "s".into(), false),
+        (1, "s".repeat(1025), false),
+        (1, "é".repeat(512), true),
+        (1, "é".repeat(512) + "x", false),
+    ] {
+        let answer = states(&vec![label.as_str(); count]);
+        let (got, _) =
+            hyscribe_testkit::hooks::recorded(&[(hook, answer)], || get_media_states(&site, &post));
+        if accepted {
+            assert_eq!(got, vec![label; count]);
+        } else {
+            assert_eq!(got, ["Site Icon", "Logo"]);
+        }
+    }
+}
+
 /// `upload.php` for `query` as `role` sees it.
 fn answer(role: &'static str, query: &str) -> Option<Answer> {
     let uri = format!("/hs-admin/upload?{query}");

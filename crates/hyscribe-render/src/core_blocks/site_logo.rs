@@ -7,7 +7,7 @@
 use hyscribe_html::{Attribute, TagProcessor};
 use hyscribe_kses::{esc_html, esc_url};
 use hyscribe_model::hooks::apply_filters;
-use hyscribe_phpser::{Maybe, Value, is_empty_string, maybe_unserialize};
+use hyscribe_phpser::{Value, is_empty_string};
 
 use super::{Block, Context};
 use crate::attachment::{ImageOptions, attachment_is_image, wp_get_attachment_image};
@@ -158,12 +158,10 @@ fn logo_id(site: &dyn Site, stylesheet: &str) -> Value {
     if let Some(logo) = site.option("site_logo") {
         return Value::String(logo);
     }
-    let name = format!("theme_mods_{stylesheet}");
-    let mods = site.option(&name).unwrap_or_default();
-    match maybe_unserialize(&mods) {
-        Maybe::Value(mods) => mods.get_str("custom_logo").cloned().unwrap_or(Value::Null),
-        _ => Value::Null,
-    }
+    site.theme_mods(stylesheet)
+        .get_str("custom_logo")
+        .cloned()
+        .unwrap_or(Value::Null)
 }
 
 /// `preg_replace( '#<a.*?>(.*?)</a>#i', '\1', $logo )` for the logo's own

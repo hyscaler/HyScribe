@@ -10,8 +10,9 @@ use std::time::Duration;
 use hyscribe_fetch::{Args, Kind};
 use hyscribe_phpser::{Value, decode};
 use hyscribe_render::outbound::{Get, NOT_ALLOWED, Redirects, Response};
+use hyscribe_render::site::Site as _;
 use hyscribe_write::options::{Meta, expire_site_transient, set_site_transient, update_metadata};
-use hyscribe_write::posts::{Context, PostArgs, custom_css_post_lookup, wp_insert_post};
+use hyscribe_write::posts::{Context, PostArgs, custom_css_lookup, wp_insert_post};
 
 use crate::Site;
 use crate::reads::Reads;
@@ -118,7 +119,8 @@ pub(crate) fn write(site: &Site, reads: &Reads<'_>, write: Write<'_>) {
                     inserted.map(|_| ()).map_err(|_| ())
                 }
                 Write::CustomCss(stylesheet, name) => {
-                    let looked = custom_css_post_lookup(&mut tx, stylesheet, name).await;
+                    let looked =
+                        custom_css_lookup(&mut tx, stylesheet, name, reads.is_admin()).await;
                     looked.map(|_| ()).map_err(drop)
                 }
             };

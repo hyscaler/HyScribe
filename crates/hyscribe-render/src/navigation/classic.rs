@@ -8,7 +8,7 @@
 //! of the page asked for (`context`).
 
 use hyscribe_model::{OrderBy, Post, PostQuery, Term, TermFilter};
-use hyscribe_phpser::{Key, Maybe, Value, maybe_unserialize, stripslashes};
+use hyscribe_phpser::{Key, Value, stripslashes};
 
 use crate::blocks::{Block, MAX_BLOCK_DEPTH, serialize_blocks};
 use crate::query_loop::query_limit;
@@ -99,7 +99,7 @@ fn primary_location(site: &dyn Site, menus: &[Term]) -> Option<Term> {
 /// `wp_get_nav_menu_object()` of the menu the theme's `nav_menu_locations`
 /// assigns to `location`.
 pub(crate) fn located_menu(site: &dyn Site, menus: &[Term], location: &str) -> Option<Term> {
-    let mods = theme_mods(site)?;
+    let mods = theme_mods(site);
     let locations = mods.get_str("nav_menu_locations")?;
     menu_object(menus, locations.get_str(location)?)
 }
@@ -108,9 +108,7 @@ pub(crate) fn located_menu(site: &dyn Site, menus: &[Term], location: &str) -> O
 /// not `empty()`, as `has_nav_menu()` asks.
 pub(crate) fn has_location(site: &dyn Site, location: &[u8]) -> bool {
     let mods = theme_mods(site);
-    let locations = mods
-        .as_ref()
-        .and_then(|mods| mods.get_str("nav_menu_locations"));
+    let locations = mods.get_str("nav_menu_locations");
     let menu = locations.and_then(|all| all.get(&Key::from_php_string(location.to_vec())));
     menu.is_some_and(|menu| !menu.is_empty())
 }
@@ -145,17 +143,9 @@ pub(crate) fn menu_object(menus: &[Term], menu: &Value) -> Option<Term> {
 
 /// `get_theme_mods()`: the current theme's option, or the deprecated one
 /// named for the theme.
-fn theme_mods(site: &dyn Site) -> Option<Value> {
-    let option = |name: &[u8]| site.option(&String::from_utf8_lossy(name));
+fn theme_mods(site: &dyn Site) -> Value {
     let stylesheet = site.option("stylesheet").unwrap_or_default();
-    let mods = option(&[b"theme_mods_", &stylesheet[..]].concat()).or_else(|| {
-        let theme = site.option("current_theme")?;
-        option(&[b"mods_", &theme[..]].concat())
-    })?;
-    match maybe_unserialize(&mods) {
-        Maybe::Value(value) => Some(value),
-        _ => None,
-    }
+    site.theme_mods(&String::from_utf8_lossy(&stylesheet))
 }
 
 /// `WP_Classic_To_Block_Menu_Converter::convert()` of `menu`: its blocks,

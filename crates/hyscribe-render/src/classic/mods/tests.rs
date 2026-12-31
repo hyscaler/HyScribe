@@ -59,11 +59,25 @@ fn array(pairs: &[(&str, Value)]) -> Value {
 /// The mods `stored` read, as `theme_mods_t`.
 fn with_mods(stored: &'static [u8]) -> Mods {
     let site = site(&[("theme_mods_t", stored), ("siteurl", b"http://s.test")]);
-    Mods::read(&site, ("p", "t")).unwrap()
+    Mods::read(&site, ("p", "t"))
+}
+
+#[test]
+fn a_modern_option_never_looks_up_the_old_name() {
+    let mods = crate::theme::mods(
+        "t",
+        |name| {
+            assert_eq!(name, "theme_mods_t");
+            Some(b"a:0:{}".to_vec())
+        },
+        || panic!("the theme header was read"),
+        |_| panic!("the modern option was migrated"),
+    );
+    assert_eq!(mods, Value::Array(Vec::new()));
 }
 
 /// `get_theme_mods()`: an option that is not an array reads as none, and
-/// mods kept under the theme's name are not ported.
+/// the theme's name is used only when the modern option is false.
 #[test]
 fn mods_are_read_as_php_reads_them() {
     assert_eq!(with_mods(b"s:1:\"x\";").entries(), &[][..]);
@@ -73,15 +87,26 @@ fn mods_are_read_as_php_reads_them() {
     assert_eq!(with_mods(b"a:1:{i:0;}").entries(), &[][..]);
     assert_eq!(with_mods(b"a:1:{s:1:\"a\";i:1;}").entries().len(), 1);
     let none = site(&[("current_theme", b"T")]);
-    assert_eq!(Mods::read(&none, ("p", "t")).unwrap().entries(), &[][..]);
-    let legacy = site(&[("current_theme", b"T"), ("mods_T", b"a:0:{}")]);
-    assert_eq!(Mods::read(&legacy, ("p", "t")), Err(Unserved));
+    assert_eq!(Mods::read(&none, ("p", "t")).entries(), &[][..]);
+    let old = b"a:1:{s:1:\"a\";i:7;}";
+    let legacy = site(&[("current_theme", b"T"), ("mods_T", old)]);
+    let expected = [(Key::String(b"a".to_vec()), Value::Int(7))];
+    assert_eq!(Mods::read(&legacy, ("p", "t")).entries(), &expected);
+    let header = site(&[("mods_Twenty Twenty-Five", old)]);
+    assert_eq!(
+        header.theme_mods("twentytwentyfive").as_array().unwrap(),
+        expected
+    );
+    let missing = site(&[("mods_t", old), ("theme_mods_t", b"b:0;")]);
+    assert_eq!(missing.theme_mods("t").as_array().unwrap(), expected);
+    let current = site(&[("mods_t", old), ("theme_mods_t", b"N;")]);
+    assert_eq!(current.theme_mods("t"), Value::Array(Vec::new()));
     let kept = site(&[
         ("theme_mods_t", b"a:0:{}"),
-        ("mods_T", b"a:0:{}"),
+        ("mods_T", old),
         ("current_theme", b"T"),
     ]);
-    assert!(Mods::read(&kept, ("p", "t")).is_ok());
+    assert!(Mods::read(&kept, ("p", "t")).entries().is_empty());
     let mut mods = with_mods(b"a:0:{}");
     mods.written(vec![(Key::Int(1), Value::Int(2))]);
     assert_eq!(mods.entries(), &[(Key::Int(1), Value::Int(2))][..]);

@@ -96,6 +96,16 @@ pub trait Site {
     /// `get_option( $name )` as stored, `None` when the option is missing.
     fn option(&self, name: &str) -> Option<Vec<u8>>;
 
+    /// `get_theme_mods()` for the active stylesheet.
+    fn theme_mods(&self, stylesheet: &str) -> Value {
+        crate::theme::mods(
+            stylesheet,
+            |name| self.option(name),
+            || crate::theme::name_of(stylesheet),
+            |_| {},
+        )
+    }
+
     /// `home_url()`: the `home` option, or what `WP_HOME` sets.
     fn home_url(&self) -> Vec<u8>;
 

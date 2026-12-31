@@ -9,6 +9,34 @@ fn text(s: &str) -> Value {
 }
 
 #[test]
+fn shortcode_markup_is_bounded() {
+    for size in [65_536, 65_537] {
+        let output = Value::String(vec![b'x'; size]);
+        let hook = "wp_video_shortcode_override";
+        let (got, _) = recorded(&[(hook, output.clone())], || {
+            ().media_shortcode_override("video", &[], b"", 1)
+        });
+        assert_eq!(got, if size == 65_536 { output } else { text("") });
+    }
+}
+
+#[test]
+fn the_other_shortcode_overrides_use_php_empty() {
+    for answer in [text("0"), Value::Bool(false), Value::Array(Vec::new())] {
+        let filters = [
+            ("post_gallery", answer.clone()),
+            ("post_playlist", answer.clone()),
+            ("img_caption_shortcode", answer),
+        ];
+        recorded(&filters, || {
+            assert_eq!(().post_gallery(&[], 1), b"");
+            assert_eq!(().post_playlist(&[], 1), b"");
+            assert_eq!(().img_caption_shortcode(&[], b""), b"");
+        });
+    }
+}
+
+#[test]
 fn the_filters_whose_values_cross_reach_the_extensions() {
     let hooks = ();
     let size = Size {
@@ -73,7 +101,9 @@ fn the_filters_whose_values_cross_reach_the_extensions() {
                 .to_string()
                 .into_bytes(),
             hooks.gallery_style(b"s".to_vec()),
-            hooks.media_shortcode_override("audio", &attr, b"c", 1),
+            hooks
+                .media_shortcode_override("audio", &attr, b"c", 1)
+                .to_php_string(),
             hooks
                 .media_extensions("video", vec!["mp4".into()])
                 .concat()

@@ -29,7 +29,7 @@ mod upload_new;
 pub use attachment::{AttachmentArgs, AttachmentSite, attachment_edit, human_readable_duration};
 pub use fetch_item::{Item, media_item};
 pub use image::site_icon_url;
-pub use library::{LibraryArgs, library_mode, upload};
+pub use library::{LibraryArgs, get_media_states, library_mode, upload};
 pub use query::{attachments_query, posts_per_page};
 pub use upload_new::{NewArgs, media_new};
 

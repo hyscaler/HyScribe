@@ -19,7 +19,7 @@ use hyscribe_write::posts::Context;
 use hyscribe_write::terms::TermError;
 use hyscribe_write::themes::{nav_menu_locations, set_nav_menu_locations};
 
-use super::{Acting, Ajax, Handler, Mailed, Saving, posts, terms, text};
+use super::{Acting, Ajax, Handler, Mailed, Saving, posts, read, terms, text};
 
 /// What an action of the screen leads to.
 #[derive(Debug)]
@@ -56,7 +56,7 @@ impl<'a, 'w> Menus<'a, 'w> {
         let ctx = posts::context(asked, site, (&caps, "nav_menu_item"));
         let stylesheet = text(&get_option(write, "stylesheet").await?.to_php_string());
         // An installed theme's name comes with its styles, read here.
-        let theme = (stylesheet, super::read(|| site.theme_name()));
+        let theme = (stylesheet, read(|| site.theme_name()));
         Ok(Menus { write, ctx, theme })
     }
 

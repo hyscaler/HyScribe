@@ -321,6 +321,10 @@ impl hyscribe_rest::Site for Rest<'_> {
         CapabilityData::option(&self.reads, name)
     }
 
+    fn theme_mods(&self, stylesheet: &str) -> Value {
+        self.reads.reads.theme_mods(stylesheet)
+    }
+
     fn packaged_themes(&self) -> Vec<hyscribe_rest::PackagedTheme> {
         let installed = self.site.installed_themes().into_iter();
         let themes = installed.map(|theme| hyscribe_rest::PackagedTheme {

@@ -6994,6 +6994,22 @@ pub(crate) fn saves_changed() {
     }
 }
 
+/// The REST index names the custom logo of the active theme's mods.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_rest_index_reads_the_logo_from_the_theme_mods() {
+    let mut site = oracle_site().await;
+    let mods = b"a:1:{s:11:\"custom_logo\";i:7;}".to_vec();
+    let options = Arc::make_mut(&mut Arc::get_mut(&mut site).unwrap().options);
+    options.insert("theme_mods_twentytwentyfive".into(), mods);
+    let reply = request(&site, "GET", "/?rest_route=/&_fields=site_logo").await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(
+        reply.body.starts_with(r#"{"site_logo":7,"#),
+        "{}",
+        reply.body
+    );
+}
+
 /// The queries a page waits on beside its main query, which a list's meta
 /// and terms read at once keep from growing with the list.
 #[tokio::test(flavor = "multi_thread")]

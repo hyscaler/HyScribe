@@ -364,25 +364,6 @@ fn edit_user_link(admin: &Admin, id: u64) -> String {
     }
 }
 
-/// `get_media_states()` of a theme without custom headers or backgrounds.
-fn media_states(admin: &Admin, post: &Post) -> Vec<&'static str> {
-    let option = |name: &str| PostsSite::option(admin, name).unwrap_or_default();
-    let id = post.id.cast_signed();
-    let mut states = Vec::new();
-    if Value::String(option("site_icon")).to_int() == id {
-        states.push("Site Icon");
-    }
-    let stylesheet = String::from_utf8_lossy(&option("stylesheet")).into_owned();
-    let logo = match maybe_unserialize(&option(&format!("theme_mods_{stylesheet}"))) {
-        Maybe::Value(mods) => mods.get_str("custom_logo").map_or(0, Value::to_int),
-        _ => 0,
-    };
-    if logo == id {
-        states.push("Logo");
-    }
-    hyscribe_model::hooks::apply_filters("display_media_states", states, &[post])
-}
-
 /// The size in bytes of the attachment's metadata, else of its file when
 /// it can be read; 0 for a file that cannot be, outside the uploads folder
 /// or without them.
@@ -548,7 +529,7 @@ pub(super) fn prepared_for_js(admin: &Admin, post: &Post, names: &[&str]) -> Val
         Key::String(b"compat".to_vec()),
         object(vec![("item", text("")), ("meta", text(""))]),
     ));
-    let states = media_states(admin, post);
+    let states = hyscribe_admin::media::get_media_states(admin, post);
     if !states.is_empty() {
         data.push((
             Key::String(b"mediaStates".to_vec()),

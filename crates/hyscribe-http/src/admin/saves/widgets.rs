@@ -43,7 +43,8 @@ pub(in crate::admin) async fn retrieve(
         .map(|sidebar| Key::from_php_string(sidebar.id))
         .collect();
     let stylesheet = text(&get_option(write, "stylesheet").await?.to_php_string());
-    hyscribe_write::widgets::retrieve(write, &stylesheet, registered).await
+    let name = read(|| site.theme_name());
+    hyscribe_write::widgets::retrieve(write, (&stylesheet, &name), registered).await
 }
 
 /// `$_POST[ $name ]` as text, empty when not set.

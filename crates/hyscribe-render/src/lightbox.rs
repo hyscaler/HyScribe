@@ -192,17 +192,20 @@ impl Renderer<'_> {
                 .and_then(|_| attachment::attachment_url(site, id))
                 .map_or(Value::Bool(false), Value::String);
             let meta = attachment::metadata(site, id).unwrap_or_default();
-            let given = |name: &str| meta.get_str(name).cloned().unwrap_or(text(""));
+            let given = |name: &str| meta.get_str(name).filter(|value| **value != Value::Null);
             let (width, height) = (given("width"), given("height"));
-            let size = if !width.is_empty() && !height.is_empty() {
-                Size::from_sides(&width, &height)
+            let size = if let (Some(width), Some(height)) = (width, height)
+                && !width.is_empty()
+                && !height.is_empty()
+            {
+                Size::from_sides(width, height)
             } else {
                 Size::Named("large")
             };
             srcset = attachment::srcset_of(site, id, size)
                 .map_or(Value::Bool(false), |set| Value::String(set.into_bytes()));
-            img_width = meta.get_str("width").cloned().unwrap_or_else(none);
-            img_height = meta.get_str("height").cloned().unwrap_or_else(none);
+            img_width = width.cloned().unwrap_or_else(none);
+            img_height = height.cloned().unwrap_or_else(none);
         }
         // Without a figure the seek fails and the image's own are read.
         tags.seek(b"figure");

@@ -65,6 +65,15 @@ pub trait PostsSite: PageSite {
     fn clock(&self) -> (Zone, i64);
     /// `get_option( $name )`, as stored.
     fn option(&self, name: &str) -> Option<Vec<u8>>;
+    /// `get_theme_mods()` of the active theme.
+    fn theme_mods(&self) -> Value {
+        hyscribe_render::theme::mods(
+            &self.stylesheet(),
+            |name| self.option(name),
+            || self.active_theme().name(),
+            |_| {},
+        )
+    }
     /// `wp_max_upload_size()`: `UPLOAD_MAX_SIZE`, in bytes.
     fn max_upload_size(&self) -> u64;
     /// The sizes the theme and the extensions add with `add_image_size()`.

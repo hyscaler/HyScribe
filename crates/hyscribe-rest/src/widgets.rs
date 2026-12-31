@@ -276,8 +276,7 @@ fn retrieved(context: &Context) -> Option<Vec<(Key, Value)>> {
 /// stored that way already.
 fn kept_inactive(context: &Context, registered: &[Registered]) -> Option<Vec<(Key, Value)>> {
     let stylesheet = context.option("stylesheet").unwrap_or_default();
-    let mods = format!("theme_mods_{}", String::from_utf8_lossy(&stylesheet));
-    let old = crate::navigation::option_entry(context, &mods, "sidebars_widgets");
+    let old = context.theme_mod(&String::from_utf8_lossy(&stylesheet), "sidebars_widgets");
     if old.is_some_and(|old| matches!(old, Value::Array(_))) {
         return None;
     }

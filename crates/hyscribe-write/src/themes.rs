@@ -17,10 +17,11 @@ use crate::{Error, now};
 
 /// `$wp_theme_features`' counterpart for widgets: the base of each core
 /// widget, in the order `wp_widgets_init()` registers them.
-const WIDGET_BASES: [&str; 18] = [
+const WIDGET_BASES: [&str; 19] = [
     "pages",
     "calendar",
     "archives",
+    "links",
     "media_audio",
     "media_image",
     "media_gallery",
@@ -52,12 +53,13 @@ pub(crate) fn text(value: &[u8]) -> String {
 }
 
 /// `get_theme_mods()` of the active theme `stylesheet` (named `name`): the
-/// theme's option, which moves from its deprecated place only in an old
-/// site, not ported. `None` when the option is not an array.
+/// admin moves an old option after reading it. `None` protects a malformed
+/// modern option from writes that would replace it with an empty array.
 pub(crate) async fn theme_mods_lookup(
     write: &mut Write<'_>,
     stylesheet: &str,
     name: &str,
+    admin: bool,
 ) -> Result<Option<Vec<(Key, Value)>>, Error> {
     match get_option(write, &mods_option(stylesheet)).await? {
         Value::Array(mods) => Ok(Some(mods)),
@@ -68,23 +70,42 @@ pub(crate) async fn theme_mods_lookup(
                 current => current.to_php_string(),
             };
             let legacy = format!("mods_{}", text(&current));
-            if write.option_value(&legacy).await?.is_some() {
-                return Err(Error::Unported("theme mods kept under the theme's name"));
+            let mods = get_option(write, &legacy).await?;
+            if admin && mods != Value::Bool(false) {
+                update_option(write, &mods_option(stylesheet), &mods, None).await?;
+                delete_option(write, &legacy).await?;
             }
-            Ok(Some(Vec::new()))
+            Ok(Some(match mods {
+                Value::Array(entries) => entries,
+                _ => Vec::new(),
+            }))
         }
         _ => Ok(None),
     }
 }
 
-async fn theme_mods(
+/// `get_theme_mods()` in the admin, moving a named option when present.
+pub async fn theme_mods(
     write: &mut Write<'_>,
     stylesheet: &str,
     name: &str,
 ) -> Result<Vec<(Key, Value)>, Error> {
-    Ok(theme_mods_lookup(write, stylesheet, name)
+    Ok(theme_mods_lookup(write, stylesheet, name, true)
         .await?
         .unwrap_or_default())
+}
+
+/// PHP's `(array)` cast keeps even a missing option's `false` at key 0.
+fn array_cast(value: Value) -> Vec<(Key, Value)> {
+    match value {
+        Value::Array(entries)
+        | Value::Object {
+            properties: entries,
+            ..
+        } => entries,
+        Value::Null => Vec::new(),
+        value => vec![(Key::Int(0), value)],
+    }
 }
 
 /// The value of `name` in `entries`.
@@ -268,12 +289,11 @@ pub async fn switch_theme(
     update_option(write, "current_theme", &text_value(name), None).await?;
     // Migrates from the old `mods_{name}` option to `theme_mods_{slug}`.
     if get_option(write, &mods_option(stylesheet)).await? == Value::Bool(false) {
-        if write.option_value(&format!("mods_{name}")).await?.is_some() {
-            return Err(Error::Unported("theme mods kept under the theme's name"));
-        }
-        let mut defaults = vec![(Key::Int(0), Value::Bool(false))];
-        if !locations.is_empty() {
-            defaults.push((key("nav_menu_locations"), locations));
+        let legacy = get_option(write, &format!("mods_{name}")).await?;
+        let mut defaults = array_cast(legacy);
+        let own = entry(&defaults, "nav_menu_locations");
+        if !locations.is_empty() && own.is_none_or(Value::is_empty) {
+            set(&mut defaults, key("nav_menu_locations"), locations);
         }
         let defaults = Value::Array(defaults);
         add_option(write, &mods_option(stylesheet), &defaults, None).await?;
@@ -287,12 +307,16 @@ pub async fn switch_theme(
     set_autoload(write, &mods_option(old), false).await?;
     set_autoload(write, &mods_option(stylesheet), stylesheet != old).await?;
     // `do_action( 'switch_theme', $new_name, $new_theme, $old_theme )`.
-    let args = vec![
-        text_value(name),
-        theme_value(stylesheet, name),
-        theme_value(old, old_name),
-    ];
-    do_action(write, "switch_theme", args);
+    if hooks::has_action("switch_theme") {
+        let args = vec![
+            text_value(name),
+            theme_value(stylesheet, name),
+            theme_value(old, old_name),
+        ];
+        do_action(write, "switch_theme", args);
+    } else {
+        hooks::count_unattached("switch_theme", Vec::new);
+    }
     Ok(())
 }
 
@@ -348,11 +372,11 @@ fn instances(base: &str, settings: &Value) -> Vec<RegisteredWidget> {
 /// instances kept in its `widget_<base>` option, or its one template, then
 /// those of the classes the extensions registered.
 pub async fn registered_widgets(write: &mut Write<'_>) -> Result<Vec<RegisteredWidget>, Error> {
-    if !get_option(write, "link_manager_enabled").await?.is_empty() {
-        return Err(Error::Unported("the Links widget"));
-    }
     let mut widgets = Vec::new();
     for base in WIDGET_BASES {
+        if base == "links" && get_option(write, "link_manager_enabled").await?.is_empty() {
+            continue;
+        }
         let settings = get_option(write, &format!("widget_{base}")).await?;
         widgets.extend(instances(base, &settings));
     }
@@ -381,6 +405,37 @@ pub(crate) fn lists(entries: &[(Key, Value)]) -> Result<Sidebars, Error> {
         .map(|(sidebar, widgets)| match widgets {
             Value::Array(widgets) => Ok((sidebar.clone(), widgets.clone())),
             _ => Err(Error::Unported("a sidebar that is not a list of widgets")),
+        })
+        .collect()
+}
+
+/// `wp_map_sidebars_widgets()` casts inactive and orphaned widgets before
+/// merging them. `retrieve_widgets()` clears other non-list values.
+fn mapped_lists(
+    entries: Vec<(Key, Value)>,
+    registered: &[Key],
+    previous: &mut Option<Value>,
+) -> Sidebars {
+    entries
+        .into_iter()
+        .map(|(sidebar, value)| {
+            let widgets = match value {
+                Value::Array(widgets) => widgets,
+                value if sidebar == key("wp_inactive_widgets") || orphaned(&sidebar) => {
+                    array_cast(value)
+                }
+                other => {
+                    // The check for a mapped sidebar precedes the cleanup.
+                    if !other.is_empty()
+                        && registered.contains(&sidebar)
+                        && let Some(Value::Array(old)) = previous
+                    {
+                        old.retain(|(id, _)| *id != sidebar);
+                    }
+                    Vec::new()
+                }
+            };
+            (sidebar, widgets)
         })
         .collect()
 }
@@ -465,10 +520,10 @@ fn map_sidebars_widgets(
     registered: &[Key],
     previous: Option<&Value>,
     allowed: &[Vec<u8>],
-) -> Result<Sidebars, Error> {
+) -> Sidebars {
     let inactive = key("wp_inactive_widgets");
     if existing.is_empty() {
-        return Ok(vec![(inactive, Widgets::new())]);
+        return vec![(inactive, Widgets::new())];
     }
     let mut moved = Widgets::new();
     existing.retain(|(sidebar, widgets)| {
@@ -482,7 +537,7 @@ fn map_sidebars_widgets(
     // If old and new theme have just one sidebar, map it and we're done.
     if let ([(_, widgets)], [only]) = (existing.as_slice(), registered) {
         set(&mut new, only.clone(), widgets.clone());
-        return Ok(new);
+        return new;
     }
     // Map locations with the same slug.
     for sidebar in registered {
@@ -505,9 +560,9 @@ fn map_sidebars_widgets(
         }
     }
     if let Some(Value::Array(previous)) = previous {
-        restore(&mut new, previous, allowed)?;
+        restore(&mut new, previous, allowed);
     }
-    Ok(new)
+    new
 }
 
 /// `wp_map_sidebars_widgets()`' guesses: sidebars whose ids share a phrase
@@ -559,11 +614,7 @@ fn map_by_groups(existing: &mut Sidebars, new: &mut Sidebars, registered: &[Key]
 
 /// The sidebars the theme had when it was last active, `previous`, brought
 /// back over `new` as `wp_map_sidebars_widgets()` restores them.
-fn restore(
-    new: &mut Sidebars,
-    previous: &[(Key, Value)],
-    allowed: &[Vec<u8>],
-) -> Result<(), Error> {
+fn restore(new: &mut Sidebars, previous: &[(Key, Value)], allowed: &[Vec<u8>]) {
     let inactive = key("wp_inactive_widgets");
     // Remove empty sidebars, and those mapped to already.
     let old: Vec<(Key, Value)> = previous
@@ -577,7 +628,10 @@ fn restore(
         .filter(|(sidebar, _)| !orphaned(sidebar))
         .cloned()
         .collect();
-    let mut old = lists(&remove_unregistered(old, allowed))?;
+    let mut old: Sidebars = remove_unregistered(old, allowed)
+        .into_iter()
+        .map(|(id, value)| (id, value.as_array().unwrap_or_default().to_vec()))
+        .collect();
     let snapshot = old.clone();
     for (old_sidebar, old_widgets) in &snapshot {
         let seen = new.clone();
@@ -613,7 +667,6 @@ fn restore(
             }
         }
     }
-    Ok(())
 }
 
 /// `wp_set_sidebars_widgets()`: the option, versioned where it is not.
@@ -636,10 +689,14 @@ pub(crate) async fn retrieve_widgets(
     (stylesheet, name): (&str, &str),
     registered: &[Key],
     sidebars: Vec<(Key, Value)>,
+    admin: bool,
 ) -> Result<Vec<(Key, Value)>, Error> {
     let allowed = registered_widgets(write).await?;
     let allowed: Vec<Vec<u8>> = allowed.into_iter().map(|widget| widget.id).collect();
-    let previous = get_theme_mod(write, (stylesheet, name), "sidebars_widgets").await?;
+    let mods = theme_mods_lookup(write, stylesheet, name, admin)
+        .await?
+        .unwrap_or_default();
+    let previous = entry(&mods, "sidebars_widgets").unwrap_or(&Value::Bool(false));
     let sidebars = remove_unregistered(sidebars, &allowed);
     if !matches!(previous, Value::Array(_)) {
         let same = sidebars.len() == registered.len()
@@ -651,8 +708,9 @@ pub(crate) async fn retrieve_widgets(
             return Ok(sidebars);
         }
     }
-    let sidebars = lists(&sidebars)?;
-    let mapped = map_sidebars_widgets(sidebars, registered, previous.get_str("data"), &allowed)?;
+    let mut previous = previous.get_str("data").cloned();
+    let sidebars = mapped_lists(sidebars, registered, &mut previous);
+    let mapped = map_sidebars_widgets(sidebars, registered, previous.as_ref(), &allowed);
     let shown: Vec<Vec<u8>> = mapped
         .iter()
         .flat_map(|(_, widgets)| widgets.iter().map(|(_, widget)| widget.to_php_string()))
@@ -792,13 +850,18 @@ pub async fn after_switch_theme(
     if old.is_empty() {
         return Ok(false);
     }
-    let old = text(&old.to_php_string());
-    let args = vec![
-        text_value(old_name.unwrap_or(&old)),
-        theme_value(&old, old_name.unwrap_or(&old)),
-    ];
+    let hook = "after_switch_theme";
+    let args = || {
+        let old = text(&old.to_php_string());
+        let name = old_name.unwrap_or(&old);
+        vec![text_value(name), theme_value(&old, name)]
+    };
     // Core's `_wp_menus_changed()` and `_wp_sidebars_changed()` run at 10.
-    do_action_between(write, "after_switch_theme", args.clone(), (i32::MIN, 9));
+    if hooks::has_action(hook) {
+        do_action_between(write, hook, args(), (i32::MIN, 9));
+    } else {
+        hooks::count_unattached(hook, Vec::new);
+    }
     let keys = |ids: &[String]| -> Vec<Key> {
         ids.iter()
             .map(|id| Key::from_php_string(id.as_bytes().to_vec()))
@@ -812,7 +875,7 @@ pub async fn after_switch_theme(
         menus_changed(write, (stylesheet, name), &keys(registered.menus)).await?;
         let sidebars = sidebars_widgets(write).await?;
         let registered = keys(registered.sidebars);
-        retrieve_widgets(write, (stylesheet, name), &registered, sidebars).await?;
+        retrieve_widgets(write, (stylesheet, name), &registered, sidebars, false).await?;
     } else {
         update_option(
             write,
@@ -822,7 +885,9 @@ pub async fn after_switch_theme(
         )
         .await?;
     }
-    do_action_between(write, "after_switch_theme", args, (10, i32::MAX));
+    if hooks::has_action(hook) {
+        do_action_between(write, hook, args(), (10, i32::MAX));
+    }
     Ok(true)
 }
 

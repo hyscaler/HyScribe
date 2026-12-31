@@ -2707,7 +2707,9 @@ impl crate::posts::PostsSite for Role {
             ("m4ttdcron", "cron") => {
                 return Some(b"a:1:{i:1;a:1:{s:26:\"upgrader_scheduled_cleanup\";a:1:{s:1:\"k\";a:1:{s:4:\"args\";a:1:{i:0;i:611;}}}}}".to_vec());
             }
-            ("m4ttdstates", "theme_mods_twentytwentyfive") => {
+            ("m4both", "site_icon") => return Some(b"1692".to_vec()),
+            ("m4sitelogo", "site_logo") => return Some(b"77".to_vec()),
+            ("m4both" | "m4sitelogo" | "m4ttdstates", "theme_mods_twentytwentyfive") => {
                 return Some(b"a:1:{s:11:\"custom_logo\";i:1692;}".to_vec());
             }
             ("o35", "users_can_register" | "gmt_offset") => return Some(b"1".to_vec()),

@@ -229,7 +229,9 @@ async fn a_setting_reaches_into_its_option() {
             let own = ("hyscribe-theme", values);
             let (prepared, _) = settings((&site, &front), &viewer, handle, own);
             let mut chrome = Chrome::default();
-            let laid = lay((&site, &front), "hyscribe-theme", &prepared, &mut chrome);
+            let slug = "hyscribe-theme";
+            let before = Reads::new(&site, front.handle.clone()).mods(slug, false);
+            let laid = lay((&site, &front), (slug, before), &prepared, &mut chrome);
             (laid, chrome)
         })
     };

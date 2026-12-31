@@ -7,12 +7,31 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use hyscribe_model::hooks::apply_filters;
+use hyscribe_model::hooks::{apply_filters, apply_filters_taking_any};
 use hyscribe_model::{Post, Term};
 use hyscribe_phpser::{Key, Maybe, Value, maybe_unserialize};
 
 use crate::shortcode::Shortcode;
 use crate::site::Site;
+
+/// Keep the PHP type until the shortcode has tested the answer.
+fn filtered_shortcode(hook: &str, args: impl FnOnce() -> Vec<Value>) -> Value {
+    let output = apply_filters_taking_any(hook, Value::String(Vec::new()), args);
+    if output.as_bytes().is_some_and(|html| html.len() > 65_536) {
+        return Value::String(Vec::new());
+    }
+    output
+}
+
+/// Gallery, playlist and caption shortcodes test `empty()` before printing.
+fn shortcode_override(hook: &str, args: impl FnOnce() -> Vec<Value>) -> Vec<u8> {
+    let output = filtered_shortcode(hook, args);
+    if output.is_empty() {
+        Vec::new()
+    } else {
+        output.to_php_string()
+    }
+}
 
 /// The message of a fetch stopped because a redirect left the allowed
 /// hosts, which no PHP request has: the embed stays a plain link
@@ -311,8 +330,9 @@ pub trait Hooks: std::fmt::Debug {
     /// `img_caption_shortcode`: markup that replaces the caption's own, empty
     /// for none.
     fn img_caption_shortcode(&self, attr: &[(Key, Value)], content: &[u8]) -> Vec<u8> {
-        let args: [&dyn std::any::Any; 2] = [&Value::Array(attr.to_vec()), &content.to_vec()];
-        apply_filters("img_caption_shortcode", Vec::new(), &args)
+        shortcode_override("img_caption_shortcode", || {
+            vec![Value::Array(attr.to_vec()), Value::String(content.to_vec())]
+        })
     }
 
     /// `img_caption_shortcode_width`: the width of the caption's box.
@@ -329,15 +349,23 @@ pub trait Hooks: std::fmt::Debug {
     /// `post_gallery`: markup that replaces the gallery's own, empty for
     /// none; its attributes and the gallery's number.
     fn post_gallery(&self, attr: &[(Key, Value)], instance: u64) -> Vec<u8> {
-        let args: [&dyn std::any::Any; 2] = [&Value::Array(attr.to_vec()), &instance];
-        apply_filters("post_gallery", Vec::new(), &args)
+        shortcode_override("post_gallery", || {
+            vec![
+                Value::Array(attr.to_vec()),
+                Value::Int(instance.cast_signed()),
+            ]
+        })
     }
 
     /// `post_playlist`: markup that replaces the playlist's own, empty for
     /// none; its attributes and the playlist's number.
     fn post_playlist(&self, attr: &[(Key, Value)], instance: u64) -> Vec<u8> {
-        let args: [&dyn std::any::Any; 2] = [&Value::Array(attr.to_vec()), &instance];
-        apply_filters("post_playlist", Vec::new(), &args)
+        shortcode_override("post_playlist", || {
+            vec![
+                Value::Array(attr.to_vec()),
+                Value::Int(instance.cast_signed()),
+            ]
+        })
     }
 
     /// `use_default_gallery_style`.
@@ -351,18 +379,25 @@ pub trait Hooks: std::fmt::Debug {
     }
 
     /// `wp_audio_shortcode_override`, `wp_video_shortcode_override`: markup
-    /// that replaces the player's own, empty for none.
+    /// that replaces the player's own unless it is exactly the empty string.
     fn media_shortcode_override(
         &self,
         kind: &str,
         attr: &[(Key, Value)],
         content: &[u8],
         instance: u64,
-    ) -> Vec<u8> {
-        let hook = format!("wp_{kind}_shortcode_override");
-        let args: [&dyn std::any::Any; 3] =
-            [&Value::Array(attr.to_vec()), &content.to_vec(), &instance];
-        apply_filters(&hook, Vec::new(), &args)
+    ) -> Value {
+        let hook = match kind {
+            "audio" => "wp_audio_shortcode_override",
+            _ => "wp_video_shortcode_override",
+        };
+        filtered_shortcode(hook, || {
+            vec![
+                Value::Array(attr.to_vec()),
+                Value::String(content.to_vec()),
+                Value::Int(instance.cast_signed()),
+            ]
+        })
     }
 
     /// `wp_audio_extensions`, `wp_video_extensions`.

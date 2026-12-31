@@ -229,20 +229,19 @@ async fn the_custom_css_lookup_is_kept_as_php_keeps_it() {
     assert!(unported(
         looked_up(async |w| set(w, "theme_mods_twentytwentyfive", b"s:1:\"x\";").await).await
     ));
-    assert!(unported(
-        looked_up(async |w| set(w, "mods_Twenty Twenty-Five", b"a:0:{}").await).await
-    ));
+    let fresh = hyscribe_phpser::unserialize(b"a:1:{s:18:\"custom_css_post_id\";i:-1;}").unwrap();
+    let legacy = looked_up(async |w| set(w, "mods_Twenty Twenty-Five", b"a:0:{}").await).await;
+    assert_eq!(legacy.unwrap(), fresh);
     let named = async |w: &mut Write<'_>| {
         set(w, "current_theme", b"Renamed").await;
         set(w, "mods_Renamed", b"a:0:{}").await;
     };
-    assert!(unported(looked_up(named).await));
+    assert_eq!(looked_up(named).await.unwrap(), fresh);
     // Mods kept under a name the theme no longer has stay where they are.
     let renamed = async |w: &mut Write<'_>| {
         set(w, "current_theme", b"Renamed").await;
         set(w, "mods_Twenty Twenty-Five", b"a:0:{}").await;
     };
-    let fresh = hyscribe_phpser::unserialize(b"a:1:{s:18:\"custom_css_post_id\";i:-1;}").unwrap();
     assert_eq!(looked_up(renamed).await.unwrap(), fresh);
     // A custom CSS post is found, and its ID kept, the newest of two.
     let css = async |w: &mut Write<'_>| {

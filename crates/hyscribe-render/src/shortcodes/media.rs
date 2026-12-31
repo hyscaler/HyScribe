@@ -185,8 +185,8 @@ impl Renderer<'_> {
         let post_id = self.context.post_id.filter(|id| site.post(*id).is_some());
         let post_id = post_id.unwrap_or(0);
         let overridden = hooks.media_shortcode_override(name, attr, content, instance);
-        if !overridden.is_empty() {
-            return overridden;
+        if overridden != Value::String(Vec::new()) {
+            return overridden.to_php_string();
         }
         let mut types = hooks.media_extensions(name, kind.extensions());
         let text = |value: &str| Value::String(value.as_bytes().to_vec());

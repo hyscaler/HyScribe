@@ -29,6 +29,10 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Site Health Info lists inactive themes and active and inactive plugins on screen and in the copied text.
 - REST comment writes ask `allow_empty_comment`, as `check_is_comment_content_allowed()` does, so an extension can allow an empty comment over the REST API as at the front end
 - A package is compiled once while its bytes stay the same: a changed permission or a recorded fault loads it again without compiling it anew, with every check of a load still made
+- Sites with theme settings saved under the theme name can switch themes. The admin moves the settings to the stylesheet option
+- Theme switches finish with Links widgets enabled or a malformed sidebar
+- The Media Library list shows Site Icon before Logo. Both views pass the labels and attachment to `display_media_states`
+- Audio and video overrides can suppress the player with `false` or print `"0"`. The Image lightbox uses `none` for null dimensions
 - REST menu items: an archive's item takes its title from the labels of its type and its link from the type's archive, and an item of a type or taxonomy WordPress or an extension registers without showing it in REST names its labels, where each answered 501; an item of an unregistered type is invalid and still listed, and a custom link keeps its own empty title
 - REST term lists build the hierarchy of a taxonomy from its terms where `{taxonomy}_children` is not stored or not an array, as `_get_term_hierarchy()` does, in the one function the post filters by terms use as well; the option is not written
 - REST posts, media, revisions and abilities serve the rendered content of a post holding the address of one of the site's own pages, as the front end shows it, in reads and in the answer after a save

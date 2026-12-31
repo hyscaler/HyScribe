@@ -21,30 +21,15 @@ pub struct Mods {
 }
 
 impl Mods {
-    /// `get_theme_mods()` of the theme `template` and `stylesheet`. A
-    /// theme whose mods are kept under its name, as before WordPress 3.4,
-    /// is not ported.
-    pub fn read(site: &dyn Site, (template, stylesheet): (&str, &str)) -> Result<Mods, Unserved> {
+    /// `get_theme_mods()` of the theme `template` and `stylesheet`.
+    pub fn read(site: &dyn Site, (template, stylesheet): (&str, &str)) -> Mods {
         let uris = (
             directory_uri(site, template, "template_directory_uri"),
             directory_uri(site, stylesheet, "stylesheet_directory_uri"),
         );
-        let stored = site.option(&format!("theme_mods_{stylesheet}"));
-        let mods = stored.as_deref().map_or(Value::Bool(false), unserialized);
-        // Without `current_theme` PHP looks under the name in the theme's
-        // headers, which are not read: such mods are not found.
-        let name = site
-            .option("current_theme")
-            .filter(|_| mods == Value::Bool(false));
-        let legacy = name.map(|name| [&b"mods_"[..], &name].concat());
-        if legacy.is_some_and(|legacy| site.option(&String::from_utf8_lossy(&legacy)).is_some()) {
-            return Err(Unserved);
-        }
-        let entries = match mods {
-            Value::Array(entries) => entries,
-            _ => Vec::new(),
-        };
-        Ok(Mods { entries, uris })
+        let mods = site.theme_mods(stylesheet);
+        let entries = mods.as_array().unwrap_or_default().to_vec();
+        Mods { entries, uris }
     }
 
     /// `get_theme_mods()`.
@@ -226,7 +211,7 @@ fn hashed(color: &[u8]) -> Vec<u8> {
 }
 
 /// An option's stored value as `get_option()` answers it.
-fn unserialized(stored: &[u8]) -> Value {
+pub(crate) fn unserialized(stored: &[u8]) -> Value {
     match maybe_unserialize(stored) {
         Maybe::Plain(plain) => Value::String(plain.to_vec()),
         Maybe::Value(value) => value,

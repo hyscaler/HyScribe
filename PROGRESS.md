@@ -7,6 +7,7 @@ Last updated: 2026-12-31
 **Site Icon and Themes (2026-12-31).** Block and classic themes print the Site Icon on `wp_head`. The Themes grid and details dialog show Live Preview only with a link.
 
 **Admin saves and hooks (2026-12-30).** Reading, Media and profile email changes follow the WordPress forms. Extensions can filter Quick Edit taxonomies, stop a move to the trash, follow comment restoration and filter rendered GUIDs in feeds and REST responses.
+**Themes and media (2026-12-31).** The admin migrates pre-3.4 theme settings. Links widgets and malformed sidebar entries no longer cause repeated switch callbacks. The Media Library list and grid share media states, player overrides preserve false and zero, and the lightbox handles null dimensions.
 
 **Front end and editing (2026-12-30).** The site icon, canonical host, robots output, sitemap page bounds and login destination follow the request rules in [Compatibility](docs/COMPATIBILITY.md). The editor and autosaves read the same post lock. Edit Media rewrites matching links in private attachments to their attachment-page permalinks when pretty permalinks are enabled.
 **Registered blocks (2026-12-30).** The post editor, Site Editor, Widgets editor and REST API share the block types that extensions register. The block renderer checks the user's editing rights and the block's attributes before it calls the extension ([docs/EXTENSIONS.md](docs/EXTENSIONS.md)).

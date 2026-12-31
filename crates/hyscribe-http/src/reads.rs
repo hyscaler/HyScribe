@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use hyscribe_db::DbError;
+use hyscribe_db::cache::Table;
 use hyscribe_model::block_templates::RegisteredTemplate;
 use hyscribe_model::{
     CalendarMonth, Comment, DateCount, Period, Post, PostQuery, StatusFilter, Term, TermOfObject,
@@ -133,6 +134,51 @@ impl<'a> Reads<'a> {
     /// Renders for a screen of the admin.
     pub(crate) fn in_admin(&mut self) {
         self.admin = true;
+    }
+
+    /// A read in hs-admin may move pre-3.4 mods. Recheck both options in
+    /// the write so a concurrent save takes precedence.
+    pub(crate) fn mods(&self, stylesheet: &str, admin: bool) -> Value {
+        hyscribe_render::theme::mods(
+            stylesheet,
+            |name| {
+                // Stored with any autoload these are in the loaded set, so a
+                // name missing there is no option and costs no query.
+                if name.starts_with("current_theme") || name.starts_with("mods_") {
+                    return self.site.options.get(name).cloned();
+                }
+                self.option(name)
+            },
+            || {
+                let theme = crate::active_theme(self.site, self);
+                if theme.slug() == stylesheet {
+                    theme.name()
+                } else {
+                    hyscribe_render::theme::name_of(stylesheet)
+                }
+            },
+            |name| {
+                if admin
+                    && !self.met_error()
+                    && !hyscribe_write::actions::firing()
+                    && !hyscribe_db::reads_inside(Table::Options)
+                    && let Some(writer) = &self.site.writer
+                {
+                    self.block_on(async {
+                        if let Ok(mut tx) = writer.begin().await
+                            && hyscribe_write::themes::theme_mods(&mut tx, stylesheet, name)
+                                .await
+                                .is_ok()
+                            && tx.commit().await.is_ok()
+                        {
+                            self.options
+                                .borrow_mut()
+                                .remove(&format!("theme_mods_{stylesheet}"));
+                        }
+                    });
+                }
+            },
+        )
     }
 
     /// Shows the toolbar on the page.
@@ -502,15 +548,18 @@ impl RenderSite for Reads<'_> {
         if self.site.writer.is_none() {
             return;
         }
-        let mods = self.option(&format!("theme_mods_{stylesheet}"));
-        let mods = mods.and_then(|mods| hyscribe_phpser::unserialize(&mods));
-        let mods = mods.as_ref().and_then(Value::as_array);
-        let kept = mods.is_some_and(custom_css_none_kept);
+        let mods = self.theme_mods(stylesheet);
+        let kept = mods.as_array().is_some_and(custom_css_none_kept);
+        if kept {
+            return;
+        }
         let name = self
-            .option("current_theme")
-            .map(|name| String::from_utf8_lossy(&name).into_owned());
+            .site
+            .options
+            .get("current_theme")
+            .map(|name| String::from_utf8_lossy(name).into_owned());
         let embedded = (self.site.theme.slug() == stylesheet).then(|| self.site.theme.name());
-        if let (false, Some(name)) = (kept, name.or(embedded)) {
+        if let Some(name) = name.or(embedded) {
             write(self.site, self, Write::CustomCss(stylesheet, &name));
         }
     }
@@ -532,11 +581,8 @@ impl RenderSite for Reads<'_> {
         if let Some(previewed) = self.site.previewed_css() {
             return previewed.to_vec();
         }
-        let mods = self.option(&format!("theme_mods_{stylesheet}"));
-        let mods = mods.and_then(|mods| hyscribe_phpser::unserialize(&mods));
-        let id = mods
-            .as_ref()
-            .and_then(|mods| mods.get_str("custom_css_post_id"));
+        let mods = self.theme_mods(stylesheet);
+        let id = mods.get_str("custom_css_post_id");
         let id = id.map_or(0, Value::to_int);
         // No post has the ID 0, and a negative one converts to none.
         if let Some(post) = u64::try_from(id).ok().and_then(|id| self.post(id)) {
@@ -553,6 +599,10 @@ impl RenderSite for Reads<'_> {
     fn wp_hash(&self, data: &[u8]) -> Option<String> {
         let salt = self.site.salt("auth", |name| self.option(name))?;
         Some(hyscribe_phpser::hash_hmac_md5(data, &salt))
+    }
+
+    fn theme_mods(&self, stylesheet: &str) -> Value {
+        self.mods(stylesheet, self.admin)
     }
 
     fn option(&self, name: &str) -> Option<Vec<u8>> {

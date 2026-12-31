@@ -3727,6 +3727,7 @@ async fn options_stored_with_autoload_off_are_loaded_when_the_host_reads_them() 
         ("page_on_front", b"7", "no"),
         ("widget_text", b"w", "off"),
         ("theme_mods_ipsum", b"t", "auto-off"),
+        ("mods_Old Theme", b"m", "off"),
         ("hyscribe_unrelated_off", &big[..], "off"),
         ("wp_user_roles", b"roles", "off"),
     ] {
@@ -3738,6 +3739,7 @@ async fn options_stored_with_autoload_off_are_loaded_when_the_host_reads_them() 
     assert_eq!(options["page_on_front"], b"7");
     assert_eq!(options["widget_text"], b"w");
     assert_eq!(options["theme_mods_ipsum"], b"t");
+    assert_eq!(options["mods_Old Theme"], b"m");
     assert!(!options.contains_key("hyscribe_unrelated_off"));
     assert!(!options.contains_key("wp_user_roles"));
     assert!(options.contains_key("blogname"));

@@ -175,11 +175,7 @@ fn menu(menus: &[Term], id: i64) -> Option<&Term> {
 
 /// `get_nav_menu_locations()`: the menu at each location.
 fn locations(site: &dyn MenusSite) -> Vec<(Key, Value)> {
-    let mods = PostsSite::option(site, &format!("theme_mods_{}", site.stylesheet()));
-    let mods = mods.as_deref().map(maybe_unserialize);
-    let Some(Maybe::Value(mods)) = mods else {
-        return Vec::new();
-    };
+    let mods = site.theme_mods();
     let locations = mods.get_str("nav_menu_locations");
     locations
         .and_then(Value::as_array)

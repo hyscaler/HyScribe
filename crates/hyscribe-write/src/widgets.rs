@@ -25,11 +25,11 @@ pub async fn stored_sidebars(write: &mut Write<'_>) -> Result<Entries, Error> {
 }
 
 /// The sidebars once `widgets-form.php` registered its own beside those of
-/// the theme `stylesheet`, `registered`, and ran `retrieve_widgets()`, which
+/// the active `theme`, `registered`, and ran `retrieve_widgets()`, which
 /// stores them where a theme or plugin changed what is registered.
 pub async fn retrieve(
     write: &mut Write<'_>,
-    stylesheet: &str,
+    theme: (&str, &str),
     mut registered: Vec<Key>,
 ) -> Result<Entries, Error> {
     let inactive = key(INACTIVE);
@@ -50,7 +50,7 @@ pub async fn retrieve(
     });
     registered.extend(orphans);
     registered.push(inactive);
-    retrieve_widgets(write, (stylesheet, stylesheet), &registered, sidebars).await
+    retrieve_widgets(write, theme, &registered, sidebars, true).await
 }
 
 /// `retrieve_widgets()` for the active `theme`, its stylesheet and name, with
@@ -62,7 +62,7 @@ pub async fn retrieve_registered(
     registered: &[Key],
 ) -> Result<Entries, Error> {
     let sidebars = sidebars_widgets(write).await?;
-    retrieve_widgets(write, theme, registered, sidebars).await
+    retrieve_widgets(write, theme, registered, sidebars, false).await
 }
 
 /// `next_widget_id_number()` of the class `base`: the number after its

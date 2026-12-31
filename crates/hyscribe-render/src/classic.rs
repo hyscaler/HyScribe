@@ -45,6 +45,7 @@ mod terms;
 mod text;
 
 pub use mods::Mods;
+pub(crate) use mods::unserialized;
 pub use posts::split_term_ids;
 pub(crate) use posts::visible;
 pub(crate) use search_form::markup as search_form;

@@ -10,7 +10,7 @@ use std::collections::HashMap;
 pub(super) use hyscribe_admin::nav_menus::customize::Customized;
 use hyscribe_admin::posts::PostsSite;
 use hyscribe_kses::{esc_attr, esc_html};
-use hyscribe_phpser::{Key, Maybe, Value, encode, maybe_unserialize, wp_array_set};
+use hyscribe_phpser::{Key, Value, encode, wp_array_set};
 use tokio::runtime::Handle;
 
 use super::super::Admin;
@@ -95,11 +95,7 @@ fn previewed(
     let mut options: HashMap<String, Vec<u8>> = options.collect();
     if !changes.locations.is_empty() {
         let name = format!("theme_mods_{stylesheet}");
-        let stored = PostsSite::option(admin, &name);
-        let mut mods = match stored.as_deref().map(maybe_unserialize) {
-            Some(Maybe::Value(mods @ Value::Array(_))) => mods,
-            _ => Value::Array(Vec::new()),
-        };
+        let mut mods = PostsSite::theme_mods(admin);
         for (location, menu) in &changes.locations {
             wp_array_set(&mut mods, &["nav_menu_locations", location], menu.clone());
         }

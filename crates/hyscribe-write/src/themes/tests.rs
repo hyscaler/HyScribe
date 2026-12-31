@@ -620,46 +620,167 @@ async fn theme_mods_write_and_delete() {
     .await;
 }
 
-/// What a site keeps the old way, or the sidebars of a Links widget, are
-/// not ported.
+#[test]
+fn the_array_cast_keeps_properties_and_drops_null() {
+    let properties = vec![(key("custom_logo"), Value::Int(8))];
+    let object = Value::Object {
+        class: b"stdClass".to_vec(),
+        properties: properties.clone(),
+    };
+    assert_eq!(array_cast(object), properties);
+    assert!(array_cast(Value::Null).is_empty());
+    assert_eq!(array_cast(text("x")), vec![(Key::Int(0), text("x"))]);
+}
+
+/// `get_theme_mods()` moves the outgoing option. `switch_theme()` copies
+/// the incoming one and fills only empty locations.
 #[tokio::test(flavor = "multi_thread")]
-async fn what_is_not_ported_is_refused() {
+async fn old_mods_survive_a_switch() {
+    let other = vec![(key("second"), Value::Int(2))];
+    for incoming in [None, Some(Vec::new()), Some(other)] {
+        rolled_back(async |write| {
+            delete_option(write, "theme_mods_twentytwentyfive")
+                .await
+                .unwrap();
+            let old = "mods_Twenty Twenty-Five";
+            let new = "mods_Twenty Twenty-Four";
+            let locations = Value::Array(vec![(key("first"), Value::Int(1))]);
+            let outgoing = Value::Array(vec![(key("nav_menu_locations"), locations.clone())]);
+            update_option(write, old, &outgoing, None).await.unwrap();
+            let mut defaults = vec![(key("custom_logo"), Value::Int(77))];
+            if let Some(own) = incoming {
+                defaults.push((key("nav_menu_locations"), Value::Array(own)));
+            }
+            let original = Value::Array(defaults.clone());
+            update_option(write, new, &original, None).await.unwrap();
+            switch_theme(write, FOUR, FOUR.0, FIVE, None).await.unwrap();
+            assert_eq!(get_option(write, old).await.unwrap(), Value::Bool(false));
+            let kept = get_option(write, "theme_mods_twentytwentyfive")
+                .await
+                .unwrap();
+            assert_eq!(kept.get_str("nav_menu_locations"), Some(&locations));
+            assert!(kept.get_str("sidebars_widgets").is_some());
+            assert_eq!(get_option(write, new).await.unwrap(), original);
+            let own = original.get_str("nav_menu_locations");
+            if own.is_none_or(Value::is_empty) {
+                set(&mut defaults, key("nav_menu_locations"), locations);
+            }
+            let copied = get_option(write, "theme_mods_twentytwentyfour")
+                .await
+                .unwrap();
+            assert_eq!(copied, Value::Array(defaults));
+        })
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_named_option_moves_only_in_the_admin() {
     rolled_back(async |write| {
-        let keep = |name: &'static str| {
-            let value = Value::Array(vec![(Key::Int(0), Value::Bool(true))]);
-            (name, value)
-        };
-        // Mods kept under the theme's name, for the old and the new theme.
-        let (name, value) = keep("mods_Twenty Twenty-Five");
-        let mods = Value::Bool(false);
-        crate::options::delete_option(write, "theme_mods_twentytwentyfive")
+        let current = "mods_Renamed";
+        let modern = "theme_mods_twentytwentyfive";
+        update_option(write, "current_theme", &text("Renamed"), None)
             .await
             .unwrap();
-        update_option(write, name, &value, None).await.unwrap();
-        let refused = switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await;
-        assert!(matches!(refused, Err(Error::Unported(_))), "{mods:?}");
-    })
-    .await;
-    rolled_back(async |write| {
-        let value = Value::Array(vec![(Key::Int(0), Value::Bool(true))]);
-        update_option(write, "mods_Twenty Twenty-Four", &value, None)
+        delete_option(write, modern).await.unwrap();
+        let mods = Value::Array(vec![(key("custom_logo"), Value::Int(8))]);
+        update_option(write, current, &mods, None).await.unwrap();
+        let found = theme_mods_lookup(write, FIVE.0, FIVE.1, false)
             .await
             .unwrap();
-        let refused = switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await;
-        assert!(matches!(refused, Err(Error::Unported(_))));
+        assert_eq!(found.as_deref(), mods.as_array());
+        assert_eq!(get_option(write, current).await.unwrap(), mods);
+        assert!(write.option_value(modern).await.unwrap().is_none());
+        let logo = get_theme_mod(write, FIVE, "custom_logo").await.unwrap();
+        assert_eq!(logo, Value::Int(8));
+        assert_eq!(
+            get_option(write, current).await.unwrap(),
+            Value::Bool(false)
+        );
+        assert_eq!(get_option(write, modern).await.unwrap(), mods);
     })
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moving_a_named_option_propagates_database_errors() {
+    fails_at_each_step(
+        async |write| {
+            delete_option(write, "theme_mods_twentytwentyfive")
+                .await
+                .unwrap();
+            update_option(write, "current_theme", &text("Old"), None)
+                .await
+                .unwrap();
+            update_option(write, "mods_Old", &text("invalid"), None)
+                .await
+                .unwrap();
+        },
+        async |write, ()| {
+            assert!(theme_mods(write, FIVE.0, FIVE.1).await?.is_empty());
+            assert_eq!(
+                get_option(write, "theme_mods_twentytwentyfive").await?,
+                text("invalid")
+            );
+            assert!(write.option_value("mods_Old").await?.is_none());
+            Ok(())
+        },
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn links_join_the_widgets_after_archives() {
     rolled_back(async |write| {
+        let settings = Value::Array(vec![
+            (Key::Int(4), Value::Array(Vec::new())),
+            (key("_multiwidget"), Value::Int(1)),
+        ]);
+        update_option(write, "widget_links", &settings, None)
+            .await
+            .unwrap();
+        let before = registered_widgets(write).await.unwrap();
+        assert!(before.iter().all(|widget| widget.base != "links"));
         update_option(write, "link_manager_enabled", &Value::Int(1), None)
             .await
             .unwrap();
+        let registered = registered_widgets(write).await.unwrap();
+        let bases: Vec<_> = registered
+            .iter()
+            .map(|widget| widget.base.as_str())
+            .collect();
+        let at = bases.iter().position(|base| *base == "links").unwrap();
+        assert_eq!(bases[at - 1], "archives");
+        assert_eq!(registered[at].id, b"links-4");
+        assert_eq!(bases[at + 1], "media_audio");
+        sidebars(write, &[("lost", &["links-4"])]).await;
         switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new())))
             .await
             .unwrap();
-        let refused = after_switch_theme(write, FOUR.0, FOUR.1, Registered::default(), None).await;
-        assert!(matches!(refused, Err(Error::Unported(_))));
+        let seen = std::sync::Arc::new(Switches::default());
+        let dispatch: std::sync::Arc<dyn hooks::Dispatch> = seen.clone();
+        hooks::within(Some(dispatch), async {
+            next_load(write, FOUR).await;
+            next_load(write, FOUR).await;
+        })
+        .await;
+        let calls = seen.0.lock().unwrap().clone();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "after_switch_theme");
+        let kept = get_option(write, "sidebars_widgets").await.unwrap();
+        let inactive = kept.get_str("wp_inactive_widgets").unwrap();
+        assert_eq!(
+            inactive.as_array().unwrap().last().unwrap().1,
+            text("links-4")
+        );
+        let again = after_switch_theme(write, FOUR.0, FOUR.1, Registered::default(), None).await;
+        assert!(!again.unwrap());
     })
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_individual_sidebars_are_repaired() {
     rolled_back(async |write| {
         update_option(write, "sidebars_widgets", &Value::Int(1), None)
             .await
@@ -668,35 +789,42 @@ async fn what_is_not_ported_is_refused() {
         assert!(matches!(refused, Err(Error::Unported(_))));
     })
     .await;
-    // The sidebars a theme had that are not lists.
     rolled_back(async |write| {
-        switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new())))
-            .await
-            .unwrap();
-        let odd = Value::Array(vec![(Key::String(b"sidebar-1".to_vec()), text("x"))]);
-        let data = (Key::String(b"data".to_vec()), odd);
-        let kept = Value::Array(vec![(
-            Key::String(b"sidebars_widgets".to_vec()),
-            Value::Array(vec![data]),
-        )]);
-        update_option(write, "theme_mods_twentytwentyfour", &kept, None)
-            .await
-            .unwrap();
-        let refused = after_switch_theme(write, FOUR.0, FOUR.1, Registered::default(), None).await;
-        assert!(matches!(refused, Err(Error::Unported(_))));
-    })
-    .await;
-    // A sidebar that is not a list, as a site that was edited by hand has.
-    rolled_back(async |write| {
-        let odd = Value::Array(vec![(Key::String(b"sidebar-1".to_vec()), text("x"))]);
+        let odd = Value::Array(vec![
+            (key("sidebar-1"), text("x")),
+            (key("orphaned_widgets_1"), text("orphan")),
+            (key("wp_inactive_widgets"), text("kept")),
+        ]);
         update_option(write, "sidebars_widgets", &odd, None)
             .await
             .unwrap();
         switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new())))
             .await
             .unwrap();
-        let refused = after_switch_theme(write, FOUR.0, FOUR.1, Registered::default(), None).await;
-        assert!(matches!(refused, Err(Error::Unported(_))));
+        let old = Value::Array(vec![
+            (key("sidebar-1"), Value::Array(listed(&["block-2"]))),
+            (key("sidebar-2"), text("y")),
+        ]);
+        let kept = Value::Array(vec![(key("data"), old)]);
+        set_theme_mod(write, FOUR, "sidebars_widgets", kept)
+            .await
+            .unwrap();
+        let registered = Registered {
+            menus: &[],
+            sidebars: &["sidebar-1".into(), "sidebar-2".into()],
+        };
+        let finish = after_switch_theme(write, FOUR.0, FOUR.1, registered, None).await;
+        assert!(finish.unwrap());
+        theme_switch_done(write).await.unwrap();
+        let again = after_switch_theme(write, FOUR.0, FOUR.1, registered, None).await;
+        assert!(!again.unwrap());
+        let stored = get_option(write, "sidebars_widgets").await.unwrap();
+        for name in ["sidebar-1", "sidebar-2"] {
+            assert_eq!(stored.get_str(name), Some(&Value::Array(Vec::new())));
+        }
+        let inactive = stored.get_str("wp_inactive_widgets").unwrap();
+        let widgets: Vec<_> = inactive.as_array().unwrap().iter().map(|w| &w.1).collect();
+        assert!(widgets.ends_with(&[&text("orphan"), &text("kept")]));
     })
     .await;
 }
@@ -1007,7 +1135,7 @@ fn sidebars_map_as_php_maps_them() {
         (inactive.clone(), listed(&["a", "o"])),
         (key("x"), listed(&["b"])),
     ];
-    assert_eq!(one.unwrap(), expected);
+    assert_eq!(one, expected);
     // A numbered sidebar matches no group; `footer-area` takes `sidebar-2`'s.
     let grouped = map_sidebars_widgets(
         vec![
@@ -1023,7 +1151,7 @@ fn sidebars_map_as_php_maps_them() {
         (Key::Int(7), Widgets::new()),
         (key("footer-area"), listed(&["c"])),
     ];
-    assert_eq!(grouped.unwrap(), expected);
+    assert_eq!(grouped, expected);
     // A theme registering the inactive sidebar keeps it in its place, and
     // sidebars matching nothing end there.
     let kept = map_sidebars_widgets(
@@ -1036,7 +1164,7 @@ fn sidebars_map_as_php_maps_them() {
         (inactive.clone(), listed(&["b", "c"])),
         (key("zz"), Widgets::new()),
     ];
-    assert_eq!(kept.unwrap(), expected);
+    assert_eq!(kept, expected);
     // What the theme had: an inactive widget it used made active again, a
     // widget now shown elsewhere left there, a numbered sidebar renumbered.
     let previous = Value::Array(vec![
@@ -1065,7 +1193,7 @@ fn sidebars_map_as_php_maps_them() {
         ),
         (Key::Int(0), listed(&["w6"])),
     ];
-    assert_eq!(restored.unwrap(), expected);
+    assert_eq!(restored, expected);
 }
 
 /// Sidebars already the ones the theme registered, or none, are left as
@@ -1143,7 +1271,7 @@ async fn an_extension_s_widgets_are_registered() {
         let stored = vec![(sidebar.clone(), listed)];
         let (registered, left) = hyscribe_model::hooks::within(Some(dispatch), async {
             let registered = registered_widgets(write).await.unwrap();
-            let left = retrieve_widgets(write, FIVE, &[sidebar], stored).await;
+            let left = retrieve_widgets(write, FIVE, &[sidebar], stored, false).await;
             (registered, left.unwrap())
         })
         .await;

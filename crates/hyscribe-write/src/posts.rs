@@ -730,7 +730,17 @@ pub async fn custom_css_post_lookup(
     stylesheet: &str,
     name: &str,
 ) -> Result<Option<u64>> {
-    let mut mods = crate::themes::theme_mods_lookup(write, stylesheet, name)
+    custom_css_lookup(write, stylesheet, name, true).await
+}
+
+/// A front end lookup can cache the CSS post without deleting legacy mods.
+pub async fn custom_css_lookup(
+    write: &mut Write<'_>,
+    stylesheet: &str,
+    name: &str,
+    admin: bool,
+) -> Result<Option<u64>> {
+    let mut mods = crate::themes::theme_mods_lookup(write, stylesheet, name, admin)
         .await?
         .ok_or(Error::Unported("theme mods that are not an array"))?;
     if custom_css_none_kept(&mods) {

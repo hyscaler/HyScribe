@@ -587,7 +587,7 @@ async fn what_the_database_refuses() {
             "{page}"
         );
     }
-    // Legacy theme mods kept under the active theme's name are not ported.
+    // The admin moves named mods before saving the locations.
     let legacy = "DELETE FROM wp_options \
         WHERE option_name IN ('theme_mods_twentytwentyfive', 'current_theme'); \
         INSERT INTO wp_options (option_name, option_value, autoload) \
@@ -595,7 +595,27 @@ async fn what_the_database_refuses() {
     run_sql(&db, legacy.into()).await.unwrap();
     let body = format!("action=update&menu=902&menu-name=Side&update-nav-menu-nonce={nonce}");
     let request = ("POST", "/hs-admin/nav-menus".to_string(), body);
-    assert_eq!(asked(&site, &cookies, request).await.0, 501);
+    let (status, _, page) = asked(&site, &cookies, request).await;
+    assert_eq!(status, 200);
+    assert!(page.contains("has been updated."), "{page}");
+    assert!(
+        site.db
+            .option("mods_Twenty Twenty-Five")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let stored = site
+        .db
+        .option("theme_mods_twentytwentyfive")
+        .await
+        .unwrap()
+        .unwrap();
+    let mods = hyscribe_phpser::unserialize(&stored).unwrap();
+    assert_eq!(
+        mods.get_str("nav_menu_locations"),
+        Some(&Value::Array(Vec::new()))
+    );
 }
 
 /// A database that fails before the view's writes begin ends the view.

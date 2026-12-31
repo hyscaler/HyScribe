@@ -260,11 +260,11 @@ impl Hooks for Plugin {
         attr: &[(Key, Value)],
         _: &[u8],
         _: u64,
-    ) -> Vec<u8> {
-        match given(attr, "override") {
+    ) -> Value {
+        Value::String(match given(attr, "override") {
             Some(_) => format!("override {kind}").into_bytes(),
             None => Vec::new(),
-        }
+        })
     }
     fn media_extensions(&self, kind: &str, mut extensions: Vec<String>) -> Vec<String> {
         extensions.push(format!("x{kind}"));
@@ -449,6 +449,39 @@ impl Site for Bare {
 }
 
 #[test]
+fn only_an_empty_string_leaves_the_player_in_place() {
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let site = library(&());
+    for kind in ["audio", "video"] {
+        let hook = format!("wp_{kind}_shortcode_override");
+        let tag = format!("[{kind} src=\"a.txt\"]inside[/{kind}]");
+        let render = || Renderer::new(&theme, &site, &request).do_shortcode(tag.as_bytes());
+        let normal = render();
+        assert!(normal.starts_with(b"<a "));
+        for (value, expected) in [
+            (Value::String(Vec::new()), normal),
+            (Value::Bool(false), Vec::new()),
+            (Value::Null, Vec::new()),
+            (Value::Int(0), b"0".to_vec()),
+            (Value::String(b"0".to_vec()), b"0".to_vec()),
+        ] {
+            let (html, fired) = hyscribe_testkit::hooks::recorded(&[(&hook, value)], render);
+            assert_eq!(html, expected);
+            let (_, initial, args) = fired.iter().find(|item| item.0 == hook).unwrap();
+            assert_eq!(initial, &Value::String(Vec::new()));
+            let src = (
+                Key::String(b"src".to_vec()),
+                Value::String(b"a.txt".to_vec()),
+            );
+            assert_eq!(args[0], Value::Array(vec![src]));
+            assert_eq!(args[1], Value::String(b"inside".to_vec()));
+            assert_eq!(args[2], Value::Int(1));
+        }
+    }
+}
+
+#[test]
 fn hook_defaults_leave_shortcodes_alone() {
     let hooks = ();
     assert!(hooks.img_caption_shortcode(&[], b"x").is_empty());
@@ -456,10 +489,9 @@ fn hook_defaults_leave_shortcodes_alone() {
     assert!(hooks.post_playlist(&[], 1).is_empty());
     assert!(hooks.use_default_gallery_style(true));
     assert!(!hooks.use_default_gallery_style(false));
-    assert!(
-        hooks
-            .media_shortcode_override("audio", &[], b"x", 1)
-            .is_empty()
+    assert_eq!(
+        hooks.media_shortcode_override("audio", &[], b"x", 1),
+        Value::String(Vec::new())
     );
 }
 

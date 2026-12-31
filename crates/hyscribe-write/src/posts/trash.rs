@@ -594,13 +594,13 @@ async fn delete_attachment_theme_mod(
     write: &mut Write<'_>,
     id: u64,
     (file, guid): (&[u8], &[u8]),
+    admin: bool,
 ) -> Result<()> {
     let stylesheet = write.option_value("stylesheet").await?.unwrap_or_default();
     let stylesheet = crate::themes::text(&stylesheet);
-    // The theme's name only tells a mods option kept under it, which is
-    // not ported, and a site that has none names the stylesheet.
-    let Some(mut mods) = crate::themes::theme_mods_lookup(write, &stylesheet, &stylesheet).await?
-    else {
+    let name = hyscribe_render::theme::name_of(&stylesheet);
+    let found = crate::themes::theme_mods_lookup(write, &stylesheet, &name, admin).await?;
+    let Some(mut mods) = found else {
         return Err(Error::Unported("theme mods that are not an array"));
     };
     let mod_of = |mods: &[(Key, Value)], name: &str| {
@@ -656,7 +656,7 @@ async fn delete_attachment_theme_mod(
             .any(|name| *known == crate::themes::key(name))
     });
     if mods.len() != before {
-        crate::themes::write_theme_mods(write, (&stylesheet, &stylesheet), &mods).await?;
+        crate::themes::write_theme_mods(write, (&stylesheet, &name), &mods).await?;
     }
     let last = mods.is_empty() && before != 0;
     if logo || last && hyscribe_model::hooks::theme_supports("custom-logo") {
@@ -726,7 +726,7 @@ pub async fn wp_delete_attachment(
     let named = Value::String(id.to_string().into_bytes());
     // _delete_attachment_theme_mod(), _wp_delete_edit_root_attachment_id().
     let core = async |write: &mut Write<'_>| {
-        delete_attachment_theme_mod(write, id, (&file, &post.guid)).await?;
+        delete_attachment_theme_mod(write, id, (&file, &post.guid), ctx.is_admin).await?;
         let root = "_wp_attachment_edit_root_id";
         delete_metadata(write, Meta::Post, 0, root, &named, true).await?;
         Ok(())

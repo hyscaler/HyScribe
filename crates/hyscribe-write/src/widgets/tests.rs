@@ -34,7 +34,12 @@ async fn each_statement_can_fail() {
         store(write, "sidebars_widgets", Value::Array(lists)).await;
     };
     fails_at_each_step(setup, async |write, ()| {
-        let shown = retrieve(write, "twentytwentyfive", vec![key("sidebar-1")]).await?;
+        let shown = retrieve(
+            write,
+            ("twentytwentyfive", "Twenty Twenty-Five"),
+            vec![key("sidebar-1")],
+        )
+        .await?;
         let instance = Value::Array(vec![(key("content"), string("x"))]);
         first_settings(write, "ext_first").await?;
         first_settings(write, "ext_first").await?;
@@ -67,24 +72,41 @@ async fn a_changed_theme_s_sidebars_are_stored() {
         let stored = [kept.clone(), sidebars(&[("empty", &[])])].concat();
         store(write, "sidebars_widgets", Value::Array(stored.clone())).await;
         let registered = || vec![key("sidebar-1")];
-        let shown = retrieve(write, "twentytwentyfive", registered()).await;
+        let shown = retrieve(
+            write,
+            ("twentytwentyfive", "Twenty Twenty-Five"),
+            registered(),
+        )
+        .await;
         assert_eq!(shown.unwrap(), kept);
         // The sidebars are as registered once the empty one is left out.
         assert_eq!(stored_sidebars(write).await.unwrap(), stored);
         let two = vec![key("sidebar-1"), key("sidebar-2")];
-        let shown = retrieve(write, "twentytwentyfive", two).await.unwrap();
+        let shown = retrieve(write, ("twentytwentyfive", "Twenty Twenty-Five"), two)
+            .await
+            .unwrap();
         assert_eq!(shown.last(), Some(&(key("old"), list(&["block-2"]))));
         assert!(shown.contains(&(key("sidebar-2"), list(&[]))));
         assert_eq!(stored_sidebars(write).await.unwrap(), shown);
         // Without the option each of the theme's sidebars starts empty.
         delete_option(write, "sidebars_widgets").await.unwrap();
-        let shown = retrieve(write, "twentytwentyfive", registered()).await;
+        let shown = retrieve(
+            write,
+            ("twentytwentyfive", "Twenty Twenty-Five"),
+            registered(),
+        )
+        .await;
         let all = ["block-2", "block-3", "block-4", "block-5", "block-6"];
         let empty = sidebars(&[("wp_inactive_widgets", &all), ("sidebar-1", &[])]);
         assert_eq!(shown.unwrap(), empty);
         // No theme sidebar and no list: nothing to retrieve.
         delete_option(write, "sidebars_widgets").await.unwrap();
-        let none = retrieve(write, "twentytwentyfive", Vec::new()).await;
+        let none = retrieve(
+            write,
+            ("twentytwentyfive", "Twenty Twenty-Five"),
+            Vec::new(),
+        )
+        .await;
         assert_eq!(none.unwrap(), Vec::new());
     })
     .await;

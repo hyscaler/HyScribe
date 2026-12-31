@@ -137,8 +137,7 @@ pub(crate) fn option_entry(context: &Context, option: &str, name: &str) -> Optio
 /// `get_nav_menu_locations()`, by the theme's mods.
 fn assigned_menus(context: &Context) -> Vec<(Key, Value)> {
     let stylesheet = context.option("stylesheet").unwrap_or_default();
-    let mods = format!("theme_mods_{}", String::from_utf8_lossy(&stylesheet));
-    let locations = option_entry(context, &mods, "nav_menu_locations");
+    let locations = context.theme_mod(&String::from_utf8_lossy(&stylesheet), "nav_menu_locations");
     let locations = locations.as_ref().and_then(Value::as_array);
     locations.unwrap_or_default().to_vec()
 }

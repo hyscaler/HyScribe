@@ -3915,9 +3915,10 @@ pub const READ_WHEN_OFF: &[&str] = &[
 ];
 
 /// The prefixes of the options of [`READ_WHEN_OFF`]'s kind whose names
-/// carry an ID or a name: a widget's settings, a theme's mods and the default
-/// term of an extension's taxonomy.
-pub const READ_WHEN_OFF_PREFIXES: &[&str] = &["widget_", "theme_mods_", "default_term_"];
+/// carry an ID or a name: a widget's settings, a theme's mods, the mods kept
+/// under a theme's name before WordPress 3.4 and the default term of an
+/// extension's taxonomy.
+pub const READ_WHEN_OFF_PREFIXES: &[&str] = &["widget_", "theme_mods_", "mods_", "default_term_"];
 
 /// SQL assembled only from fixed fragments, with bound values.
 #[derive(Clone)]

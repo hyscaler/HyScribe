@@ -337,11 +337,8 @@ impl Widgets {
             });
         }
         // A theme switched back to has its widgets of then mapped and stored.
-        let mods = format!("theme_mods_{}", site.stylesheet());
-        let mods = site.option(&mods);
-        if let Some(Maybe::Value(mods)) = mods.as_deref().map(maybe_unserialize)
-            && matches!(mods.get_str("sidebars_widgets"), Some(Value::Array(_)))
-        {
+        let mods = site.theme_mods();
+        if matches!(mods.get_str("sidebars_widgets"), Some(Value::Array(_))) {
             return None;
         }
         // `retrieve_widgets()` stores nothing only for sidebars as registered.

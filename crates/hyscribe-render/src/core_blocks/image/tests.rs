@@ -7,6 +7,26 @@ use crate::site::Request;
 use crate::template::Renderer;
 use crate::theme::twentytwentyfive;
 
+#[test]
+fn a_bare_source_is_true_but_an_empty_value_is_false() {
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let site = DefaultInstall {
+        home: b"http://127.0.0.1:8081".to_vec(),
+    };
+    let cases = [
+        ("src", "<img src>"),
+        ("src=", ""),
+        ("src=''", ""),
+        ("src=0", ""),
+    ];
+    for (src, expected) in cases {
+        let markup = format!("<!-- wp:image --><img {src}><!-- /wp:image -->");
+        let ours = Renderer::new(&theme, &site, &request).render(markup.as_bytes());
+        assert_eq!(ours, expected.as_bytes(), "{src}");
+    }
+}
+
 /// Every case of `reference/image/golden.sh`.
 #[test]
 fn matches_php() {

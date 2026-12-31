@@ -256,6 +256,68 @@ async fn media_writes_match_php() {
     assert_eq!(kept, [&"binned.png"]);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_admin_moves_the_old_logo() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = loaded().await;
+    let mut conn = connect(&db).await;
+    for sql in [
+        "DELETE FROM wp_options WHERE option_name IN ('theme_mods_twentytwentyfive', 'current_theme')",
+        r#"INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('mods_Twenty Twenty-Five', 'a:1:{s:11:"custom_logo";i:807;}', 'off')"#,
+    ] {
+        conn.execute(sql).await.unwrap();
+    }
+    hyscribe_db::cache::flush(&db);
+    let (site, cookies) = site(&db, dir.path(), false).await;
+    let modern = "theme_mods_twentytwentyfive";
+    let legacy = "mods_Twenty Twenty-Five";
+    let mut write = site.writer.as_ref().unwrap().begin().await.unwrap();
+    write.update_option("blogname", b"Pending").await.unwrap();
+    tokio::task::block_in_place(|| {
+        let reads = crate::reads::Reads::new(&site, tokio::runtime::Handle::current());
+        let mods = reads.mods("twentytwentyfive", false);
+        assert_eq!(mods.get_str("custom_logo"), Some(&Value::Int(807)));
+        {
+            let (jobs, _) = tokio::sync::mpsc::channel(1);
+            let _inside = hyscribe_db::Within::action(jobs, write.wrote());
+            assert_eq!(reads.mods("twentytwentyfive", true), mods);
+            assert!(!reads.met_error());
+        }
+        reads.fail(hyscribe_db::DbError::out_of_time());
+        assert_eq!(reads.mods("twentytwentyfive", true), mods);
+    });
+    drop(write);
+    assert!(site.db.option(modern).await.unwrap().is_none());
+    let kept = site.db.option(legacy).await.unwrap().unwrap();
+    let response = sent(&site, &cookies, "action=get-attachment&id=807").await;
+    let logo = page_of(response).await;
+    assert!(logo.ends_with("\"mediaStates\":\"Logo\"}}"), "{logo}");
+    assert!(site.db.option(legacy).await.unwrap().is_none());
+    assert_eq!(site.db.option(modern).await.unwrap(), Some(kept));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_theme_s_old_mods_are_found_under_its_own_name() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = loaded().await;
+    let mut conn = connect(&db).await;
+    for sql in [
+        "DELETE FROM wp_options WHERE option_name IN ('theme_mods_twentytwentyfour', 'current_theme')",
+        r#"INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('mods_Twenty Twenty-Four', 'a:1:{s:11:"custom_logo";i:5;}', 'off')"#,
+    ] {
+        conn.execute(sql).await.unwrap();
+    }
+    hyscribe_db::cache::flush(&db);
+    let (site, _) = site(&db, dir.path(), false).await;
+    tokio::task::block_in_place(|| {
+        let reads = crate::reads::Reads::new(&site, tokio::runtime::Handle::current());
+        let mods = reads.mods("twentytwentyfour", false);
+        assert_eq!(mods.get_str("custom_logo"), Some(&Value::Int(5)));
+    });
+}
+
 /// The site icon's and logo's states, a size read from the file where the
 /// metadata has none, a parent edited in the site editor, and what is not
 /// ported: a file by its absolute path.

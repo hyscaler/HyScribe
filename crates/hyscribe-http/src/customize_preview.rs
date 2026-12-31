@@ -577,10 +577,11 @@ async fn prepare(
             let capability = partial.capability.as_deref();
             capability.is_none_or(|name| viewer.can_now(&held, handle.clone(), name, 0))
         });
+        let before = reads.reads.mods(&own, false);
         let ctx = front.ctx;
-        (prepared, salt, ctx, menus, partials)
+        (prepared, salt, ctx, menus, partials, before)
     }));
-    let Ok((prepared, salt, ctx, menus, mut partials)) = job.await else {
+    let Ok((prepared, salt, ctx, menus, mut partials, before)) = job.await else {
         let none = menus::Previewed::default();
         return Ok(Overlay::new(
             HashMap::new(),
@@ -597,7 +598,7 @@ async fn prepare(
         ctx,
         salt: salt.as_deref(),
     };
-    let laid = lay((site, &front), stylesheet, &prepared, &mut chrome);
+    let laid = lay((site, &front), (stylesheet, before), &prepared, &mut chrome);
     chrome.told.values = laid.shown;
     chrome.told.values.extend(menus.shown.iter().cloned());
     chrome.validities.extend(menus.validities.iter().cloned());
@@ -1021,7 +1022,7 @@ struct Laid {
 /// The values to lay over the options, and what each setting shows.
 fn lay(
     (site, front): (&Site, &Front),
-    stylesheet: &str,
+    (stylesheet, before): (&str, Value),
     prepared: &[Prepared],
     chrome: &mut Chrome,
 ) -> Laid {
@@ -1033,7 +1034,6 @@ fn lay(
     let running = site.running.as_ref();
     let mut patch = Vec::new();
     let mods_name = format!("theme_mods_{stylesheet}");
-    let before = stored(site, &mods_name);
     let mut mods = before.clone();
     let mut options: HashMap<String, Value> = HashMap::new();
     let mut laid_mods = false;

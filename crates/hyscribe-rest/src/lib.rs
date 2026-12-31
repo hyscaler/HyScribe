@@ -95,6 +95,15 @@ pub struct PackagedTheme {
 pub trait Site {
     /// `get_option( $name )`.
     fn option(&self, name: &str) -> Option<Vec<u8>>;
+    /// `get_theme_mods()` for the active stylesheet.
+    fn theme_mods(&self, stylesheet: &str) -> Value {
+        hyscribe_render::theme::mods(
+            stylesheet,
+            |key| self.option(key),
+            || self.theme().name(),
+            |_| {},
+        )
+    }
     /// Whether the site's own theme is not one it has, so that it is served
     /// with the default theme, which [`Site::option`] then names as the
     /// active one: nothing is written for it.
@@ -713,6 +722,11 @@ impl Context<'_> {
     /// `get_option( $name )`.
     pub(crate) fn option(&self, name: &str) -> Option<Vec<u8>> {
         self.site.option(name)
+    }
+
+    /// `get_theme_mod( $name )` before its filter.
+    pub(crate) fn theme_mod(&self, stylesheet: &str, name: &str) -> Option<Value> {
+        self.site.theme_mods(stylesheet).get_str(name).cloned()
     }
 
     /// `rest_url( $path )`.

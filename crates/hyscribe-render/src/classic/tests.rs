@@ -5199,3 +5199,28 @@ fn the_category_names_its_post_and_refuses_what_is_not_ported() {
     assert_eq!(listed(vec![text(", "), text(""), array]), Err(Unserved));
     assert_eq!(listed(vec![text(", "), text("multiple")]), Err(Unserved));
 }
+
+/// `get_next_comments_link( $label, $max_page, $page )` before any comments
+/// are set up: a link while the next page is one of `$max_page`.
+#[test]
+fn the_next_comments_link_needs_no_comments_for_a_page_count_given() {
+    let site = Fixture::default();
+    let next = |args: &[Value]| {
+        let shown = on_page(
+            &site,
+            vec![post(1, "post")],
+            (&|_| true, false),
+            |page, scope| page.get(scope, "get_next_comments_link", args),
+        );
+        String::from_utf8(shown.unwrap().to_php_string()).unwrap()
+    };
+    let label = text("Newer");
+    let second = next(&[label.clone(), Value::Int(2)]);
+    assert!(second.contains("cpage=2"), "{second}");
+    assert!(second.ends_with(">Newer</a>"), "{second}");
+    assert_eq!(next(&[label.clone(), Value::Int(2), Value::Int(0)]), second);
+    let third = next(&[label.clone(), Value::Int(3), Value::Int(2)]);
+    assert!(third.contains("cpage=3"), "{third}");
+    assert_eq!(next(&[label.clone(), Value::Int(1)]), "");
+    assert_eq!(next(&[label]), "");
+}

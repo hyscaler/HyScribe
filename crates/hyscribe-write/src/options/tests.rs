@@ -505,6 +505,33 @@ async fn a_changed_autoload_alone_is_a_change() {
     .await;
 }
 
+/// `update_option()` without an `$autoload` keeps the flag of a row stored
+/// with autoload off or no, as WordPress does, and evaluates an automatic
+/// one again.
+#[tokio::test]
+async fn an_update_keeps_the_autoload_off_of_a_row() {
+    rolled_back(async |write| {
+        for (name, flag) in [("oracle_off", "off"), ("oracle_no", "no")] {
+            write.add_option(name, b"1", flag).await.unwrap();
+            let updated = update_option(write, name, &text("2"), None).await;
+            assert!(updated.unwrap());
+            assert_eq!(write.option_autoload(name).await.unwrap().unwrap(), flag);
+        }
+        write
+            .add_option("oracle_auto", b"1", "auto-off")
+            .await
+            .unwrap();
+        update_option(write, "oracle_auto", &text("2"), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            write.option_autoload("oracle_auto").await.unwrap().unwrap(),
+            "auto"
+        );
+    })
+    .await;
+}
+
 mod meta;
 
 #[tokio::test]

@@ -374,8 +374,10 @@ async fn term_archive(
     // `get_queried_object()`: the first term of the first clause.
     let object = clauses.iter().flatten().next().and_then(term_of).cloned();
     let tree = if taxonomy.hierarchical {
-        let children = site.options.get(&format!("{}_children", taxonomy.name));
-        children.and_then(|tree| decode(tree).ok())
+        let children = site
+            .option_by_name(&format!("{}_children", taxonomy.name))
+            .await?;
+        children.and_then(|tree| decode(&tree).ok())
     } else {
         None
     };

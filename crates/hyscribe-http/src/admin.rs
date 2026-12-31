@@ -2076,8 +2076,9 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
         // `include_children` of a hierarchical taxonomy.
         let found = match own.iter().find(|t| t.name == taxonomy) {
             Some(own) if own.hierarchical => {
-                let tree = admin.site.options.get(&format!("{taxonomy}_children"));
-                let tree = tree.and_then(|tree| hyscribe_phpser::decode(tree).ok());
+                let name = format!("{taxonomy}_children");
+                let tree = admin.reads.reads.wait(admin.site.option_by_name(&name));
+                let tree = tree.and_then(|tree| hyscribe_phpser::decode(&tree).ok());
                 crate::query::with_children(&tree.unwrap_or(Value::Null), found)
             }
             _ => found,

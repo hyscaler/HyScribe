@@ -10,7 +10,7 @@ use tower::ServiceExt;
 use super::saves::tests::{AFTER, ANSWERS, CASES, asked, case_row, hs};
 use super::*;
 use crate::router;
-use crate::tests::oracle_site;
+use crate::tests::{oracle_site, saves_changed};
 
 async fn get(site: &Arc<Site>, uri: &str, host: &str, cookie: &str) -> Response {
     let mut request = axum::http::Request::builder()
@@ -2350,7 +2350,8 @@ async fn the_posts_list_takes_the_children_of_a_hierarchical_taxonomy_only() {
     hyscribe_testkit::writes::load_default_install(&db)
         .await
         .unwrap();
-    // Term 9801 has the child 9802 in the hierarchical `ext_cat`; the flat
+    // Term 9801 has the child 9802 in the hierarchical `ext_cat`, whose
+    // tree is stored with autoload off and read by name; the flat
     // `ext_kind` holds a tree of its own for its term 9803.
     let mut sql = String::from(
         "INSERT INTO wp_terms (term_id, name, slug, term_group) VALUES
@@ -2359,7 +2360,7 @@ async fn the_posts_list_takes_the_children_of_a_hierarchical_taxonomy_only() {
            (9801, 9801, 'ext_cat', '', 0, 0), (9802, 9802, 'ext_cat', '', 9801, 0),
            (9803, 9803, 'ext_kind', '', 0, 0);
          INSERT INTO wp_options (option_name, option_value, autoload) VALUES
-           ('ext_cat_children', 'a:1:{i:9801;a:1:{i:0;i:9802;}}', 'auto'),
+           ('ext_cat_children', 'a:1:{i:9801;a:1:{i:0;i:9802;}}', 'off'),
            ('ext_kind_children', 'a:1:{i:9803;a:1:{i:0;i:9802;}}', 'auto');",
     );
     sql.push_str(TEST_PLUGIN_ACTIVE);
@@ -3338,6 +3339,78 @@ async fn a_list_sent_back_saves_no_mode() {
     assert_eq!(asked.status(), StatusCode::OK);
     let list = page_of(send(&site, "GET", "/hs-admin/edit", &cookies, None).await).await;
     assert!(list.contains("table-view-excerpt"), "{list}");
+}
+
+/// The General, Writing and Reading screens read an option stored with
+/// autoload off, no or auto-off by name, as `get_option()` does: the same
+/// values stored autoloaded and stored off make one page, which differs
+/// from the default install's.
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_screens_read_options_stored_with_autoload_off() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    let screens = async |flags: Option<[&str; 3]>| {
+        hyscribe_testkit::writes::load_default_install(&db)
+            .await
+            .unwrap();
+        if let Some([first, second, third]) = flags {
+            let sql = format!(
+                "INSERT INTO wp_options (option_name, option_value, autoload) VALUES \
+                 ('show_on_front', 'page', '{first}'), ('page_on_front', '2', '{second}'), \
+                 ('page_for_posts', '4', '{third}'), ('timezone_string', 'Asia/Kolkata', '{first}'), \
+                 ('users_can_register', '1', '{second}'), ('default_comment_status', 'closed', '{third}'), \
+                 ('posts_per_page', '3', '{first}'), ('blogdescription', 'Off tagline', '{second}') \
+                 ON DUPLICATE KEY UPDATE option_value = VALUES(option_value), autoload = VALUES(autoload)"
+            );
+            hyscribe_testkit::writes::run_sql(&db, sql).await.unwrap();
+        }
+        saves_changed();
+        let dir = tempfile::tempdir().unwrap();
+        let (site, cookies) = logged_in(&db.name, dir.path()).await;
+        let mut pages = Vec::new();
+        for screen in ["general", "writing", "reading"] {
+            let path = format!("/hs-admin/options-{screen}");
+            let reply = send(&site, "GET", &path, &cookies, None).await;
+            assert_eq!(reply.status(), StatusCode::OK, "{path}");
+            pages.push(page_of(reply).await);
+        }
+        pages
+    };
+    let default = screens(None).await;
+    let loaded = screens(Some(["on", "yes", "auto-on"])).await;
+    let off = screens(Some(["off", "no", "auto-off"])).await;
+    assert_ne!(loaded, default);
+    assert!(loaded[0].contains("Off tagline"));
+    // The nonces differ with each login.
+    let masked = |page: &String| {
+        let mut out = String::new();
+        let mut token = String::new();
+        for c in page.chars().chain(Some(' ')) {
+            if c.is_ascii_alphanumeric() {
+                token.push(c);
+                continue;
+            }
+            let nonce = token.len() == 10 && token.bytes().all(|b| b.is_ascii_hexdigit());
+            out.push_str(if nonce { "%nonce%" } else { &token });
+            token.clear();
+            out.push(c);
+        }
+        out
+    };
+    for (off, loaded) in off.iter().zip(&loaded) {
+        let (off, loaded) = (masked(off), masked(loaded));
+        let differ: Vec<_> = off
+            .lines()
+            .zip(loaded.lines())
+            // The clock lines tick.
+            .filter(|(a, b)| a != b && !a.contains("time is <code>"))
+            .collect();
+        assert!(differ.is_empty(), "{differ:#?}");
+        assert_eq!(off.len(), loaded.len());
+    }
 }
 
 /// In primary mode a view of the Permalinks screen refreshes the rewrite

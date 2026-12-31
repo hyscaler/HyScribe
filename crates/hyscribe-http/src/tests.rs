@@ -5093,6 +5093,83 @@ async fn additional_css_pages_match_php() {
     }
 }
 
+/// Every option the host reads from the loaded set under a literal name
+/// is one `hyscribe_db::READ_WHEN_OFF` loads when its row is stored with
+/// autoload off (or has a prefix of `READ_WHEN_OFF_PREFIXES`), so a name
+/// added to the code is added to the list. Transients are read by name.
+#[test]
+fn the_options_the_host_reads_are_loaded_when_stored_with_autoload_off() {
+    use hyscribe_db::{READ_WHEN_OFF, READ_WHEN_OFF_PREFIXES};
+    fn sources(dir: &std::path::Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap().to_string();
+            if path.is_dir() {
+                if name != "tests" {
+                    sources(&path, found);
+                }
+            } else if name.ends_with(".rs") && name != "tests.rs" {
+                let text = std::fs::read_to_string(&path).unwrap();
+                found.push(text.split("#[cfg(test)]").next().unwrap().to_string());
+            }
+        }
+    }
+    let mut files = Vec::new();
+    sources(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut files,
+    );
+    let mut names = std::collections::BTreeSet::new();
+    for text in &files {
+        for call in ["option(\"", "raw_option(\"", "options.get(\""] {
+            for rest in text.split(call).skip(1) {
+                names.insert(rest.split('"').next().unwrap().to_string());
+            }
+        }
+    }
+    assert!(names.contains("show_on_front") && names.contains("blog_public"));
+    let missing: Vec<&String> = names
+        .iter()
+        .filter(|name| {
+            // A user's options are not in the options table.
+            let read_by_name = ["_transient_", "_site_transient_", "user-settings"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix));
+            let loaded = READ_WHEN_OFF.contains(&name.as_str())
+                || READ_WHEN_OFF_PREFIXES
+                    .iter()
+                    .any(|prefix| name.starts_with(prefix));
+            !read_by_name && !loaded
+        })
+        .collect();
+    assert!(missing.is_empty(), "not in READ_WHEN_OFF: {missing:?}");
+}
+
+/// The pages of `reference/pages/autoload-off.list` over the options of
+/// `reference/pages/autoload-off.sql`, each stored with autoload off, no or
+/// auto-off: a static front page and posts page, pretty permalinks, a
+/// private site, sticky posts and the other options `get_option()` reads by
+/// name, in `wordpress_saves`.
+#[tokio::test(flavor = "multi_thread")]
+async fn pages_of_options_stored_with_autoload_off_match_php() {
+    let _saves = admin::tests::SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_config()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let state = include_str!("../../../reference/pages/autoload-off.sql");
+    hyscribe_testkit::writes::run_sql(&db, state.to_string())
+        .await
+        .unwrap();
+    saves_changed();
+    let golden = include_str!("../tests/golden/pages-autoload-off.tsv");
+    assert_listed_pages(hyscribe_testkit::saves::name(), golden, None, "").await;
+    assert_eq!(golden.lines().count(), 17);
+}
+
 /// The pages of `reference/pages/rendered.list` over the posts of
 /// `reference/rest/rendered.sql`: the players, playlists and their scripts,
 /// `[embed]` and the URLs of media, and their feeds, in `wordpress_saves`.
@@ -5876,7 +5953,7 @@ async fn author_archives_off_answer_404() {
 
 /// Empties the object cache of `wordpress_saves`, under each prefix the
 /// tests write to by SQL, as an operator flushes after such a write.
-fn saves_changed() {
+pub(crate) fn saves_changed() {
     for prefix in ["wp_", "broken_"] {
         hyscribe_db::cache::flush(&Database {
             name: hyscribe_testkit::saves::name().into(),

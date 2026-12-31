@@ -545,13 +545,26 @@ impl Db {
     }
 
     /// Every option WordPress loads on each request, but those whose names
-    /// are secrets or roles, which are read by name when asked (ADR 0026).
+    /// are secrets or roles, which are read by name when asked (ADR 0026),
+    /// and the [`READ_WHEN_OFF`] ones stored with autoload off, in one
+    /// statement so a write to the options table drops them with the rest.
     pub async fn autoload_options(&self) -> Result<Arc<cache::Options>, DbError> {
         // WordPress 6.6 and later write on/auto/auto-on; older rows say yes.
-        let sql = Sql::new(
+        let mut sql = Sql::new(
             "SELECT option_name, option_value FROM {prefix}options \
-             WHERE autoload IN ('yes', 'on', 'auto-on', 'auto') ORDER BY option_id",
+             WHERE autoload IN ('yes', 'on', 'auto-on', 'auto') OR option_name IN (''",
         );
+        for name in READ_WHEN_OFF {
+            sql.push(", ?");
+            sql.bind(Bind::Text((*name).to_string()));
+        }
+        sql.push(")");
+        for prefix in READ_WHEN_OFF_PREFIXES {
+            sql.push(" OR option_name LIKE ?");
+            // `_` is a wildcard of LIKE.
+            sql.bind(Bind::Text(format!("{}%", prefix.replace('_', "\\_"))));
+        }
+        sql.push(" ORDER BY option_id");
         let records = self.read(sql, true).await?;
         self.site.alloptions(records, |records| {
             let options = records.iter().map(|row| {
@@ -3210,6 +3223,64 @@ pub enum StatusOrder {
     /// Last modified first.
     ModifiedDesc,
 }
+
+/// The options HyScribe reads from the loaded set that `get_option()` finds
+/// by name when stored with autoload off, loaded with the autoloaded rows.
+/// A test in `hyscribe-http` keeps the list complete.
+pub const READ_WHEN_OFF: &[&str] = &[
+    "WPLANG",
+    "active_plugins",
+    "admin_email",
+    "admin_email_lifespan",
+    "avatar_default",
+    "avatar_rating",
+    "blog_charset",
+    "blog_public",
+    "blogdescription",
+    "blogname",
+    "category_base",
+    "category_children",
+    "cron",
+    "current_theme",
+    "date_format",
+    "db_upgraded",
+    "db_version",
+    "default_comments_page",
+    "gmt_offset",
+    "home",
+    "html_type",
+    "page_comments",
+    "page_for_posts",
+    "page_on_front",
+    "permalink_structure",
+    "posts_per_page",
+    "posts_per_rss",
+    "rewrite_rules",
+    "show_avatars",
+    "show_on_front",
+    "sidebars_widgets",
+    "site_icon",
+    "siteurl",
+    "start_of_week",
+    "sticky_posts",
+    "stylesheet",
+    "tag_base",
+    "template",
+    "theme_switched",
+    "time_format",
+    "timezone_string",
+    "upload_path",
+    "upload_url_path",
+    "uploads_use_yearmonth_folders",
+    "users_can_register",
+    "wp_attachment_pages_enabled",
+    "wp_page_for_privacy_policy",
+    "wp_random_base",
+];
+
+/// The prefixes of such options whose names carry an ID: a widget's settings
+/// and a theme's mods.
+pub const READ_WHEN_OFF_PREFIXES: &[&str] = &["widget_", "theme_mods_"];
 
 /// SQL assembled only from fixed fragments, with bound values.
 #[derive(Clone)]

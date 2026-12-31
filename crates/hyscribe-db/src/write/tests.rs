@@ -3058,3 +3058,53 @@ async fn finds_the_newest_additional_css_post() {
         Some(new)
     );
 }
+
+/// The options HyScribe reads from the loaded set are loaded when their
+/// rows are stored with autoload off, no other off row is, and a write by
+/// HyScribe or one made directly in the database shows on the next read.
+#[tokio::test]
+async fn options_stored_with_autoload_off_are_loaded_when_the_host_reads_them() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let config = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    fresh_saves(&config).await;
+    let writer = Writer::open(&config, Mode::Primary).await.unwrap().unwrap();
+    let db = Db::connect(&config).await.unwrap();
+    let mut write = writer.begin().await.unwrap();
+    let big = vec![b'x'; 100_000];
+    for (name, value, flag) in [
+        ("show_on_front", &b"page"[..], "off"),
+        ("page_on_front", b"7", "no"),
+        ("widget_text", b"w", "off"),
+        ("theme_mods_ipsum", b"t", "auto-off"),
+        ("hyscribe_unrelated_off", &big[..], "off"),
+        ("wp_user_roles", b"roles", "off"),
+    ] {
+        write.add_option(name, value, flag).await.unwrap();
+    }
+    write.commit().await.unwrap();
+    let options = db.autoload_options().await.unwrap();
+    assert_eq!(options["show_on_front"], b"page");
+    assert_eq!(options["page_on_front"], b"7");
+    assert_eq!(options["widget_text"], b"w");
+    assert_eq!(options["theme_mods_ipsum"], b"t");
+    assert!(!options.contains_key("hyscribe_unrelated_off"));
+    assert!(!options.contains_key("wp_user_roles"));
+    assert!(options.contains_key("blogname"));
+    let mut write = writer.begin().await.unwrap();
+    write
+        .update_option("show_on_front", b"posts")
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let options = db.autoload_options().await.unwrap();
+    assert_eq!(options["show_on_front"], b"posts");
+    let direct =
+        "UPDATE wp_options SET option_value = 'direct' WHERE option_name = 'page_on_front'";
+    sqlx::query(direct).execute(&writer.pool).await.unwrap();
+    db.flush();
+    let options = db.autoload_options().await.unwrap();
+    assert_eq!(options["page_on_front"], b"direct");
+}

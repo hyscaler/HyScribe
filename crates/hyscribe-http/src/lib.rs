@@ -849,6 +849,16 @@ impl Site {
         self.url(name).or(stored).unwrap_or_default()
     }
 
+    /// The option `name` as `get_option()` finds it, for a name no literal
+    /// of the code gives (`{taxonomy}_children`): the loaded set, or by name
+    /// where its row is stored with autoload off.
+    pub(crate) async fn option_by_name(&self, name: &str) -> Result<Option<Vec<u8>>, DbError> {
+        match self.options.get(name) {
+            Some(value) => Ok(Some(value.clone())),
+            None => self.db.option(name).await,
+        }
+    }
+
     /// The address a configured constant sets for the option `name`.
     fn url(&self, name: &str) -> Option<&[u8]> {
         let (_, url) = self.urls.iter().find(|(option, _)| *option == name)?;

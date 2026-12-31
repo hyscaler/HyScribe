@@ -37,6 +37,10 @@
 #   of reference/pages/custom-css.sql, which it adds: the Additional CSS of a
 #   block theme, which goes into its global styles (the options name the
 #   theme mod custom_css_post_id)
+#   autoload-off: reference/default-install/php.sh up, over the pages, posts
+#   and options of reference/pages/autoload-off.sql, which it adds: options
+#   of several areas stored with autoload off, no and auto-off, which
+#   get_option() reads by name
 #   rendered: reference/default-install/php.sh up, over the posts of
 #   reference/rest/rendered.sql, which it adds: players, playlists and embeds
 # A hashed run also writes the day it ran as pages-<list>.clock (noon UTC,
@@ -47,7 +51,7 @@
 # reset it after.
 set -euo pipefail
 
-LIST="${1:?usage: $0 default|ttd|site-edits|comments|titles|authors|custom-css|rendered|folder|default-<theme>|ttd-<theme>}"
+LIST="${1:?usage: $0 default|ttd|site-edits|comments|titles|authors|custom-css|autoload-off|rendered|folder|default-<theme>|ttd-<theme>}"
 DOCKER="${DOCKER:-docker}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
 DB="${HYSCRIBE_DB_CONTAINER:-hyscribe-default-install-db}"
@@ -59,6 +63,9 @@ case "$LIST" in
   default-*) HASHED=1 ;;
 esac
 BASE="${HYSCRIBE_PHP_BASE:-http://127.0.0.1:8081}"
+# HYSCRIBE_PHP_HOST names the host the site answers as, when php.sh listens
+# on another port (HYSCRIBE_PHP_PORT) but HYSCRIBE_PHP_HOME says 127.0.0.1:8081.
+HOST_HEADER="${HYSCRIBE_PHP_HOST:-}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/crates/hyscribe-http/tests/golden/pages-$LIST.tsv"
 RAW="$ROOT/target/pages/$LIST.tsv"
@@ -83,7 +90,7 @@ if [ -n "$TTD" ]; then
 fi
 if [ "$LIST" = site-edits ]; then
   "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only "$DATABASE" < "$ROOT/reference/site-edits/content.sql"
-elif [ "$LIST" = comments ] || [ "$LIST" = titles ] || [ "$LIST" = authors ] || [ "$LIST" = custom-css ]; then
+elif [ "$LIST" = comments ] || [ "$LIST" = titles ] || [ "$LIST" = authors ] || [ "$LIST" = custom-css ] || [ "$LIST" = autoload-off ]; then
   "$DOCKER" exec "$DB" mariadb -uroot -preference-only "$DATABASE" -e "DELETE FROM wp_posts WHERE post_type = 'wp_navigation'"
   "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only "$DATABASE" < "$ROOT/reference/pages/$LIST.sql"
 elif [ "$LIST" = rendered ]; then
@@ -105,7 +112,7 @@ while IFS= read -r line; do
   options=${line%%$'\t'*}
   path=${line#*$'\t'}
   cookie=$(python3 -I -c 'import sys, urllib.parse as u; print(u.parse_qs(sys.argv[1], keep_blank_values=True).get("_cookie", [""])[0], end="")' "$options")
-  curl -g -s -D "$HEADERS" -o "$TMP" -H "X-HyScribe-Options: $options" ${cookie:+-b "$cookie"} "$BASE$path" > /dev/null
+  curl -g -s -D "$HEADERS" -o "$TMP" -H "X-HyScribe-Options: $options" ${HOST_HEADER:+-H "Host: $HOST_HEADER"} ${cookie:+-b "$cookie"} "$BASE$path" > /dev/null
   status=$(head -n 1 "$HEADERS" | cut -d ' ' -f 2)
   location=$(grep -i '^location:' "$HEADERS" | cut -d ' ' -f 2 | tr -d '\r' || true)
   redirect_by=$(grep -i '^x-redirect-by:' "$HEADERS" | cut -d ' ' -f 2- | tr -d '\r' || true)

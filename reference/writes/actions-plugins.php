@@ -36,8 +36,7 @@ $plugins_run = function ( $action, $plugin ) use ( $admin_code, $admin_run ) {
 
 // A view of the Plugins screen: its list's prepare_items(), which keeps
 // what recently_activated holds of the last week, then, as plugins.php does
-// once its header is printed, validate_active_plugins(), which deactivates
-// the active plugins whose files are gone.
+// once its header is printed, validate_active_plugins().
 $plugins_view = function () {
 	set_current_screen( 'plugins' );
 	_get_list_table( 'WP_Plugins_List_Table', array( 'screen' => 'plugins' ) )->prepare_items();
@@ -232,16 +231,22 @@ return array(
 	'admin-plugins-deactivate-kept'     => $plugins_case( array( $plugins_file, 'wordfence/wordfence.php' ), null, 'deactivate' ),
 	'admin-plugins-deactivate-inactive' => $plugins_case( array(), $plugins_recent, 'deactivate' ),
 	'admin-plugins-view'                => array( 'action' => $plugins_view ),
-	// Active plugins whose files are gone, or whose paths climb, are
-	// deactivated on the view; the others keep their places in the list,
-	// and an entry stored apart from its plugin_basename() is left listed.
-	'admin-plugins-view-missing'        => array(
+	// An active plugin whose path climbs is deactivated on the view; one
+	// whose file is there keeps its place in the list, and an entry stored
+	// apart from its plugin_basename() is left listed.
+	'admin-plugins-view-unported'       => array(
 		'setup'  => function () {
+			wp_mkdir_p( WP_PLUGIN_DIR . '/gone' );
+			file_put_contents( WP_PLUGIN_DIR . '/gone/gone.php', "<?php\n/* Plugin Name: Gone */\n" );
+			wp_clean_plugins_cache();
 			update_option( 'active_plugins', array( 'gone/gone.php', '../x.php', ' spaced/s.php', 'back\\slash.php', 'c:/y.php', '/lead/l.php', 'a//b.php', 'trail/', 'gone/gone.php' ) );
 		},
-		'action' => $plugins_view,
+		'action' => function () use ( $plugins_view ) {
+			$plugins_view();
+			unlink( WP_PLUGIN_DIR . '/gone/gone.php' );
+			rmdir( WP_PLUGIN_DIR . '/gone' );
+		},
 	),
-	'admin-plugins-view-missing-kept'   => $plugins_case( array( 'gone/gone.php', $plugins_file ), null, 'view' ),
 	'admin-plugins-view-valid'          => $plugins_case( array( $plugins_file ), null, 'view' ),
 	'admin-plugins-view-recent'         => array(
 		'setup'  => function () use ( $plugins_recent ) {

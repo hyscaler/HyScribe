@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-31: Fixes after v0.2.15
+
+- Fixed: saving the Menus screen under an installed theme answered 500 and wrote nothing, since v0.2.14. The theme's name was read in a way the save does not allow. Every action of the screen is now tested under an installed theme
+- Fixed: a view of the Plugins screen deactivated each active plugin no installed extension stands in for, so PHP WordPress ran without it after a switch back. WordPress deactivates a plugin only when its file is gone, which HyScribe cannot see, so such a plugin now stays active and the screen names it as one HyScribe does not run. A path that climbs out of the plugins folder is still deactivated, as in WordPress
+
 ## 2026-12-31: v0.2.15
 
 - v0.2.14 with the two fixes below and nothing else, each checked against screens and answers recorded from PHP 7.2

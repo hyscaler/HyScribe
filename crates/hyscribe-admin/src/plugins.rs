@@ -161,6 +161,10 @@ pub struct FailedUpgrade {
     pub reason: String,
 }
 
+/// What the active plugins no installed extension stands in for are listed
+/// after.
+const UNPORTED: &str = "HyScribe does not run these active plugins, as no installed extension stands in for them. They stay active for WordPress:";
+
 /// What the screen says when the kept index cannot offer updates.
 const STALE: &str = "The update information from the plugin registry is out of date, so no updates are shown. The service fetches it again when <code>EXTENSION_UPDATE_CHECK</code> is on, as <code>hyscribe plugin update --check</code> does.";
 
@@ -303,25 +307,33 @@ pub(crate) fn active_plugins(stored: Option<Vec<u8>>) -> Option<Vec<String>> {
     Some(files)
 }
 
-/// `validate_active_plugins()`'s notices for the `active` plugins that are
-/// not `installed`, without the write that deactivates them.
+/// The notices of the `active` plugins that are not `installed`, without
+/// the write that deactivates one: `validate_active_plugins()`'s for an
+/// invalid path, and HyScribe's own for those no extension stands in for.
+/// Their files may well be there for PHP, so they stay active.
 fn missing_plugins(active: &[String], installed: &[Plugin]) -> String {
     let missing = active
         .iter()
         .filter(|file| !installed.iter().any(|plugin| &&plugin.file == file));
-    let notices = missing.map(|file| {
-        let error = if invalid_path(file) {
-            "Invalid plugin path."
-        } else {
-            "Plugin file does not exist."
-        };
+    let (invalid, unported): (Vec<&String>, Vec<&String>) =
+        missing.partition(|file| invalid_path(file));
+    let mut notices = String::new();
+    for file in invalid {
         let message = format!(
-            "The plugin <code>{}</code> has been deactivated due to an error: {error}",
+            "The plugin <code>{}</code> has been deactivated due to an error: Invalid plugin path.",
             esc_html(file.as_bytes())
         );
-        wp_admin_notice(&message, "message", "error", true, "")
-    });
-    notices.collect()
+        notices.push_str(&wp_admin_notice(&message, "message", "error", true, ""));
+    }
+    if !unported.is_empty() {
+        let files = unported
+            .iter()
+            .map(|file| format!("<code>{}</code>", esc_html(file.as_bytes())));
+        let files = files.collect::<Vec<_>>().join(", ");
+        let message = format!("{UNPORTED} {files}");
+        notices.push_str(&wp_admin_notice(&message, "", "notice-warning", true, ""));
+    }
+    notices
 }
 
 /// `recently_activated` as `prepare_items()` keeps it at `now`: the plugins

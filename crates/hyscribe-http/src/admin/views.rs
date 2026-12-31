@@ -55,10 +55,9 @@ pub(super) struct View {
     /// Whether the view is the Permalinks screen's, which refreshes the rules.
     rules: bool,
     reset_front: bool,
-    /// The plugin files installed, where the view is the Plugins screen's,
-    /// which keeps the plugins recently active and deactivates the active
-    /// ones no plugin stands in for.
-    plugins: Option<Vec<String>>,
+    /// Whether the view is the Plugins screen's, which keeps the plugins
+    /// recently active and deactivates the active ones of an invalid path.
+    plugins: bool,
     /// The block editor's post, for a page whose preloads are all answered.
     editor: Option<Target>,
     /// Whether the view is the site editor's page, its preloads answered.
@@ -185,10 +184,7 @@ pub(super) fn plan(
         reset_front: path == "/hs-admin/options-reading"
             && admin.can("manage_options")
             && hyscribe_admin::settings::reset_front(admin),
-        plugins: (path == "/hs-admin/plugins").then(|| {
-            let (installed, _) = admin.site.installed_plugins(admin.reads.now);
-            installed.into_iter().map(|plugin| plugin.file).collect()
-        }),
+        plugins: path == "/hs-admin/plugins",
         editor: editor.filter(|target| answered_before(admin, target, &preloads)),
         site_editor: path == "/hs-admin/site-editor" && site_editor_before(admin, query, &preloads),
         new_classic,
@@ -302,7 +298,7 @@ pub(super) fn quick_press(admin: &Admin) -> View {
         settings: false,
         rules: false,
         reset_front: false,
-        plugins: None,
+        plugins: false,
         editor: None,
         site_editor: false,
         new_classic: None,
@@ -335,7 +331,7 @@ pub(super) async fn written<'w>(
         update_user_option(&mut write, ctx.user, "media_library_mode", &mode).await?;
     }
     // `prepare_items()` runs before the header.
-    if view.plugins.is_some() && page {
+    if view.plugins && page {
         super::saves::plugins::keep_recent(&mut write, ctx.now).await?;
     }
     // `post.php` takes the lock before its screen's header syncs the settings.
@@ -352,8 +348,8 @@ pub(super) async fn written<'w>(
     }
     save_settings(&mut write, ctx.user, &view.synced, (ctx.now, page)).await?;
     // `plugins.php` validates once its header is printed.
-    if let Some(present) = view.plugins.as_deref().filter(|_| page) {
-        super::saves::plugins::validate_active(&mut write, present).await?;
+    if view.plugins && page {
+        super::saves::plugins::validate_active(&mut write).await?;
     }
     if let Some(shown) = view.welcome.filter(|_| page) {
         welcome(&mut write, ctx.user, shown).await?;
@@ -616,7 +612,7 @@ pub(super) fn viewed(
         || view.settings
         || view.reset_front
         || view.rules
-        || view.plugins.is_some()
+        || view.plugins
         || view.lock.is_some()
         || view.spent.is_some()
         || view.changeset.is_some()

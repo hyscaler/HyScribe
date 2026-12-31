@@ -93,7 +93,7 @@ impl Stage {
 }
 
 /// The test theme installed in `dir` and approved.
-fn approved_theme(dir: &std::path::Path) {
+pub(in crate::admin) fn approved_theme(dir: &std::path::Path) {
     install_theme(dir);
     let slug = "hyscribe-theme";
     let found = hyscribe_ext::installed::theme(&dir.join("themes"), slug, slug);
@@ -102,7 +102,7 @@ fn approved_theme(dir: &std::path::Path) {
 
 /// The answer to a view of `uri`, or to `form` posted to it, through the
 /// router that reloads the site and runs its theme.
-async fn live(
+pub(in crate::admin) async fn live(
     site: &Arc<crate::Site>,
     uri: &str,
     cookies: &str,

@@ -55,7 +55,8 @@ impl<'a, 'w> Menus<'a, 'w> {
         let caps = Caps::load(write, asked.user, None, site.constants()).await?;
         let ctx = posts::context(asked, site, (&caps, "nav_menu_item"));
         let stylesheet = text(&get_option(write, "stylesheet").await?.to_php_string());
-        let theme = (stylesheet, site.theme_name());
+        // An installed theme's name comes with its styles, read here.
+        let theme = (stylesheet, super::read(|| site.theme_name()));
         Ok(Menus { write, ctx, theme })
     }
 

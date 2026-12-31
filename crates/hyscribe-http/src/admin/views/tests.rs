@@ -21,7 +21,7 @@ fn view(settings: bool, rules: bool) -> View {
         settings,
         rules,
         reset_front: false,
-        plugins: None,
+        plugins: false,
         editor: None,
         new_classic: None,
         formats: true,
@@ -126,7 +126,7 @@ async fn a_widgets_view_fails_with_its_statement() {
 async fn a_settings_view_fails_with_its_statement() {
     let writer = writer().await;
     let view = View {
-        plugins: Some(vec!["a/a.php".into()]),
+        plugins: true,
         library: Some("list"),
         reset_front: true,
         ..view(true, true)

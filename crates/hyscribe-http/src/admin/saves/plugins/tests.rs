@@ -884,15 +884,16 @@ async fn a_view_keeps_the_last_week() {
     assert!(none.unwrap_err().contains("recently_activated"));
 }
 
-/// A view deactivates the active plugins no extension stands in for, as
-/// PHP's `validate_active_plugins()` does, silently, keeping the others'
-/// keys and every entry stored apart from its `plugin_basename()`; each
-/// statement of it can fail, and nothing is kept then.
+/// A view deactivates the active plugins of an invalid path, as PHP's
+/// `validate_active_plugins()` does, silently, keeping the others' keys,
+/// those no extension stands in for, whose files PHP has, and every entry
+/// stored apart from its `plugin_basename()`; each statement of it can
+/// fail, and nothing is kept then.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_view_deactivates_missing_plugins() {
+async fn a_view_keeps_the_plugins_php_has() {
     let _turn = turn().await;
     let writer = writer().await;
-    let gone = [
+    let unported = [
         "gone/gone.php",
         "../x.php",
         " spaced/s.php",
@@ -903,13 +904,8 @@ async fn a_view_deactivates_missing_plugins() {
         "trail/",
         "gone/gone.php",
     ];
-    let cases = [
-        ("missing", &gone[..], vec![]),
-        ("missing-kept", &["gone/gone.php", FILE][..], vec![FILE]),
-        ("valid", &[FILE][..], vec![FILE]),
-    ];
-    for (golden, active, present) in cases {
-        let present: Vec<String> = present.into_iter().map(String::from).collect();
+    let cases = [("unported", &unported[..]), ("valid", &[FILE][..])];
+    for (golden, active) in cases {
         let setup = async |conn: &mut Connection| {
             let mut write = writer.begin_on(conn).await.unwrap();
             update_option(&mut write, "active_plugins", &list(active), None)
@@ -923,7 +919,7 @@ async fn a_view_deactivates_missing_plugins() {
                 let mut write = writer.begin_on(conn).await?;
                 write.fail_after(budget);
                 keep_recent(&mut write, 2_000_000_000).await?;
-                validate_active(&mut write, &present).await?;
+                validate_active(&mut write).await?;
                 write.commit().await.map_err(hyscribe_write::Error::from)
             });
             kept.await.map_err(|err| format!("{err:?}"))
@@ -943,7 +939,7 @@ async fn a_view_deactivates_missing_plugins() {
         update_option(&mut write, "active_plugins", &stored, None)
             .await
             .unwrap();
-        validate_active(&mut write, &[]).await.unwrap();
+        validate_active(&mut write).await.unwrap();
         assert_eq!(
             get_option(&mut write, "active_plugins").await.unwrap(),
             stored
@@ -1263,11 +1259,10 @@ async fn activation_and_deactivation_answer_as_php() {
     }
 }
 
-/// An active plugin whose folder was deleted by hand shows PHP's notice on
-/// the first view of the screen and is deactivated by it, so the next view
-/// lists nothing of it; an installed one stays active.
+/// An active plugin no installed extension stands in for is named by every
+/// view of the screen as one HyScribe does not run, and stays active.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_deleted_plugin_is_deactivated_by_the_first_view() {
+async fn a_plugin_without_an_extension_stays_active() {
     use crate::admin::tests::{page_of, send};
     let _saves = crate::admin::tests::SAVES.lock().await;
     let config = hyscribe_config::Database {
@@ -1290,21 +1285,16 @@ async fn a_deleted_plugin_is_deactivated_by_the_first_view() {
     let dir = tempfile::tempdir().unwrap();
     let (site, cookies, _plugins) =
         served(hyscribe_testkit::saves::name(), Some(writer), dir.path()).await;
-    let notice = "<code>gone/gone.php</code> has been deactivated due to an error: Plugin file does not exist.";
-    let response = send(&site, "GET", "/hs-admin/plugins", &cookies, None).await;
-    assert_eq!(response.status(), 200);
-    assert!(page_of(response).await.contains(notice));
-    let reloaded = std::sync::Arc::new(site.reloaded().await.unwrap());
-    let stored = reloaded.options.get("active_plugins").cloned();
-    let kept = text(&stored.unwrap_or_default());
-    assert_eq!(kept, format!("a:1:{{i:1;s:{}:\"{FILE}\";}}", FILE.len()));
-    let response = send(&reloaded, "GET", "/hs-admin/plugins", &cookies, None).await;
-    assert_eq!(response.status(), 200);
-    assert!(
-        !page_of(response)
-            .await
-            .contains("deactivated due to an error")
-    );
+    let notice = "HyScribe does not run these active plugins, as no installed extension stands in for them. They stay active for WordPress: <code>gone/gone.php</code></p>";
+    let stored = site.db.option("active_plugins").await.unwrap();
+    for _ in 0..2 {
+        let response = send(&site, "GET", "/hs-admin/plugins", &cookies, None).await;
+        assert_eq!(response.status(), 200);
+        let page = page_of(response).await;
+        assert!(page.contains(notice));
+        assert!(!page.contains("deactivated due to an error"));
+        assert_eq!(site.db.option("active_plugins").await.unwrap(), stored);
+    }
 }
 
 /// An activation the extension refuses with its reason answers as PHP's

@@ -370,6 +370,14 @@ async fn pretty_links_follow_the_type_s_rewrite() {
             row.guid
         );
         let plain = format!("http://127.0.0.1:8081/?post_type=ext_item&p={id}");
+        // Types registered that are none of the post's leave the plain link.
+        let others =
+            hyscribe_testkit::hooks::registered(vec![("other".into(), args("{}"))], Vec::new());
+        let link = crate::posts::permalink(w, ctx, id, &row);
+        assert_eq!(
+            hyscribe_model::hooks::within(Some(others), link).await?,
+            plain.as_bytes()
+        );
         assert_eq!(
             crate::posts::permalink(w, ctx, id, &row).await?,
             plain.as_bytes()

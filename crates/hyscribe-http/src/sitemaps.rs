@@ -103,32 +103,32 @@ fn provider(name: &'static str) -> bool {
 /// extensions' in the order registered, as the `wp_sitemaps_post_types`
 /// filter leaves them.
 fn post_subtypes(site: &Site) -> Vec<String> {
-    let own = site
+    let mut own = site
         .rewriter
         .post_types
         .iter()
         .filter(|kind| kind.public && kind.viewable() && kind.name != "attachment")
         .map(|kind| kind.name.clone());
-    subtypes("wp_sitemaps_post_types", &POST_TYPES, own)
+    subtypes("wp_sitemaps_post_types", &POST_TYPES, &mut own)
 }
 
 /// `get_object_subtypes()` of the taxonomies provider: the public, viewable
 /// taxonomies, as the `wp_sitemaps_taxonomies` filter leaves them.
 fn taxonomy_subtypes(site: &Site) -> Vec<String> {
-    let own = site
+    let mut own = site
         .rewriter
         .taxonomies
         .iter()
         .filter(|kind| kind.public && kind.queryable)
         .map(|kind| kind.name.clone());
-    subtypes("wp_sitemaps_taxonomies", &TAXONOMIES, own)
+    subtypes("wp_sitemaps_taxonomies", &TAXONOMIES, &mut own)
 }
 
 /// The core subtypes and the extensions' (each once) given to `hook`, as an
 /// array keyed by name where PHP has the type objects. The list is those of
 /// an answered array's keys that are such names, in its order: no subtype
 /// can be made up. An answer that is no array leaves the list as it is.
-fn subtypes(hook: &str, core: &[&str], own: impl Iterator<Item = String>) -> Vec<String> {
+fn subtypes(hook: &str, core: &[&str], own: &mut dyn Iterator<Item = String>) -> Vec<String> {
     let mut names: Vec<String> = core.iter().map(|name| (*name).to_owned()).collect();
     for name in own {
         if !names.contains(&name) {

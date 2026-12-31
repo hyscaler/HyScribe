@@ -2005,6 +2005,14 @@ impl crate::media::MediaSite for Role {
 }
 
 impl crate::settings::SettingsSite for Role {
+    /// The x70 variant has just saved page 2 through "Use This Page".
+    fn privacy_saved(&self) -> Option<crate::settings::PrivacySaved> {
+        (self.variant() == "x70saved").then(|| crate::settings::PrivacySaved {
+            page: 2,
+            message: "Privacy Policy page updated successfully.".into(),
+            kind: "success",
+        })
+    }
     fn extension_fields(&self, page: &str, section: &str) -> String {
         match (self.variant(), page, section) {
             ("x48perm", "permalink", "optional") => "\t<tr><th>Ext base</th></tr>\n".into(),

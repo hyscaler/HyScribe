@@ -5114,3 +5114,88 @@ fn a_missing_modified_time_can_still_be_printed() {
         assert!(fired.contains(&("the_modified_time".into(), text("unknown"), vec![text("")])));
     });
 }
+
+/// `the_title( $before, $after, $display )` prints, and returns the title
+/// instead for a false `$display`, nothing for a post without one.
+#[test]
+fn the_title_prints_or_answers_by_its_display_flag() {
+    let titled = Post {
+        title: b"Hello".to_vec(),
+        ..post(1, "post")
+    };
+    let args = |display: Value| [text("<b>"), text("</b>"), display];
+    let site = Fixture::default();
+    let run = |posts: Vec<Post>, display: Value| {
+        on_page(&site, posts, (&|_| true, false), |page, scope| {
+            let args = args(display);
+            (
+                page.print(scope, ("the_title", &args)),
+                page.get(scope, "the_title", &args),
+            )
+        })
+    };
+    let (printed, answered) = run(vec![titled.clone()], Value::Bool(false));
+    assert_eq!(printed, Ok(Vec::new()));
+    assert_eq!(answered, Ok(text("<b>Hello</b>")));
+    let (printed, _) = run(vec![titled], Value::Bool(true));
+    assert_eq!(printed, Ok(b"<b>Hello</b>".to_vec()));
+    let (printed, answered) = run(vec![post(2, "post")], Value::Bool(false));
+    assert_eq!(printed, Ok(Vec::new()));
+    assert_eq!(answered, Ok(Value::Null));
+    // Away from any post there is no title to answer.
+    let args = args(Value::Bool(false));
+    assert_eq!(
+        get(&site, &Request::default(), "the_title", &args),
+        Err(Unserved)
+    );
+}
+
+/// `the_category()` and `get_the_category_list()` name a post by the last
+/// argument as `get_post()` does: one that is none lists no category, and
+/// an array, or the `$parents` that links the parents too, is not served.
+#[test]
+fn the_category_names_its_post_and_refuses_what_is_not_ported() {
+    let site = Fixture::default();
+    let on_post = |tag: fn(&mut Classic, &Scope<'_>, &[Value]) -> Result<Value, Unserved>,
+                   args: Vec<Value>| {
+        let shown = on_page(
+            &site,
+            vec![post(1, "post")],
+            (&|_| true, false),
+            |page, scope| tag(page, scope, &args),
+        );
+        shown.map(|value| value.to_php_string())
+    };
+    let array = Value::Array(vec![(Key::Int(0), text("1"))]);
+    let printed = |args: Vec<Value>| {
+        on_post(
+            |page, scope, args| {
+                let shown = page.print(scope, ("the_category", args))?;
+                Ok(Value::String(shown))
+            },
+            args,
+        )
+    };
+    assert_eq!(
+        printed(vec![text(", "), text(""), Value::Int(999)]),
+        Ok(Vec::new())
+    );
+    assert_eq!(
+        printed(vec![text(", "), text(""), array.clone()]),
+        Err(Unserved)
+    );
+    assert_eq!(printed(vec![text(", "), text("multiple")]), Err(Unserved));
+    assert_eq!(printed(vec![text(", ")]), Ok(b"Uncategorized".to_vec()));
+    let listed = |args: Vec<Value>| {
+        on_post(
+            |page, scope, args| page.get(scope, "get_the_category_list", args),
+            args,
+        )
+    };
+    assert_eq!(
+        listed(vec![text(", "), text(""), Value::Int(999)]),
+        Ok(Vec::new())
+    );
+    assert_eq!(listed(vec![text(", "), text(""), array]), Err(Unserved));
+    assert_eq!(listed(vec![text(", "), text("multiple")]), Err(Unserved));
+}

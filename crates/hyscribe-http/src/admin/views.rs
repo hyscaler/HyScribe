@@ -494,11 +494,14 @@ pub(super) fn cleans_requests(admin: &Admin, path: &str, query: &str) -> bool {
 /// before their list.
 pub(super) fn requests_cleaned(admin: &Admin, writer: &Writer) -> Result<(), Error> {
     let ctx = view_context(admin);
-    Handle::current().block_on(async {
-        let mut write = writer.begin().await?;
-        wp_privacy_personal_data_cleanup_requests(&mut write, &ctx).await?;
-        write.commit().await.map_err(Error::from)
-    })
+    Handle::current().block_on(async { cleaned(writer.begin().await, &ctx).await })
+}
+
+/// [`requests_cleaned`] in the action `write`, once begun.
+async fn cleaned(write: Result<Write<'_>, DbError>, ctx: &Context) -> Result<(), Error> {
+    let mut write = write?;
+    wp_privacy_personal_data_cleanup_requests(&mut write, ctx).await?;
+    write.commit().await.map_err(Error::from)
 }
 
 /// The page `render` answers with the view's writes: the dashboard's

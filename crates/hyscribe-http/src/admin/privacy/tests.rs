@@ -865,6 +865,35 @@ async fn a_cleanup_that_fails_ends_the_view() {
     );
 }
 
+/// A database that refuses the update marking an expired request failed
+/// ends the view with the error page and leaves the requests as they were.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cleanup_the_database_refuses_leaves_the_requests_pending() {
+    let _saves = SAVES.lock().await;
+    let db = database().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = writing(&db, dir.path()).await;
+    let admin = logged_in(&site, "admin").await;
+    let pending = ["7704|request-pending|key", "7712|request-pending|key"];
+    let view = async |path: &str| {
+        let sent = send(&site, "GET", path, &admin, None).await;
+        let status = sent.status().as_u16();
+        (status, page_of(sent).await)
+    };
+    // A database that refuses the update marking a request failed.
+    let trigger = "CREATE TRIGGER no_failing BEFORE UPDATE ON wp_posts FOR EACH ROW \
+                   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused'";
+    execute(&db, trigger).await;
+    let (status, page) = view("/hs-admin/export-personal-data").await;
+    execute(&db, "DROP TRIGGER no_failing").await;
+    assert_eq!(status, 500);
+    assert!(
+        page.contains("Error establishing a database connection"),
+        "{page:.300}"
+    );
+    assert_eq!(rows(&db, EXPIRED).await, pending);
+}
+
 /// The pages of the export of the request `id`, and the last one's answer.
 async fn exported_to_the_end(site: &Arc<Site>, cookie: &str, id: u64) -> String {
     let mut last = String::new();

@@ -86,13 +86,15 @@ pub async fn permalink(
     id: u64,
     post: &PostFields,
 ) -> std::result::Result<Vec<u8>, hyscribe_db::DbError> {
-    if !is_core_type(&post.post_type) {
-        for (name, args) in hyscribe_model::hooks::post_types() {
-            if name == post.post_type {
-                let kind = PostType::from_args(&name, &args);
-                return registered::guid(write, ctx, (id, post), &kind).await;
-            }
-        }
+    let own = (!is_core_type(&post.post_type))
+        .then(|| {
+            let mut own = hyscribe_model::hooks::post_types().into_iter();
+            own.find(|(name, _)| *name == post.post_type)
+        })
+        .flatten();
+    if let Some((name, args)) = own {
+        let kind = PostType::from_args(&name, &args);
+        return registered::guid(write, ctx, (id, post), &kind).await;
     }
     link::permalink(write, ctx, id, post).await
 }

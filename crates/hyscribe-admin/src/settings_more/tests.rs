@@ -362,3 +362,55 @@ fn the_list_of_default_avatars_follows_default_avatar_select() {
     let page = discussion_with(vec![(hook, Value::Int(5))]);
     assert!(page.contains("name='avatar_default'"));
 }
+
+/// The Privacy screen's page for the variant `variant:administrator`.
+fn privacy_page(variant: &'static str) -> String {
+    let path = "/hs-admin/options-privacy";
+    let canonical = format!("{SITE}{path}");
+    let asked = request(&canonical, path, &BROWSER);
+    let role: &'static str = Box::leak(format!("{variant}:administrator").into_boxed_str());
+    let Answer::Page(page) = privacy(&Role(role), &asked) else {
+        panic!("{variant}: no page");
+    };
+    page
+}
+
+/// The Privacy screen's notice and links follow the page chosen: none, one
+/// that does not exist, one in the Trash, a published one, and the page a
+/// save has just chosen, whose message comes before the screen's own.
+#[test]
+fn the_privacy_page_chosen_decides_the_notice_and_the_links() {
+    let missing = "The currently selected Privacy Policy page does not exist.";
+    let trashed = "The currently selected Privacy Policy page is in the Trash.";
+    let edit = "post=2&#038;action=edit";
+
+    let unset = privacy_page("s2unset");
+    assert!(!unset.contains(missing) && !unset.contains(trashed));
+    assert!(!unset.contains("your Privacy Policy page content"));
+    assert!(unset.contains("Select a Privacy Policy page"));
+
+    let gone = privacy_page("s2missing");
+    assert!(gone.contains(missing) && !gone.contains(trashed));
+    assert!(!gone.contains("your Privacy Policy page content"));
+    assert!(gone.contains("Select a Privacy Policy page"));
+
+    let trash = privacy_page("s2trashed");
+    assert!(trash.contains(trashed) && !trash.contains(missing));
+    assert!(trash.contains("restore the current page</a>"));
+    assert!(!trash.contains("your Privacy Policy page content"));
+
+    let published = privacy_page("s2published");
+    assert!(!published.contains(missing) && !published.contains(trashed));
+    assert!(published.contains(edit));
+    assert!(published.contains(">view</a> your Privacy Policy page content."));
+    assert!(published.contains("Change your Privacy Policy page"));
+
+    let none = privacy_page("s2nopages");
+    assert!(none.contains("There are no pages."));
+    assert!(!none.contains("Use This Page"));
+
+    let saved = privacy_page("x70saved");
+    assert!(saved.contains("Privacy Policy page updated successfully."));
+    assert!(saved.contains(edit));
+    assert!(saved.contains("Change your Privacy Policy page"));
+}

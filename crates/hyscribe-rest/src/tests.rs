@@ -1094,6 +1094,10 @@ fn a_failed_query_stops_the_response_before_pagination() {
         let embedded = format!("{target}&_embed=replies");
         let failed = get(default, "administrator", &embedded);
         assert_eq!(failed, invalid);
+        // An `_envelope` wraps the embedded collections too, so the same
+        // failure still stops the answer.
+        let enveloped = get(default, "administrator", &format!("{embedded}&_envelope"));
+        assert_eq!(enveloped, invalid);
         let oracle = Oracle::over(default, false);
         let one = |path: &str| preload(&oracle, (1, b"", b"", 0), "GET", path.as_bytes());
         for path in ["/wp/v2/comments", "/wp/v2/posts/1?_embed=replies"] {

@@ -1564,3 +1564,24 @@ async fn the_editor_of_a_type_the_writes_do_not_take_is_refused() {
     .await
     .unwrap();
 }
+
+/// The cleanup before the personal data lists is one transaction: a
+/// database that cannot begin it, or fails at any of its statements, ends
+/// it with the error; one that does not marks the expired requests failed.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cleanup_of_requests_fails_with_its_statement() {
+    let writer = writer().await;
+    let ctx = context(1, SITE, SITE, Default::default());
+    let mut write = writer.begin().await.unwrap();
+    write.fail_after(0);
+    let err = write.option_value("home").await.unwrap_err();
+    assert!(matches!(cleaned(Err(err), &ctx).await, Err(Error::Db(_))));
+    let settled = settled(async |budget| {
+        let mut write = writer.begin().await;
+        if let Ok(write) = &mut write {
+            write.fail_after(budget);
+        }
+        cleaned(write, &ctx).await
+    });
+    settled.await.unwrap();
+}

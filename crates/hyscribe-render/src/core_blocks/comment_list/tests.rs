@@ -350,3 +350,24 @@ fn comment_excerpts_are_filtered_again_only_when_printed() {
         );
     });
 }
+
+/// `get_comment_type()` answers the comment's own type, and `comment` for
+/// a comment with none.
+#[test]
+fn a_comment_has_its_own_type_or_is_a_comment() {
+    listing(|context| {
+        assert_eq!(
+            answer_of(context, "get_comment_type", &[]),
+            Ok(text("comment"))
+        );
+        let note = Comment {
+            comment_type: b"pingback".to_vec(),
+            ..comment()
+        };
+        start(&note, 1, 0);
+        assert_eq!(
+            answer_of(context, "get_comment_type", &[]),
+            Ok(text("pingback"))
+        );
+    });
+}

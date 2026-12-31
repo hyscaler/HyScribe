@@ -861,6 +861,21 @@ async fn a_view_keeps_the_plugins_php_has() {
     }
 }
 
+/// An entry is looked up as `plugin_basename()` writes it, so one of an
+/// invalid path stored with a slash at its end is not found.
+#[test]
+fn an_entry_is_looked_up_without_its_slashes() {
+    for (stored, name) in [
+        ("../x.php", "../x.php"),
+        ("../trail//", "../trail"),
+        (" /c:\\y.php/ ", "c:/y.php"),
+        ("c:/y.php", "C:/y.php"),
+        ("//", ""),
+    ] {
+        assert_eq!(basename(stored.as_bytes()), name.as_bytes(), "{stored}");
+    }
+}
+
 /// `reference/plugins/golden.sh`'s answers to the actions: a case, its
 /// status, its `Location`, its body in hexadecimal and the options after.
 const ACTIONS: &str = include_str!("../../../../tests/golden/plugin-actions.tsv");

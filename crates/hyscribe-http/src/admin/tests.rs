@@ -2018,8 +2018,8 @@ async fn attached_file_sizes_are_read_from_the_uploads() {
 }
 
 /// A static homepage with neither page chosen, which PHP saves as the
-/// latest posts first, is not ported; a Site Icon whose attachment is gone
-/// is, as the General screen answers it (`reference/settings/icon-golden.sh`).
+/// latest posts first, and a Site Icon whose attachment is gone are both
+/// answered (`reference/settings/icon-golden.sh`).
 #[tokio::test(flavor = "multi_thread")]
 async fn settings_not_ported() {
     let db = hyscribe_db::Db::connect(&hyscribe_testkit::fixture_database())
@@ -2031,7 +2031,7 @@ async fn settings_not_ported() {
     let site = Arc::new(site);
     for (path, ported) in [
         ("/hs-admin/options-general", true),
-        ("/hs-admin/options-reading", false),
+        ("/hs-admin/options-reading", true),
     ] {
         let site = Arc::clone(&site);
         let handle = Handle::current();
@@ -3781,6 +3781,10 @@ async fn the_permalinks_screen_refreshes_the_rules() {
     };
     let writer = open().await.unwrap();
     let mut write = writer.begin().await.unwrap();
+    let page = hyscribe_phpser::Value::String(b"page".to_vec());
+    hyscribe_write::options::update_option(&mut write, "show_on_front", &page, None)
+        .await
+        .unwrap();
     let structure = hyscribe_phpser::Value::String(b"/%postname%/".to_vec());
     hyscribe_write::options::update_option(&mut write, "permalink_structure", &structure, None)
         .await
@@ -3793,6 +3797,14 @@ async fn the_permalinks_screen_refreshes_the_rules() {
     };
     let dir = tempfile::tempdir().unwrap();
     let (shadow, cookies) = logged_in(&db.name, dir.path()).await;
+    let front = async || {
+        let mut write = writer.begin().await.unwrap();
+        write.option_value("show_on_front").await.unwrap().unwrap()
+    };
+    let reading = "/hs-admin/options-reading";
+    let page = page_of(send(&shadow, "GET", reading, &cookies, None).await).await;
+    assert!(page.contains(r#"value="posts"  checked='checked'"#));
+    assert_eq!(front().await, b"page");
     let permalinks = "/hs-admin/options-permalink";
     let viewed = send(&shadow, "GET", permalinks, &cookies, None).await;
     assert_eq!(viewed.status(), StatusCode::OK);
@@ -3807,6 +3819,10 @@ async fn the_permalinks_screen_refreshes_the_rules() {
     let viewed = send(&site, "GET", permalinks, &cookies, None).await;
     assert_eq!(viewed.status(), StatusCode::OK);
     assert!(rules().await.starts_with("a:97:{"));
+    assert_eq!(front().await, b"page");
+    let page = page_of(send(&site, "GET", reading, &cookies, None).await).await;
+    assert!(page.contains(r#"value="posts"  checked='checked'"#));
+    assert_eq!(front().await, b"posts");
 }
 
 /// `page` from the heading of section `id` to its table's end.
@@ -5741,4 +5757,22 @@ async fn using_a_page_shows_the_privacy_screen_with_its_notice() {
     assert!(!again.contains("Privacy Policy page updated"));
     let kept = site.db.option("_transient_settings_errors").await.unwrap();
     assert_eq!(kept, None);
+}
+
+#[test]
+fn only_an_update_of_a_user_screen_saves_a_user_form() {
+    for (screen, action, saves) in [
+        ("profile", &b"update"[..], true),
+        ("user-edit", b"update", true),
+        ("profile", b"profile-email", false),
+        ("user-edit", b"profile-email", false),
+        ("users", b"update", false),
+        ("options", b"update", false),
+    ] {
+        assert_eq!(
+            saves_user_form(screen, action),
+            saves,
+            "{screen} {action:?}"
+        );
+    }
 }

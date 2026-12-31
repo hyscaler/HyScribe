@@ -20,6 +20,7 @@ fn view(settings: bool, rules: bool) -> View {
         draft: false,
         settings,
         rules,
+        reset_front: false,
         plugins: None,
         editor: None,
         new_classic: None,
@@ -127,6 +128,7 @@ async fn a_settings_view_fails_with_its_statement() {
     let view = View {
         plugins: Some(vec!["a/a.php".into()]),
         library: Some("list"),
+        reset_front: true,
         ..view(true, true)
     };
     let ctx = context(1, SITE, SITE, Default::default());

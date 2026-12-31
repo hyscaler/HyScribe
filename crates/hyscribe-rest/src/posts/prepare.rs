@@ -7,7 +7,7 @@ use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value, add_query_arg, hash_equals};
 use hyscribe_render::date::{format_unix, site_zone, stored_unix};
 use hyscribe_render::link::{item_route, items_route};
-use hyscribe_render::post::admin_title;
+use hyscribe_render::post::{admin_title, get_the_guid};
 use hyscribe_render::rest::{Passwords, Rendering};
 
 use super::{Kind, is_sticky, meta, revisions};
@@ -343,7 +343,7 @@ fn prepared(
     }
     if has("guid") {
         let guid = vec![
-            ("rendered", text(post.guid.clone())),
+            ("rendered", text(get_the_guid(post).into_owned())),
             ("raw", text(post.guid.clone())),
         ];
         put(

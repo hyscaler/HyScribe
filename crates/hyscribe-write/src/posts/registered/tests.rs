@@ -1041,6 +1041,22 @@ fn follows(status: &'static str) -> Option<std::sync::Arc<dyn hyscribe_model::ho
     Some(std::sync::Arc::new(Follows(status)))
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn pre_trash_can_keep_a_registered_post() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let kind = PostType::registered("ext_item", &args("{}")).unwrap();
+    let kept = rolled_back(async |w, ctx| {
+        let data = wp_insert_post_data(w, ctx, item("publish", b"A"), &kind).await?;
+        let (id, _) = wp_insert_registered_post(w, ctx, data, &[]).await?;
+        let answers = [("pre_trash_post", Value::Bool(false))];
+        let hooks = hyscribe_testkit::hooks::Recorder::new(&answers, &[]);
+        let trash = wp_remove_registered_post(w, ctx, id, Removal::Trash, &kind);
+        assert!(!hyscribe_model::hooks::within(Some(hooks), trash).await?);
+        Ok(w.post(id).await?.unwrap().status)
+    });
+    assert_eq!(kept.await.unwrap(), "publish");
+}
+
 /// A trashed post of the type goes back to the status a filter answers
 /// where the type has it, else to a draft.
 #[tokio::test(flavor = "multi_thread")]

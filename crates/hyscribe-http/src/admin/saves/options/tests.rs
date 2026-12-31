@@ -605,6 +605,7 @@ async fn saves_fail_at_each_statement() {
             "/hs-admin/options",
             page_form("reading", &[("page_on_front", "2")]),
         ),
+        ("/hs-admin/options", page_form("media", &[])),
         (
             "/hs-admin/options",
             form(&[
@@ -658,6 +659,49 @@ async fn saves_fail_at_each_statement() {
                 .map_err(failed)
         });
         assert!(saved.await.is_ok());
+    }
+}
+
+#[tokio::test]
+async fn media_saves_paths_only_when_already_custom() {
+    let _one = ONE.lock().await;
+    let writer = writer().await;
+    let post = page_form(
+        "media",
+        &[
+            ("upload_path", " <b>files</b> "),
+            ("upload_url_path", " https://cdn.test/<u> "),
+        ],
+    );
+    let asked = asked("/hs-admin/options", &[], &post);
+    for (path, url, editable) in [
+        ("", "", false),
+        ("wp-content/uploads", "", false),
+        ("0", "0", false),
+        ("photos", "", true),
+        ("wp-content/uploads", "https://old.test", true),
+    ] {
+        let mut write = writer.begin().await.unwrap();
+        for (name, value) in [("upload_path", path), ("upload_url_path", url)] {
+            let value = Value::String(value.into());
+            update_option(&mut write, name, &value, None).await.unwrap();
+        }
+        let saved = update(&mut write, &asked, &Unread::default()).await;
+        assert!(matches!(saved, Ok(Answer::Redirect(_))));
+        let folder = write.option_value("upload_path").await.unwrap().unwrap();
+        let base = write
+            .option_value("upload_url_path")
+            .await
+            .unwrap()
+            .unwrap();
+        let expected = if editable { "files" } else { path };
+        assert_eq!(folder, expected.as_bytes());
+        let expected = if editable {
+            "https://cdn.test/<u>"
+        } else {
+            url
+        };
+        assert_eq!(base, expected.as_bytes());
     }
 }
 

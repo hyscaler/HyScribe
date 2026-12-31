@@ -152,6 +152,7 @@ pub fn redacted(hook: &str, args: Vec<Value>) -> Option<Vec<Value>> {
     let user_meta = option.is_none() && hook.ends_with("_user_meta");
     let secret_key = key == b"session_tokens"
         || key == b"_application_passwords"
+        || key == b"_new_email"
         || key.ends_with(b"capabilities")
         || key.ends_with(b"user_level");
     let post_meta = hook.ends_with("_post_meta") || hook.ends_with("_postmeta");

@@ -148,6 +148,13 @@ async fn allowed(write: &mut Write<'_>, page: &[u8]) -> Result<Vec<&'static str>
         _ => Vec::new(),
     };
     match page {
+        b"media" => {
+            let path = get_option(write, "upload_path").await?.to_php_string();
+            let url = get_option(write, "upload_url_path").await?.to_php_string();
+            if hyscribe_admin::settings_more::editable_paths(&path, &url) {
+                options.extend(["upload_path", "upload_url_path"]);
+            }
+        }
         b"reading" => {
             let charset = write
                 .option_value("blog_charset")

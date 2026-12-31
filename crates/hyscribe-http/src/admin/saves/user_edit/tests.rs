@@ -473,6 +473,7 @@ async fn the_profile_save_hooks_fire_with_the_user() {
         for (screen, post, hook, user) in [
             ("profile", own.to_string(), "personal_options_update", 1),
             ("user-edit", own.to_string(), "personal_options_update", 1),
+            ("profile", other.clone(), "personal_options_update", id),
             ("user-edit", other, "edit_user_profile_update", id),
         ] {
             let before = recorder.fired().len();
@@ -891,6 +892,84 @@ async fn a_refused_form_is_shown_with_the_whole_request() {
     assert!(
         page.contains("name=\"user_id\" id=\"user_id\" value=\"1\""),
         "{page}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_current_users_pending_address_is_confirmed_or_dismissed() {
+    use super::super::tests::{SITE, Scratch, settled};
+    use super::super::{act, handler};
+
+    let saves = Scratch::load().await;
+    let other = saves.user("pending").await;
+    let mut write = saves.writer.begin().await.unwrap();
+    let pending = async |write: &mut Write<'_>, id, email: &[u8]| {
+        let hash = request_email_change(write, id, email)
+            .await
+            .unwrap()
+            .unwrap();
+        String::from_utf8(hash).unwrap()
+    };
+    let theirs = pending(&mut write, other, b"theirs@example.test").await;
+    let hash = pending(&mut write, 1, b"mine@example.test").await;
+    write.commit().await.unwrap();
+    let link = async |screen: &str, query: &str, redirect: &str| {
+        let handle = handler(screen, b"profile-email").unwrap();
+        let get = fields(query);
+        let asked = asked("/hs-admin/profile", &get, &[]);
+        let answer = settled(async |budget| {
+            let mut write = saves.writer.begin().await?;
+            write.fail_after(budget);
+            act(Ok(write), handle, &asked, &Unread::default()).await
+        })
+        .await
+        .unwrap();
+        let Answer::Redirect(to) = answer else {
+            panic!("no redirect");
+        };
+        assert_eq!(to, format!("{SITE}/hs-admin/profile?{redirect}"));
+    };
+    let bad = "error=new-email";
+    let good = "updated=true";
+    link("profile", "newuseremail[]=x", bad).await;
+    link("profile", &format!("newuseremail={theirs}"), bad).await;
+    let query = format!("user_id={other}&newuseremail={hash}");
+    link("profile", &query, good).await;
+    link("profile", &query, bad).await;
+    let mut write = saves.writer.begin().await.unwrap();
+    let (_, user) = write.user(1).await.unwrap().unwrap();
+    assert_eq!(user.email, b"mine@example.test");
+    assert!(
+        write
+            .meta_value(Meta::User, 1, "_new_email")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        write
+            .meta_value(Meta::User, other, "_new_email")
+            .await
+            .unwrap()
+            .is_some()
+    );
+    let hash = pending(&mut write, 1, b"cancel@example.test").await;
+    write.commit().await.unwrap();
+    link("user-edit", "user_id=1&dismiss=1_new_email", good).await;
+    link("profile", &format!("newuseremail={hash}"), bad).await;
+    let mut write = saves.writer.begin().await.unwrap();
+    let hash = pending(&mut write, 1, b"taken@example.test").await;
+    write.commit().await.unwrap();
+    saves.user("taken").await;
+    link("profile", &format!("newuseremail={hash}"), good).await;
+    let mut write = saves.writer.begin().await.unwrap();
+    assert_eq!(write.user(1).await.unwrap().unwrap().1.email, user.email);
+    assert!(
+        write
+            .meta_value(Meta::User, 1, "_new_email")
+            .await
+            .unwrap()
+            .is_none()
     );
 }
 

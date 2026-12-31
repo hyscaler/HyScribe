@@ -57,7 +57,7 @@ fn pages_are_php_s() {
         let screen = match f[2] {
             "general" => Some(general(&site, &request)),
             "writing" => Some(writing(&site, &request)),
-            _ => reading(&site, &request),
+            _ => Some(reading(&site, &request)),
         };
         let recorded = String::from_utf8(unhex(f[3])).unwrap();
         let (php, ours) = match screen {
@@ -82,17 +82,31 @@ fn pages_are_php_s() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// What PHP would save before showing is not ported.
+/// A static homepage with neither page chosen is saved as the latest posts.
 #[test]
-fn unported_states_have_no_page() {
+fn reading_corrects_the_front_page() {
     let browser = Browser::default();
     let show = |variant: &'static str| {
         let site = Role(variant);
         let path = "/hs-admin/options-reading";
-        reading(&site, &request(SITE, path, &browser)).is_some()
+        let Answer::Page(page) = reading(&site, &request(SITE, path, &browser)) else {
+            panic!("no page for {variant}");
+        };
+        (reset_front(&site), page)
     };
-    assert!(!show("s1unset:administrator") && !show("s1hidden:administrator"));
-    assert!(show("s1static:administrator") && show("s1nopages:administrator"));
+    let (reset, page) = show("s1unset:administrator");
+    assert!(reset);
+    assert_eq!(page, show("administrator").1);
+    let (reset, hidden) = show("s1hidden:administrator");
+    assert!(reset);
+    assert_eq!(show("s1nopages:administrator"), (false, hidden));
+    let (reset, fixed) = show("s1static:administrator");
+    assert!(!reset);
+    assert_ne!(fixed, page);
+    let (reset, posts_page) = show("s1posts:administrator");
+    assert!(!reset);
+    assert_ne!(posts_page, page);
+    assert_eq!(show("s1gone:administrator"), show("s1hidden:administrator"));
 }
 
 /// The General screen with each Site Icon of `reference/settings/icon-golden.sh`:
@@ -269,7 +283,7 @@ fn pages_after_saves_are_php_s() {
         let ours = match screen {
             "general" => Some(general(&site, &request)),
             "writing" => Some(writing(&site, &request)),
-            "reading" => reading(&site, &request),
+            "reading" => Some(reading(&site, &request)),
             "discussion" => Some(crate::settings_more::discussion(&site, &request)),
             "media" => Some(crate::settings_more::media(&site, &request)),
             "permalink" => Some(crate::settings_more::permalink(&site, &request)),

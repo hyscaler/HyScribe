@@ -1423,6 +1423,7 @@ fn user_meta_is_read_of_public_profiles_and_own_keys() {
         user_meta: set(&[
             "session_tokens",
             "_application_passwords",
+            "_new_email",
             "wp_capabilities",
         ]),
         read_meta: set(&["wp_2_user_level"]),
@@ -1437,6 +1438,8 @@ fn user_meta_is_read_of_public_profiles_and_own_keys() {
         "wp_2_user_level",
         "SESSION_Tokens",
         "_Application_Passwords",
+        "_new_email",
+        "_NEW_EMAIL",
         "WP_Capabilities",
         "WP_User_Level",
     ] {

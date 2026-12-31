@@ -10,7 +10,7 @@ use hyscribe_model::hooks::apply_filters;
 use hyscribe_model::{OrderBy, Post, PostQuery, StatusFilter};
 use hyscribe_phpser::{Key, Value, add_query_arg, lookup};
 use hyscribe_render::order_by;
-use hyscribe_render::post::admin_title;
+use hyscribe_render::post::{admin_title, get_the_guid};
 use hyscribe_render::rest::Rendering;
 
 use crate::fields::{Properties, fields_for_response, filter_by_context, is_field_included};
@@ -492,11 +492,16 @@ fn prepared_item(
         put("slug", text(revision.name.clone()));
     }
     if has("guid") {
-        // `rendered` first, then `raw`, both the stored GUID.
         let guid = ["rendered", "raw"]
             .into_iter()
             .filter(|part| has(&format!("guid.{part}")))
-            .map(|part| (Key::String(part.into()), text(revision.guid.clone())));
+            .map(|part| {
+                let value = match part {
+                    "rendered" => get_the_guid(revision).into_owned(),
+                    _ => revision.guid.clone(),
+                };
+                (Key::String(part.into()), text(value))
+            });
         put("guid", Value::Array(guid.collect()));
     }
     if has("title") {

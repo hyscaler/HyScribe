@@ -270,15 +270,16 @@ impl Template {
         )
     }
 
-    /// Not a user's sessions, application passwords or roles, whatever key
-    /// grants name.
+    /// Exclude sessions, application passwords, pending email confirmations
+    /// and roles under every key grant.
     fn not_secret(&mut self, column: &str) -> String {
         let sessions = self.bind(hex("session_tokens"));
         let passwords = self.bind(hex("_application_passwords"));
+        let pending = self.bind(hex("_new_email"));
         let roles = self.bind(format!("%{}", hex("capabilities")));
         let level = self.bind(format!("%{}", hex("user_level")));
         format!(
-            "(NOT ((HEX({column}) IN ({sessions}, {passwords})) OR (HEX({column}) LIKE {roles}) \
+            "(NOT ((HEX({column}) IN ({sessions}, {passwords}, {pending})) OR (HEX({column}) LIKE {roles}) \
              OR (HEX({column}) LIKE {level})))"
         )
     }

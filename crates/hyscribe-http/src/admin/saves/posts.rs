@@ -1054,15 +1054,27 @@ pub(super) fn inline_save<'a>(
                 b"link_category",
                 b"wp_pattern_category",
             ];
-            let own_shown: Vec<String> = site
-                .registered_taxonomies()
-                .into_iter()
-                .filter(|taxonomy| taxonomy.quick_edit)
-                .map(|taxonomy| taxonomy.name)
-                .collect();
-            taxonomies.retain(|(name, _)| {
-                let name = name.to_php_string();
-                shown.contains(&&name[..]) || own_shown.iter().any(|own| own.as_bytes() == name)
+            let registered = site.registered_taxonomies();
+            let hook = "quick_edit_show_taxonomy";
+            taxonomies.retain(|(key, _)| {
+                let name = key.to_php_string();
+                let own = registered.iter().find(|own| own.name.as_bytes() == name);
+                let default = shown.contains(&&name[..]) || own.is_some_and(|own| own.quick_edit);
+                if !fired(hook) {
+                    return default;
+                }
+                let value = match &name[..] {
+                    b"nav_menu" | b"post_format" | b"wp_theme" | b"wp_template_part_area" => {
+                        Value::Bool(false)
+                    }
+                    _ if default || own.is_some() => Value::Bool(default),
+                    _ => Value::Null,
+                };
+                let args = vec![
+                    Value::String(name),
+                    Value::String(post.post_type.as_bytes().to_vec()),
+                ];
+                !apply_filters(write, hook, value, args).is_empty()
             });
             data.set("tax_input", Value::Array(taxonomies));
         }

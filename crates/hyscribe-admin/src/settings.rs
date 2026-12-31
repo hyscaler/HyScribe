@@ -19,7 +19,7 @@ mod reading;
 mod writing;
 
 pub use general::general;
-pub use reading::reading;
+pub use reading::{reading, reset_front};
 pub use writing::writing;
 
 /// What the Settings screens ask of the site beyond the users list's.

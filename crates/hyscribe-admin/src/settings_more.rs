@@ -268,12 +268,18 @@ fn storage_status(site: &dyn SettingsSite) -> String {
     )
 }
 
+/// `options-media.php` and `options.php` both check the stored paths.
+pub fn editable_paths(path: &[u8], url: &[u8]) -> bool {
+    use hyscribe_phpser::is_empty_string;
+    !is_empty_string(url) || !is_empty_string(path) && path != b"wp-content/uploads"
+}
+
 /// `options-media.php`.
 pub fn media(site: &dyn SettingsSite, request: &Request) -> Answer {
-    let upload_path = option(site, "upload_path");
-    // The folder and URL can be changed only once either is not the default.
-    let editable = !option(site, "upload_url_path").is_empty()
-        || !upload_path.is_empty() && upload_path != "wp-content/uploads";
+    let editable = editable_paths(
+        option(site, "upload_path").as_bytes(),
+        option(site, "upload_url_path").as_bytes(),
+    );
     let paths = if editable {
         fill(
             UPLOAD_PATHS,

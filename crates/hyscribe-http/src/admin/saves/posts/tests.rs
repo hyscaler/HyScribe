@@ -757,6 +757,53 @@ async fn the_cron_s_jobs_write_an_extension_s_posts_as_php() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn quick_edit_filters_posted_taxonomies_before_saving_terms() {
+    use crate::admin::saves::tests::Scratch;
+    use hyscribe_testkit::hooks::Recorder;
+
+    let saves = Scratch::load().await;
+    let hook = "quick_edit_show_taxonomy";
+    let post = quick(
+        1,
+        "screen=edit-post&post_type=post&tax_input[post_tag]=News&tax_input[post_format]=aside&tax_input[unknown]=other",
+    );
+    for shown in [false, true] {
+        let answers = [(hook, Value::Int(i64::from(shown)))];
+        let recorder = Recorder::new(&answers, &[]);
+        let inline = ajax_handler(b"inline-save").unwrap();
+        let site = Unread::default();
+        let save = saves.run((inline, &site), ("", &post));
+        let answer = hyscribe_model::hooks::within(Some(recorder.clone()), save).await;
+        assert_eq!(answer, Ajax::PostRow(1));
+        let calls: Vec<_> = recorder
+            .fired()
+            .into_iter()
+            .filter(|(name, ..)| name == hook)
+            .collect();
+        assert_eq!(calls.len(), 3);
+        let mut write = saves.writer.begin().await.unwrap();
+        let expected = [
+            ("post_tag", Value::Bool(true)),
+            ("post_format", Value::Bool(false)),
+            ("unknown", Value::Null),
+        ];
+        for ((_, value, args), (name, default)) in calls.into_iter().zip(expected) {
+            assert_eq!(value, default);
+            assert_eq!(
+                args,
+                [Value::String(name.into()), Value::String(b"post".to_vec())]
+            );
+            let terms = write.object_terms(1, name).await.unwrap();
+            assert_eq!(
+                terms.len(),
+                usize::from(shown && name != "unknown"),
+                "{name}"
+            );
+        }
+    }
+}
+
 /// Quick Edit of a post and of a page writes PHP's rows.
 #[tokio::test]
 async fn quick_edit_writes_as_php() {

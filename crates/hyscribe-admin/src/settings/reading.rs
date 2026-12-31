@@ -35,23 +35,30 @@ fn warning(id: &str, message: &str) -> String {
     )
 }
 
-/// The homepage choice over the published `pages`, or the hidden field
-/// when none is listed; `None` where PHP would save `show_on_front` first.
-fn front(site: &dyn SettingsSite, pages: &[Post]) -> Option<String> {
+/// Whether `options-reading.php` writes `show_on_front` on this view.
+pub fn reset_front(site: &dyn SettingsSite) -> bool {
     let show = option(site, "show_on_front");
-    let (on_front, for_posts) = (
-        option(site, "page_on_front"),
-        option(site, "page_for_posts"),
-    );
-    let unset = |id: &str| is_empty_string(id.as_bytes());
+    show != "posts"
+        && (unselected(site, &show) || page_options(&published(site, &PAGE), "").is_empty())
+}
+
+fn unselected(site: &dyn SettingsSite, show: &str) -> bool {
+    show == "page"
+        && is_empty_string(option(site, "page_on_front").as_bytes())
+        && is_empty_string(option(site, "page_for_posts").as_bytes())
+}
+
+/// The homepage choice after the correction, also shown in read-only mode.
+fn front(site: &dyn SettingsSite, pages: &[Post]) -> String {
     if page_options(pages, "").is_empty() {
-        return (show == "posts").then(|| {
-            "<input name=\"show_on_front\" type=\"hidden\" value=\"posts\" />\n<table class=\"form-table\" role=\"presentation\">\n\t".to_string()
-        });
+        return "<input name=\"show_on_front\" type=\"hidden\" value=\"posts\" />\n<table class=\"form-table\" role=\"presentation\">\n\t".to_string();
     }
-    if show == "page" && unset(&on_front) && unset(&for_posts) {
-        return None;
+    let mut show = option(site, "show_on_front");
+    if unselected(site, &show) {
+        show = "posts".into();
     }
+    let on_front = option(site, "page_on_front");
+    let for_posts = option(site, "page_for_posts");
     let mut warnings = String::new();
     if show == "page" && for_posts == on_front {
         warnings.push_str(&warning(
@@ -60,30 +67,30 @@ fn front(site: &dyn SettingsSite, pages: &[Post]) -> Option<String> {
         ));
     }
     let privacy = option(site, "wp_page_for_privacy_policy");
-    if !unset(&privacy) && (for_posts == privacy || on_front == privacy) {
+    if !is_empty_string(privacy.as_bytes()) && (for_posts == privacy || on_front == privacy) {
         warnings.push_str(&warning(
             "privacy-policy-page-warning",
             "these pages should not be the same as your Privacy Policy page!",
         ));
     }
-    Some(format!(
+    format!(
         "<table class=\"form-table\" role=\"presentation\">\n<tr>\n<th scope=\"row\">Your homepage displays</th>\n<td id=\"front-static-pages\"><fieldset>\n\t<legend class=\"screen-reader-text\"><span>Your homepage displays</span></legend>\n\t<p><label>\n\t\t<input name=\"show_on_front\" type=\"radio\" value=\"posts\" {} />\n\t\tYour latest posts\t</label>\n\t</p>\n\t<p><label>\n\t\t<input name=\"show_on_front\" type=\"radio\" value=\"page\" {} />\n\t\tA <a href=\"edit?post_type=page\">static page</a> (select below)\t</label>\n\t</p>\n<ul>\n\t<li><label for=\"page_on_front\">\n\tHomepage: {}</label></li>\n\t<li><label for=\"page_for_posts\">\n\tPosts page: {}</label></li>\n</ul>\n\t{warnings}</fieldset></td>\n</tr>\n",
         checked(show == "posts"),
         checked(show == "page"),
         pages_dropdown("page_on_front", &page_options(pages, &on_front)),
         pages_dropdown("page_for_posts", &page_options(pages, &for_posts)),
-    ))
+    )
 }
 
-/// `options-reading.php`; `None` where PHP would save an option first.
-pub fn reading(site: &dyn SettingsSite, request: &Request) -> Option<Answer> {
+/// `options-reading.php`.
+pub fn reading(site: &dyn SettingsSite, request: &Request) -> Answer {
     let pages = published(site, &PAGE);
     let excerpt = option(site, "rss_use_excerpt");
     let content = fill(
         CONTENT,
         &[
             ("fields", settings_fields(site, "reading", request.uri)),
-            ("front", front(site, &pages)?),
+            ("front", front(site, &pages)),
             ("posts_per_page", form_option(site, "posts_per_page")),
             ("posts_per_rss", form_option(site, "posts_per_rss")),
             ("full", checked(excerpt == "0").into()),
@@ -99,5 +106,5 @@ pub fn reading(site: &dyn SettingsSite, request: &Request) -> Option<Answer> {
         admin_head: HEAD,
         ..Form::default()
     };
-    Some(settings_page(site, &form, request))
+    settings_page(site, &form, request)
 }

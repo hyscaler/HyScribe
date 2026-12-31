@@ -109,13 +109,15 @@ pub fn secret_option(name: &str) -> bool {
     SECRET_OPTIONS.contains(&name.as_str()) || SECRET_TAILS.iter().any(|tail| name.ends_with(tail))
 }
 
-/// User meta no grant serves: a user's sessions, application passwords and
-/// roles, `{$prefix}capabilities` and `{$prefix}user_level` of any prefix,
+/// User meta no grant serves: a user's sessions, application passwords, pending
+/// email confirmation and roles, `{$prefix}capabilities` and `{$prefix}user_level` of any prefix,
 /// compared without case, as the meta keys' collation compares them.
 pub fn secret_user_meta(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
-    matches!(key.as_str(), "session_tokens" | "_application_passwords")
-        || key.ends_with("capabilities")
+    matches!(
+        key.as_str(),
+        "session_tokens" | "_application_passwords" | "_new_email"
+    ) || key.ends_with("capabilities")
         || key.ends_with("user_level")
 }
 

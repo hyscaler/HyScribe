@@ -510,7 +510,7 @@ impl Role {
             ("o5random" | "o5randomempty" | "o5randompage", "permalink_structure") => b"/%postname%/",
             ("o5random", "wp_random_base") => b"/any/base",
             ("o5randompage", "wp_random_base") => b"sample-page",
-            ("s1static" | "s1same" | "s1privacy" | "s1unset" | "s1hidden", "show_on_front") => {
+            ("s1static" | "s1same" | "s1privacy" | "s1unset" | "s1hidden" | "s1posts" | "s1gone", "show_on_front") => {
                 b"page"
             }
             ("s1icon", "site_icon") => b"5",
@@ -568,7 +568,8 @@ impl Role {
             ("g9kid" | "j9child", "stylesheet") => b"kid",
             ("g9pages" | "g9cpages" | "g9coldest", "page_comments" | "comments_per_page") => b"1",
             ("g9coldest", "default_comments_page") => b"oldest",
-            ("s1static" | "s1same" | "s1privacy", "page_on_front") => b"2",
+            ("s1posts", "page_for_posts") => b"2",
+            ("s1static" | "s1same" | "s1privacy" | "s1gone", "page_on_front") => b"2",
             ("s1same", "page_for_posts") => b"2",
             ("s1privacy", "page_for_posts") => b"3",
             ("s1private", "blog_public") => b"0",
@@ -907,7 +908,7 @@ impl Role {
             posts.extend(crate::media::attachment::content::sized());
         }
         match self.variant() {
-            "s1nopages" | "s1hidden" => posts.retain(|post| post.post_type != "page"),
+            "s1nopages" | "s1hidden" | "s1gone" => posts.retain(|post| post.post_type != "page"),
             // `reference/settings/content.sql`.
             "s1media" => posts.extend([("2025-03-04", "inherit"), ("2024-12-01", "trash")].map(
                 |(day, status)| hyscribe_model::Post {

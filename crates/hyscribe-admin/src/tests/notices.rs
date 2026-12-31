@@ -139,7 +139,7 @@ fn ours(file: &str, query: &str, role: &'static str, request: &Request) -> Optio
         }
         "options-general.php" => crate::settings::general(&site, request),
         "options-writing.php" => crate::settings::writing(&site, request),
-        "options-reading.php" => crate::settings::reading(&site, request).unwrap(),
+        "options-reading.php" => crate::settings::reading(&site, request),
         "options-discussion.php" => crate::settings_more::discussion(&site, request),
         "options-media.php" => crate::settings_more::media(&site, request),
         "options-permalink.php" => crate::settings_more::permalink(&site, request),

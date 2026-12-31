@@ -377,6 +377,47 @@ fn the_filtered_excerpt_takes_the_requests_length() {
     };
     assert_eq!(excerpt(None), "<p>One two three four five six</p>\n");
     assert_eq!(excerpt(Some(2)), "<p>One two [&hellip;]</p>\n");
+
+    use hyscribe_model::hooks::{Dispatch, scoped};
+    use hyscribe_phpser::Value;
+    use std::sync::Arc;
+
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Last(Arc<AtomicUsize>);
+
+    impl Dispatch for Last {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "excerpt_length"
+        }
+
+        fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
+            unreachable!()
+        }
+
+        fn action(&self, _: &str, _: &[Value]) {}
+
+        fn filtering(
+            &self,
+            _: &str,
+            value: Value,
+            _: &[Value],
+            core: &mut dyn FnMut(Option<i32>, Value) -> Value,
+        ) -> Value {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            assert_eq!(core(Some(21), value), Value::Int(55));
+            assert_eq!(core(Some(i32::MAX), Value::Int(4)), Value::Int(4));
+            core(None, Value::Int(1))
+        }
+    }
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let last: Arc<dyn Dispatch> = Arc::new(Last(calls.clone()));
+    scoped(&last, || {
+        assert_eq!(excerpt(None), "<p>One [&hellip;]</p>\n");
+        assert_eq!(excerpt(Some(2)), "<p>One two [&hellip;]</p>\n");
+    });
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
 }
 
 /// A callback on `excerpt_length` or `excerpt_more` finds the global post

@@ -24,7 +24,7 @@ use crate::discussion::{comments_hash, comments_number};
 use crate::formatting::{contains, convert_chars, ent2ncr, html_entity_decode};
 use crate::link::host;
 use crate::permalinks;
-use crate::post::the_title;
+use crate::post::{get_the_guid, the_title};
 use crate::site::{Request, Site};
 use crate::template::{Renderer, replace};
 use crate::theme::Theme;
@@ -179,6 +179,7 @@ fn comment_item(renderer: &Renderer<'_>, comment: &Comment) -> Vec<u8> {
     let post = site.post(comment.post_id).unwrap_or_default();
     let author = ent2ncr(&comment_author(context, comment));
     let title = comment_title(context, &post, &author);
+    let guid = comment_guid(&post, comment.id);
     let body = if !context.password_required(&post) {
         let text = feed_comment_text(context, comment);
         [
@@ -207,7 +208,7 @@ fn comment_item(renderer: &Renderer<'_>, comment: &Comment) -> Vec<u8> {
         b"]]></dc:creator>\n\t\t<pubDate>",
         date::format("D, d M Y H:i:s +0000", &comment.date_gmt, Zone::Utc).as_bytes(),
         b"</pubDate>\n\t\t<guid isPermaLink=\"false\">",
-        &comment_guid(&post, comment.id),
+        &guid,
         b"</guid>\n\n\t\t",
         &body,
         b"\n\t\t\t</item>\n\t",
@@ -515,6 +516,7 @@ fn atom_comment_entry(renderer: &Renderer<'_>, comment: &Comment, html_type: &[u
     } else {
         [b"<uri>".as_slice(), &url, b"</uri>"].concat()
     };
+    let guid = comment_guid(&post, comment.id);
     let date = date::format(ATOM_DATE, &comment.date_gmt, Zone::Utc);
     let text = if !context.password_required(&post) {
         comment_text(site, &feed_comment_text(context, comment))
@@ -529,7 +531,10 @@ fn atom_comment_entry(renderer: &Renderer<'_>, comment: &Comment, html_type: &[u
                 comment_link(context, &parent),
             )
         }
-        None => (esc_url(&post.guid), esc_url(&context.permalink(&post))),
+        None => (
+            esc_url(&get_the_guid(&post)),
+            esc_url(&context.permalink(&post)),
+        ),
     };
     [
         b"\t<entry>\n\t\t<title>\n\t\t".as_slice(),
@@ -543,7 +548,7 @@ fn atom_comment_entry(renderer: &Renderer<'_>, comment: &Comment, html_type: &[u
         b"</name>\n\t\t\t",
         &uri,
         b"\n\t\t</author>\n\n\t\t<id>",
-        &comment_guid(&post, comment.id),
+        &guid,
         b"</id>\n\t\t<updated>",
         date.as_bytes(),
         b"</updated>\n\t\t<published>",
@@ -612,7 +617,13 @@ fn comment_title(context: &Context<'_>, post: &Post, author: &[u8]) -> Vec<u8> {
 
 /// `get_comment_guid()`: the post's GUID and the comment's anchor.
 fn comment_guid(post: &Post, id: u64) -> Vec<u8> {
-    esc_url(&[&post.guid[..], format!("#comment-{id}").as_bytes()].concat())
+    esc_url(
+        &[
+            get_the_guid(post).as_ref(),
+            format!("#comment-{id}").as_bytes(),
+        ]
+        .concat(),
+    )
 }
 
 /// The comment `comment` answers, if any.
@@ -718,6 +729,7 @@ fn entry(renderer: &mut Renderer<'_>, post: &Post) -> Vec<u8> {
         b"html"
     };
     let html_type = bloginfo_rss(&raw_type);
+    let title = title_rss(post);
     let permalink = esc_url(&context.permalink(post));
     let user = site.user(post.author).unwrap_or_default();
     let uri = if user.url.is_empty() {
@@ -725,6 +737,7 @@ fn entry(renderer: &mut Renderer<'_>, post: &Post) -> Vec<u8> {
     } else {
         [b"\t\t\t\t<uri>".as_slice(), &user.url, b"</uri>\n\t\t\t\t"].concat()
     };
+    let guid = esc_url(&get_the_guid(post));
     let scheme = esc_attr(&bloginfo(&site.home_url()));
     let categories: Vec<u8> = category_names(site, post, <[u8]>::to_vec)
         .iter()
@@ -784,13 +797,13 @@ fn entry(renderer: &mut Renderer<'_>, post: &Post) -> Vec<u8> {
         b"\t\t</author>\n\n\t\t<title type=\"",
         kind,
         b"\"><![CDATA[",
-        &title_rss(post),
+        &title,
         b"]]></title>\n\t\t<link rel=\"alternate\" type=\"",
         &html_type,
         b"\" href=\"",
         &permalink,
         b"\" />\n\n\t\t<id>",
-        &esc_url(&post.guid),
+        &guid,
         b"</id>\n\t\t<updated>",
         date::format(ATOM_DATE, &post.modified_gmt, Zone::Utc).as_bytes(),
         b"</updated>\n\t\t<published>",
@@ -871,6 +884,7 @@ pub(crate) const GENERATOR: &[u8] = concat!(
 fn item(renderer: &mut Renderer<'_>, post: &Post) -> Vec<u8> {
     let context = &renderer.context;
     let site = context.site;
+    let title = title_rss(post);
     let permalink = context.permalink(post);
     let discussed = discussed(context, post);
     let comments = if let Some(count) = &discussed {
@@ -884,6 +898,7 @@ fn item(renderer: &mut Renderer<'_>, post: &Post) -> Vec<u8> {
         Vec::new()
     };
     let author = display_name(site, post);
+    let guid = esc_url(&get_the_guid(post));
     let use_excerpt = !is_empty_string(&site.option("rss_use_excerpt").unwrap_or_default());
     let excerpt = excerpt_rss(renderer, post);
     let description = [
@@ -923,7 +938,7 @@ fn item(renderer: &mut Renderer<'_>, post: &Post) -> Vec<u8> {
     };
     [
         b"\t<item>\n\t\t<title>".as_slice(),
-        &title_rss(post),
+        &title,
         b"</title>\n\t\t<link>",
         &esc_url(&permalink),
         b"</link>\n\t\t",
@@ -935,7 +950,7 @@ fn item(renderer: &mut Renderer<'_>, post: &Post) -> Vec<u8> {
         b"</pubDate>\n\t\t",
         &categories(site, post),
         b"\t\t<guid isPermaLink=\"false\">",
-        &esc_url(&post.guid),
+        &guid,
         b"</guid>\n\n\t\t",
         &body,
         b"\n\t\t",

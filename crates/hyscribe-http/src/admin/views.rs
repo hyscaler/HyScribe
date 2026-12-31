@@ -54,6 +54,7 @@ pub(super) struct View {
     settings: bool,
     /// Whether the view is the Permalinks screen's, which refreshes the rules.
     rules: bool,
+    reset_front: bool,
     /// The plugin files installed, where the view is the Plugins screen's,
     /// which keeps the plugins recently active and deactivates the active
     /// ones no plugin stands in for.
@@ -181,6 +182,9 @@ pub(super) fn plan(
         draft: dashboard && needs_draft(admin),
         settings: updated && SETTINGS.contains(&path),
         rules: path == "/hs-admin/options-permalink",
+        reset_front: path == "/hs-admin/options-reading"
+            && admin.can("manage_options")
+            && hyscribe_admin::settings::reset_front(admin),
         plugins: (path == "/hs-admin/plugins").then(|| {
             let (installed, _) = admin.site.installed_plugins(admin.reads.now);
             installed.into_iter().map(|plugin| plugin.file).collect()
@@ -297,6 +301,7 @@ pub(super) fn quick_press(admin: &Admin) -> View {
         draft: needs_draft(admin),
         settings: false,
         rules: false,
+        reset_front: false,
         plugins: None,
         editor: None,
         site_editor: false,
@@ -360,6 +365,10 @@ pub(super) async fn written<'w>(
     };
     if view.settings && page {
         settings_errors_shown(&mut write, ctx.now).await?;
+    }
+    if view.reset_front && page {
+        let posts = Value::String(b"posts".to_vec());
+        hyscribe_write::options::update_option(&mut write, "show_on_front", &posts, None).await?;
     }
     Ok((write, draft))
 }
@@ -605,6 +614,7 @@ pub(super) fn viewed(
         || view.synced.newer.is_some()
         || view.welcome.is_some()
         || view.settings
+        || view.reset_front
         || view.rules
         || view.plugins.is_some()
         || view.lock.is_some()

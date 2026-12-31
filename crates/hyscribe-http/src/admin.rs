@@ -3005,7 +3005,7 @@ pub(crate) fn screen(
             match path {
                 "/hs-admin/options-general" => general(admin, &request),
                 "/hs-admin/options-writing" => writing(admin, &request),
-                _ => reading(admin, &request)?,
+                _ => reading(admin, &request),
             }
         }
         // The Policy Guide tab is PHP's own file, `privacy-policy-guide.php`.
@@ -3391,6 +3391,12 @@ enum Saved {
     Again,
 }
 
+/// Whether `action` of `screen` saves a user form, which is shown again when
+/// the save is refused; the email links of the profile save no form.
+fn saves_user_form(screen: &str, action: &[u8]) -> bool {
+    matches!(screen, "user-edit" | "profile") && action == b"update"
+}
+
 /// The answer to an action past its checks: 501 without a handler, shadow
 /// mode's `wp_die()` without a writer, else the handler's in one action.
 fn save(admin: &mut Admin, screen: &str, asked: &Asked) -> Saved {
@@ -3401,7 +3407,7 @@ fn save(admin: &mut Admin, screen: &str, asked: &Asked) -> Saved {
     let Some(writer) = &admin.site.writer else {
         return Saved::Done(denied(admin, READ_ONLY));
     };
-    if matches!(screen, "user-edit" | "profile") {
+    if saves_user_form(screen, &action) {
         // Read before the action's transaction, which a form that cannot be
         // shown again must not commit.
         let user = asked.request("user_id").map_or(0, hyscribe_phpser::absint);

@@ -136,6 +136,54 @@ fn difference(php: &str, ours: &[u8]) -> String {
     )
 }
 
+#[test]
+fn feed_guids_filter_before_the_comment_anchor_and_url_escaping() {
+    use hyscribe_testkit::hooks::recorded;
+
+    let theme = twentytwentyfive();
+    let site = DefaultInstall {
+        home: b"http://127.0.0.1:8081".to_vec(),
+    };
+    let post = site.post(1).unwrap();
+    let comments = site.comments(1);
+    let request = Request {
+        posts: vec![post.clone()],
+        ..site.request("")
+    };
+    let hook = "get_the_guid";
+    let guid = Value::String(b"https://example.test/?x=1&y=2".to_vec());
+    let (feeds, fired) = recorded(&[(hook, guid)], || {
+        [
+            rss2(&theme, &site, &request, b"Posts", None, None),
+            atom(&theme, &site, &request, b"Posts", None, None),
+            rss2_comments(&theme, &site, &request, b"Comments", false, &comments, None),
+            atom_comments(&theme, &site, &request, b"Comments", &comments, None),
+        ]
+    });
+    let calls: Vec<_> = fired
+        .into_iter()
+        .filter(|(name, ..)| name == hook)
+        .collect();
+    assert_eq!(calls.len(), 5);
+    for (_, value, args) in calls {
+        assert_eq!(value.as_bytes().unwrap(), post.guid);
+        assert_eq!(args, [Value::Int(1)]);
+    }
+    for (i, feed) in feeds.into_iter().enumerate() {
+        let feed = String::from_utf8(feed).unwrap();
+        let anchor = if i < 2 { "" } else { "#comment-1" };
+        assert!(feed.contains(&format!(">https://example.test/?x=1&#038;y=2{anchor}<")));
+    }
+    for answer in [Value::Null, Value::String(vec![b'a'; 8193])] {
+        let (kept, _) = recorded(&[(hook, answer)], || get_the_guid(&post));
+        assert_eq!(kept.as_ref(), post.guid);
+    }
+    let (limit, _) = recorded(&[(hook, Value::String(vec![b'a'; 8192]))], || {
+        get_the_guid(&post)
+    });
+    assert_eq!(limit.len(), 8192);
+}
+
 /// Every case of `reference/feed/golden.sh`: the home feed with options
 /// and post 1 changed, in RSS2 and Atom.
 #[test]

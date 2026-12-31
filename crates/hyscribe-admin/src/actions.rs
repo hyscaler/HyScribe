@@ -973,6 +973,16 @@ pub fn action(screen: &str, asked: &Asked) -> Vec<u8> {
             .map(Value::to_php_string)
             .unwrap_or_default(),
         "comment" => comment_php_action(asked),
+        "profile" | "user-edit" if asked.action() != b"update" => {
+            let given = asked.request("user_id").filter(|id| !id.is_empty());
+            let own = screen == "profile"
+                || given.map_or(0, |id| id.to_int().unsigned_abs()) == asked.user;
+            if own && (asked.get("newuseremail").is_some() || dismiss_email(asked)) {
+                b"profile-email".to_vec()
+            } else {
+                Vec::new()
+            }
+        }
         "options" if asked.get("adminhash").is_some_and(|hash| !hash.is_empty()) => {
             b"adminhash".to_vec()
         }
@@ -1092,6 +1102,11 @@ fn user_new(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
     Some(admin_referer(site, asked, nonce, field))
 }
 
+fn dismiss_email(asked: &Asked) -> bool {
+    asked.get("dismiss").and_then(Value::as_bytes)
+        == Some(format!("{}_new_email", asked.user).as_bytes())
+}
+
 /// `user-edit.php`'s and `profile.php`'s actions.
 fn user_edit(site: &dyn ActionSite, asked: &Asked, profile: bool) -> Option<Checked> {
     let me = asked.user;
@@ -1100,13 +1115,10 @@ fn user_edit(site: &dyn ActionSite, asked: &Asked, profile: bool) -> Option<Chec
         .filter(|id| !id.is_empty())
         .map_or(0, |id| id.to_int().unsigned_abs());
     let own = profile || given == me;
-    let dismiss = asked.get("dismiss").and_then(Value::as_bytes)
-        == Some(format!("{me}_new_email").as_bytes());
-    // A confirmed email change is not ported. Either branch goes on to an
-    // update only after its own checks, as PHP's does when the hash fails.
+    // An update must pass its own checks even when the link carries a hash.
     let update = asked.action() == b"update";
     let confirmed = own && !update && asked.get("newuseremail").is_some();
-    let dismiss = own && !update && dismiss;
+    let dismiss = own && !update && dismiss_email(asked);
     if !update && !dismiss && !confirmed {
         return None;
     }

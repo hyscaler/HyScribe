@@ -62,6 +62,13 @@ pub(crate) struct Added<'a> {
 /// `(int) apply_filters( 'excerpt_length', $default )` with the callbacks of
 /// `added` among the extensions'.
 pub(crate) fn excerpt_length(default: i64, added: Option<(i32, i64)>) -> i64 {
+    // PHP_INT_MAX is later than every extension priority, including i32::MAX.
+    if let Some((i32::MAX, length)) = added {
+        if has_filter("excerpt_length") {
+            apply_filters_among_untyped("excerpt_length", Value::Int(default), Vec::new());
+        }
+        return length;
+    }
     let core: Vec<CoreFilter<'_>> = added
         .map(|(priority, length)| -> CoreFilter<'_> {
             (priority, Box::new(move |_| Value::Int(length)))
@@ -103,10 +110,10 @@ impl Renderer<'_> {
 
     /// `apply_filters( 'the_excerpt', get_the_excerpt() )` for `post`, with
     /// a request's `excerpt_length` as the REST API's callback on that filter
-    /// gives it (WordPress adds it at priority 20).
+    /// gives it at PHP_INT_MAX.
     pub(crate) fn the_excerpt_filtered(&mut self, post: &Post, length: Option<i64>) -> Vec<u8> {
         let added = Added {
-            length: length.map(|length| (21, length)),
+            length: length.map(|length| (i32::MAX, length)),
             more: None,
         };
         let excerpt = self.excerpt(post, &added);

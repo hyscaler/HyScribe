@@ -111,6 +111,63 @@ fn a_row_escapes_the_classes_a_filter_gives() {
 }
 
 #[test]
+fn quick_edit_filters_the_taxonomies_in_registration_order() {
+    let hook = "quick_edit_show_taxonomy";
+    let form = |value| {
+        hyscribe_testkit::hooks::recorded(&[(hook, value)], || {
+            inline_edit(
+                &Role("administrator"),
+                &POST,
+                &hello(),
+                (&columns(&POST, "", false), 7),
+                "",
+                false,
+            )
+        })
+    };
+    let (hidden, fired) = form(Value::Int(0));
+    assert!(!hidden.contains("tax_input[post_tag]"));
+    assert!(!hidden.contains("post_category[]"));
+    let calls: Vec<_> = fired
+        .into_iter()
+        .filter(|(name, ..)| name == hook)
+        .collect();
+    let expected = [
+        ("category", true),
+        ("post_tag", true),
+        ("post_format", false),
+    ];
+    assert_eq!(calls.len(), expected.len());
+    for ((_, value, args), (name, shown)) in calls.into_iter().zip(expected) {
+        assert_eq!(value, Value::Bool(shown));
+        assert_eq!(
+            args,
+            [Value::String(name.into()), Value::String(b"post".to_vec())]
+        );
+    }
+    let (shown, _) = form(Value::Int(1));
+    assert!(shown.contains("tax_input[post_format]"));
+    assert!(shown.contains("tax_input[post_tag]"));
+    assert!(shown.contains("post_category[]"));
+}
+
+#[test]
+fn quick_edit_asks_about_the_formats_of_posts_alone() {
+    let hook = "quick_edit_show_taxonomy";
+    let (_, fired) = hyscribe_testkit::hooks::recorded(&[(hook, Value::Int(1))], || {
+        inline_edit(
+            &Role("administrator"),
+            &PAGE,
+            &hello(),
+            (&columns(&PAGE, "", false), 7),
+            "",
+            false,
+        )
+    });
+    assert!(fired.iter().all(|(name, ..)| name != hook));
+}
+
+#[test]
 fn inline_editors_are_php_s() {
     for role in ["administrator", "editor", "author", "contributor"] {
         let page = golden(role);

@@ -8,11 +8,11 @@ use hyscribe_admin::actions::Asked;
 use hyscribe_admin::posts::Answer;
 use hyscribe_auth::sessions::Sessions;
 use hyscribe_db::{Meta, Write};
-use hyscribe_kses::{ALLOWED_PROTOCOLS, esc_url_raw, sanitize_key};
+use hyscribe_kses::{ALLOWED_PROTOCOLS, esc_html, esc_url_raw, sanitize_key};
 use hyscribe_model::hooks::{do_action, editable_role};
 use hyscribe_phpser::{
-    Key, Value, absint, add_query_arg, addslashes, is_empty_string, json_encode, lookup, php_trim,
-    remove_query_arg, stripslashes, urlencode,
+    Key, Value, absint, add_query_arg, addslashes, hash_equals, is_empty_string, json_encode,
+    lookup, php_trim, remove_query_arg, stripslashes, urlencode,
 };
 use hyscribe_render::formatting::{
     illegal_user_login, insert_error_message, is_email, sanitize_text_field, sanitize_user,
@@ -20,7 +20,7 @@ use hyscribe_render::formatting::{
 };
 use hyscribe_write::Error;
 use hyscribe_write::caps::Caps;
-use hyscribe_write::options::{add_metadata, get_metadata, get_option};
+use hyscribe_write::options::{add_metadata, delete_metadata, get_metadata, get_option};
 use hyscribe_write::users::{
     UserData, get_password_reset_key, request_email_change, wp_insert_user, wp_update_user,
 };
@@ -334,6 +334,50 @@ pub(super) fn create<'a>(
     })
 }
 
+/// A confirmation link or a nonce-checked dismissal on the profile.
+pub(super) fn email_link<'a>(
+    write: &'a mut Write<'_>,
+    asked: &'a Asked<'a>,
+    site: &'a dyn Acting,
+) -> Saving<'a> {
+    Box::pin(async move {
+        let id = asked.user;
+        let profile = format!("{}/hs-admin/profile", asked.home);
+        if let Some(given) = asked.get("newuseremail") {
+            let pending = get_metadata(write, Meta::User, id, "_new_email").await?;
+            let field = |name| pending.first()?.get_str(name)?.as_bytes();
+            let email = field("hash")
+                .zip(given.as_bytes())
+                .filter(|(known, sent)| !known.is_empty() && hash_equals(known, sent))
+                .and_then(|_| field("newemail"));
+            let Some(email) = email else {
+                return Ok(Answer::Redirect(format!("{profile}?error=new-email")));
+            };
+            let user = UserData {
+                id,
+                user_email: Some(esc_html(php_trim(email)).into_bytes()),
+                ..UserData::default()
+            };
+            match wp_update_user(write, &user).await {
+                Ok(saved) => queue_changes(write, asked.home, &saved, site.outbox()).await?,
+                // PHP deletes the request even if the address is now taken.
+                Err(Error::Refused(_)) => {}
+                Err(err) => return Err(err.into()),
+            }
+        }
+        delete_metadata(write, Meta::User, id, "_new_email", &Value::Null, false).await?;
+        Ok(Answer::Redirect(format!("{profile}?updated=true")))
+    })
+}
+
+pub(super) fn profile<'a>(
+    write: &'a mut Write<'_>,
+    asked: &'a Asked<'a>,
+    site: &'a dyn Acting,
+) -> Saving<'a> {
+    Box::pin(updated(write, asked, site, true))
+}
+
 /// `update` of `profile.php` and `user-edit.php`: the user saved by
 /// `edit_user()`, after an email change of one's own waits for its
 /// confirmation; then their edit screen with `updated`.
@@ -342,23 +386,23 @@ pub(super) fn update<'a>(
     asked: &'a Asked<'a>,
     site: &'a dyn Acting,
 ) -> Saving<'a> {
-    Box::pin(updated(write, asked, site))
+    Box::pin(updated(write, asked, site, false))
 }
 
 async fn updated(
     write: &mut Write<'_>,
     asked: &Asked<'_>,
     site: &dyn Acting,
+    profile: bool,
 ) -> Result<Answer, Stop> {
     let given = asked
         .request("user_id")
         .filter(|id| !id.is_empty())
         .map_or(0, absint);
     let id = if given == 0 { asked.user } else { given };
-    // Before the update, as `user-edit.php` fires them: one's own save
-    // (`IS_PROFILE_PAGE`) or another user's, with the user's ID.
+    // `profile.php` defines `IS_PROFILE_PAGE` before loading `user-edit.php`.
     do_action(
-        if id == asked.user {
+        if profile || id == asked.user {
             "personal_options_update"
         } else {
             "edit_user_profile_update"

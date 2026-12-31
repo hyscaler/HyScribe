@@ -1445,6 +1445,7 @@ fn secrets_never_reach_an_extension() {
     for key in [
         "session_tokens",
         "_application_passwords",
+        "_new_email",
         "wp_capabilities",
         "wp_user_level",
     ] {
@@ -1629,6 +1630,135 @@ async fn an_attachment_s_filter_is_handed_its_file() {
         assert_eq!(told(1, arg, "file"), Some(Value::Bool(false)));
         assert_eq!(told(1, arg, "post_title"), Some(text_value("Changed")));
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pre_trash_can_answer_without_moving_a_post_or_page() {
+    let ctx = admin();
+    crate::tests::fails_at_each_step(
+        async |_| (),
+        async |write, ()| {
+            let hook = Single("pre_trash_post", Some(Value::Bool(false)), Mutex::default());
+            let trash = wp_trash_post(write, &ctx, 1);
+            hooks::within(Some(Arc::new(hook)), trash).await.map(drop)
+        },
+    )
+    .await;
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    for (id, answer) in [(1, false), (2, true)] {
+        let mut write = writer.begin().await.unwrap();
+        let hook = "pre_trash_post";
+        let single = Arc::new(Single(hook, Some(Value::Bool(answer)), Mutex::default()));
+        let trash = wp_trash_post(&mut write, &ctx, id);
+        assert_eq!(
+            hooks::within(Some(single.clone()), trash).await.unwrap(),
+            answer
+        );
+        assert_eq!(write.post(id).await.unwrap().unwrap().status, "publish");
+        let given = single.2.lock().unwrap();
+        let [Value::Object { class, properties }, previous] = given[0].as_slice() else {
+            panic!("expected post and status");
+        };
+        assert_eq!(given.len(), 1);
+        assert_eq!(class, b"WP_Post");
+        assert_eq!(
+            lookup(properties, "ID"),
+            Some(&Value::Int(id.cast_signed()))
+        );
+        assert_eq!(previous, &text_value("publish"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn comments_follow_the_post_in_and_out_of_trash() {
+    use hyscribe_testkit::hooks::Recorder;
+
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let ctx = admin();
+    let mut write = writer.begin().await.unwrap();
+    for id in [1, 2] {
+        let recorder = Recorder::new(&[], &[]);
+        hooks::within(Some(recorder.clone()), async {
+            assert!(wp_trash_post(&mut write, &ctx, id).await.unwrap());
+            if id == 1 {
+                write.set_comments_status(&[1], "spam").await.unwrap();
+            }
+            assert!(wp_untrash_post(&mut write, &ctx, id, false).await.unwrap());
+        })
+        .await;
+        let fired = recorder.fired();
+        let mut seen = Vec::new();
+        let post = Value::Int(id.cast_signed());
+        for (hook, value, args) in &fired {
+            if hook == "pre_trash_post" {
+                assert_eq!(value, &Value::Null);
+            } else if hook == "trashed_post_comments" {
+                let saved = Value::Array(vec![(Key::Int(1), text_value("1"))]);
+                assert_eq!(args, &[post.clone(), saved]);
+            } else if hook.ends_with("trash_post_comments") || hook == "untrashed_post_comments" {
+                assert_eq!(args, std::slice::from_ref(&post));
+            } else if !matches!(
+                hook.as_str(),
+                "wp_trash_post" | "trashed_post" | "untrash_post" | "untrashed_post"
+            ) {
+                continue;
+            }
+            seen.push(hook.as_str());
+        }
+        let mut expected = vec!["pre_trash_post", "wp_trash_post", "trash_post_comments"];
+        if id == 1 {
+            expected.push("trashed_post_comments");
+        }
+        expected.extend(["trashed_post", "untrash_post"]);
+        if id == 1 {
+            expected.extend(["untrash_post_comments", "untrashed_post_comments"]);
+        }
+        expected.push("untrashed_post");
+        assert_eq!(seen, expected);
+    }
+    // Marked as spam while the post was in the trash, it stays spam.
+    assert_eq!(write.post_comments(1).await.unwrap(), [(1, "spam".into())]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_runs_after_existing_priority_ten_callbacks_and_before_eleven() {
+    struct Undo;
+
+    impl Dispatch for Undo {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "wp_untrash_post_status"
+        }
+
+        fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
+            unreachable!()
+        }
+
+        fn action(&self, _: &str, _: &[Value]) {}
+
+        fn filtering(
+            &self,
+            _: &str,
+            value: Value,
+            args: &[Value],
+            core: &mut dyn FnMut(Option<i32>, Value) -> Value,
+        ) -> Value {
+            assert_eq!(args, &[Value::Int(1), text_value("publish")]);
+            assert_eq!(core(Some(10), value), text_value("draft"));
+            assert_eq!(core(Some(11), text_value("private")), text_value("publish"));
+            core(None, text_value("pending"))
+        }
+    }
+
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let ctx = admin();
+    let mut write = writer.begin().await.unwrap();
+    assert!(wp_trash_post(&mut write, &ctx, 1).await.unwrap());
+    let restore = wp_untrash_post(&mut write, &ctx, 1, true);
+    assert!(hooks::within(Some(Arc::new(Undo)), restore).await.unwrap());
+    assert_eq!(write.post(1).await.unwrap().unwrap().status, "pending");
 }
 
 /// An attachment is restored as `inherit` and a post is not, whatever

@@ -678,6 +678,52 @@ fn excerpts_need_no_content() {
     assert_eq!(served("visitor", "/wp/v2/posts/94", false, &[]).status, 200);
 }
 
+#[test]
+fn rendered_guids_take_the_filter_and_raw_guids_keep_the_row() {
+    use hyscribe_testkit::hooks::recorded;
+
+    for (id, path) in [(1, "posts/1"), (9111, "posts/1/revisions/9111")] {
+        let ask = |fields: &str| {
+            let case = RestCase {
+                who: "administrator".into(),
+                method: "GET".into(),
+                target: format!("/?rest_route=/wp/v2/{path}&context=edit&_fields={fields}"),
+                flags: String::new(),
+                status: 0,
+                headers: Vec::new(),
+                body: Vec::new(),
+                sent: Vec::new(),
+            };
+            let answer = Value::String(b"changed&guid".to_vec());
+            let (served, fired) = recorded(&[("get_the_guid", answer)], || {
+                serve_case(&case, false, true)
+            });
+            assert_eq!(served.status, 200);
+            let body = hyscribe_phpser::json_decode(&served.body).unwrap();
+            let calls: Vec<_> = fired
+                .into_iter()
+                .filter(|(hook, ..)| hook == "get_the_guid")
+                .collect();
+            (body, calls)
+        };
+        let (body, calls) = ask("guid");
+        let guid = body.get_str("guid").unwrap();
+        let raw = guid.get_str("raw").unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(&calls[0].1, raw);
+        assert_eq!(calls[0].2, [Value::Int(id)]);
+        assert_eq!(
+            guid.get_str("rendered").unwrap().as_bytes().unwrap(),
+            b"changed&guid"
+        );
+        assert_ne!(guid.get_str("rendered"), Some(raw));
+        let (only, calls) = ask("guid.raw");
+        assert_eq!(only.get_path(&["guid", "raw"]), Some(raw));
+        assert_eq!(calls.len(), usize::from(id == 1));
+        assert!(ask("id").1.is_empty());
+    }
+}
+
 /// The filters of a post's revisions and of its preview's address: revisions
 /// turned off are none, and an autosave's link is the callback's.
 #[test]

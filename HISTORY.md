@@ -41,6 +41,10 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The editor and autosaves share the post lock reader. Bulk menu deletion accepts slugs and names
 ## 2026-12-30: The designs of SDK 0.10 are accepted
 
+- Reading corrects an empty static homepage selection, Media saves editable upload paths and users can confirm or dismiss a pending email change
+- Quick Edit filters taxonomies on display and save. Moving a post to the trash and restoring it fire the comment actions and restore saved comment statuses
+- Feeds and REST responses filter rendered GUIDs. A REST request's excerpt length takes precedence over extension callbacks
+
 - Latest Posts shows featured images with the selected size, alignment, maximum dimensions and optional link
 - Extensions can filter image and iframe loading, content images and comment excerpts. Modified date and time filters also run for a missing post
 - The Themes screen and both REST theme routes include child packages of built-in themes

@@ -191,7 +191,7 @@ fn meta_reads_take_names_and_prefixes() {
         sql.contains("`umeta_id`, `user_id`, `meta_key`, `meta_value`"),
         "{sql}"
     );
-    assert!(sql.contains("(NOT (((HEX(`meta_key`) IN (?, ?)) OR (HEX(`meta_key`) LIKE ?)) OR (HEX(`meta_key`) LIKE ?)))"), "{sql}");
+    assert!(sql.contains("(NOT (((HEX(`meta_key`) IN (?, ?, ?)) OR (HEX(`meta_key`) LIKE ?)) OR (HEX(`meta_key`) LIKE ?)))"), "{sql}");
     assert!(
         sql.ends_with("AND (`user_id` = 7)) LIMIT 18446744073709551615) AS `wp_usermeta`"),
         "{sql}"
@@ -201,6 +201,7 @@ fn meta_reads_take_names_and_prefixes() {
         strings(&[
             "73657373696F6E5F746F6B656E73",
             "5F6170706C69636174696F6E5F70617373776F726473",
+            "5F6E65775F656D61696C",
             "%6361706162696C6974696573",
             "%757365725F6C6576656C",
         ])
@@ -587,6 +588,7 @@ fn the_secrets_by_name() {
     for key in [
         "session_tokens",
         "_application_passwords",
+        "_new_email",
         "wp_capabilities",
         "x_user_level",
     ] {

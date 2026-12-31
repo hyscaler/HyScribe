@@ -3,6 +3,8 @@
 //! Post template tags from `wp-includes/post-template.php`: the title, and
 //! the classes of a post and of the page body.
 
+use std::borrow::Cow;
+
 use hyscribe_auth::postpass;
 use hyscribe_kses::esc_attr;
 use hyscribe_model::hooks::{
@@ -14,6 +16,17 @@ use hyscribe_phpser::{Key, Value, decode, is_empty_string, php_trim};
 use crate::formatting::{CORE_SHORTCODE_TAGS, capital_p_dangit_title, convert_chars, wptexturize};
 use crate::site::{Archive, Request, Site, Taxonomy};
 use crate::template::replace;
+
+/// `get_the_guid()` before a feed escapes the URL or appends a comment anchor.
+pub fn get_the_guid(post: &Post) -> Cow<'_, [u8]> {
+    if hyscribe_model::hooks::has_filter("get_the_guid") {
+        let guid = apply_filters("get_the_guid", post.guid.clone(), &[&post.id]);
+        if guid.len() <= 8192 {
+            return Cow::Owned(guid);
+        }
+    }
+    Cow::Borrowed(&post.guid)
+}
 
 /// `get_post_format_strings()`: each format's slug, which
 /// `_post_format_request()` prefixes, and its name.

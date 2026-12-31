@@ -1366,10 +1366,31 @@ fn inline_edit(
             String::new()
         }
     };
-    let (hierarchical, flat): (Vec<OwnTaxonomy>, Vec<OwnTaxonomy>) = kind
-        .taxonomies()
+    let hook = "quick_edit_show_taxonomy";
+    let filtered = hooks::has_filter(hook);
+    let mut taxonomies = kind.taxonomies();
+    if filtered && *kind == POST {
+        // Core registers formats after tags, hidden by default.
+        let mut formats = OwnTaxonomy::registered("post_format", &Value::Null);
+        formats.show_in_quick_edit = false;
+        formats.label = "Formats".into();
+        taxonomies.insert(2, formats);
+    }
+    let (hierarchical, flat): (Vec<OwnTaxonomy>, Vec<OwnTaxonomy>) = taxonomies
         .into_iter()
-        .filter(|taxonomy| taxonomy.show_in_quick_edit)
+        .filter(|taxonomy| {
+            let shown = taxonomy.show_in_quick_edit;
+            if !filtered {
+                return shown;
+            }
+            let args = || {
+                vec![
+                    Value::String(taxonomy.name.as_bytes().to_vec()),
+                    Value::String(kind.name.as_bytes().to_vec()),
+                ]
+            };
+            !hooks::apply_filters_taking_any(hook, Value::Bool(shown), args).is_empty()
+        })
         .partition(|taxonomy| taxonomy.hierarchical);
     let hclass = if hierarchical.is_empty() {
         "page"

@@ -143,16 +143,23 @@ pub(super) async fn trash(
         return Ok(false);
     }
     let previous = Value::String(post.status.clone().into_bytes());
+    if actions::fired("pre_trash_post") {
+        let count = write.post_comment_count(id).await?;
+        let args = vec![fired::wp_post(id, &post, count), previous.clone()];
+        let check = actions::apply_filters(write, "pre_trash_post", Value::Null, args);
+        if check != Value::Null {
+            return Ok(!check.is_empty());
+        }
+    }
     status_action(write, "wp_trash_post", id, &previous);
     let kind = Kind::of_registered(&post.post_type, registered)?;
     reset_front_page(write, id, kind).await?;
-    let status = Value::String(post.status.into_bytes());
-    add_metadata(write, Meta::Post, id, TRASH_STATUS, &status, false).await?;
+    add_metadata(write, Meta::Post, id, TRASH_STATUS, &previous, false).await?;
     let time = Value::Int(ctx.now);
     add_metadata(write, Meta::Post, id, TRASH_TIME, &time, false).await?;
     let to_trash = |args: &mut super::PostArgs| args.status = "trash".into();
     update(write, ctx, id, &to_trash, registered).await?;
-    // wp_trash_post_comments().
+    comment_action(write, "trash_post_comments", id);
     let comments = write.post_comments(id).await?;
     if !comments.is_empty() {
         let statuses = comments
@@ -165,9 +172,19 @@ pub(super) async fn trash(
         let statuses = Value::Array(statuses);
         add_metadata(write, Meta::Post, id, COMMENTS_STATUS, &statuses, false).await?;
         write.trash_post_comments(id).await?;
+        if actions::fired("trashed_post_comments") {
+            let args = vec![Value::Int(id.cast_signed()), statuses];
+            actions::do_action(write, "trashed_post_comments", args);
+        }
     }
     status_action(write, "trashed_post", id, &previous);
     Ok(true)
+}
+
+fn comment_action(write: &mut Write<'_>, hook: &str, id: u64) {
+    if actions::fired(hook) {
+        actions::do_action(write, hook, vec![Value::Int(id.cast_signed())]);
+    }
 }
 
 /// `do_action( $hook, $post_id, $previous_status )`.
@@ -277,6 +294,7 @@ pub(super) async fn untrash(
         status_action(write, "untrashed_post", id, &trashed_from);
         return Ok(true);
     }
+    comment_action(write, "untrash_post_comments", id);
     // Meta is writable by an extension: only a comment of this post that
     // its trash left post-trashed comes back.
     let trashed: Vec<u64> = write
@@ -307,6 +325,7 @@ pub(super) async fn untrash(
         write.set_comments_status(&comments, &status).await?;
     }
     delete_post_meta(write, id, COMMENTS_STATUS).await?;
+    comment_action(write, "untrashed_post_comments", id);
     status_action(write, "untrashed_post", id, &trashed_from);
     Ok(true)
 }

@@ -457,42 +457,57 @@ fn reply(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respons
         caps: OnceCell::new(),
         plugins,
     };
-    let entries = |value: Value| value.as_array().unwrap_or_default().to_vec();
+    let entries = |value: Value| match value {
+        Value::Array(entries) => entries,
+        _ => Vec::new(),
+    };
     let get = entries(parse_str(asked.uri.query().unwrap_or_default().as_bytes()));
     // An upload's form is `$_POST` and `$_FILES`, as PHP reads it; the REST
     // API reads no body of a GET, so only the route decides.
-    let max = site.upload_max();
-    let upload = crate::uploads::takes_upload(&asked.uri)
-        .then(|| crate::uploads::form(&asked.headers, &asked.body, max))
+    let takes_upload = crate::uploads::takes_upload(&asked.uri);
+    let sent_form = (post || takes_upload)
+        .then(|| crate::multipart::sent(&asked.headers, &asked.body))
         .flatten();
-    let read = (&asked.headers, &asked.body, asked.peer);
-    let uri = asked.uri.path_and_query().map_or("", |uri| uri.as_str());
-    let mut superglobals = crate::extensions::superglobals(site, read, (uri, post));
-    superglobals.0.headers = Some(crate::extensions::sent_headers(&asked.headers));
-    let (form, files) = match upload {
-        Some((form, files)) => (entries(form), files),
-        None => (entries(superglobals.0.post.clone()), Vec::new()),
+    let files = match &sent_form {
+        Some(form) if takes_upload => crate::uploads::files(form, &asked.body, site.upload_max()),
+        _ => Vec::new(),
     };
+    let form = match &sent_form {
+        Some(form) => form.post(),
+        None if post => crate::trackback::form(&asked.headers, &asked.body),
+        None => Value::default(),
+    };
+    let remote = crate::comment_post::client_addr(site, &asked.headers, asked.peer);
     // PHP reads a multipart POST into `$_POST`, leaving `php://input` empty.
     let multipart = post
         && header("content-type")
             .and_then(crate::multipart::boundary)
             .is_some();
-    let body = match multipart && !crate::uploads::takes_upload(&asked.uri) {
+    let body = match multipart && !takes_upload {
         true => &b""[..],
         false => &asked.body[..],
     };
     if let Some(running) = &site.running {
+        let empty = || Value::Array(Vec::new());
+        let sent = if post { form.clone() } else { empty() };
+        let (arrived, uploads) = match sent_form.as_ref().filter(|_| post) {
+            Some(form) => crate::extensions::arrived(site, form, &asked.body),
+            None => (empty(), Vec::new()),
+        };
+        let uri = asked.uri.path_and_query().map_or("", |uri| uri.as_str());
+        let from = (&asked.headers, remote.clone());
+        let mut held = crate::extensions::globals(site, from, (uri, sent), arrived);
+        held.headers = Some(crate::extensions::sent_headers(&asked.headers));
         let passwords = crate::extensions::rest_passwords(&asked.route);
-        crate::extensions::withhold(&mut superglobals.0, passwords);
-        running.superglobals.set(superglobals);
+        crate::extensions::withhold(&mut held, passwords);
+        running.superglobals.set((held, uploads));
     }
+    let form = entries(form);
     // Read as a form, which PHP has made of it.
     let content_type = match files.is_empty() {
         true => header("content-type"),
         false => Some(&b"application/x-www-form-urlencoded"[..]),
     };
-    let remote = crate::comment_post::client_addr(site, &asked.headers, asked.peer);
     let postpass = cookie(&cookies, &format!("wp-postpass_{}", Names::new(site).hash));
     let mut request = hyscribe_rest::Request {
         method: asked.method.as_str(),

@@ -6,16 +6,27 @@
 //! `Content-Type`. It reads untrusted input, so the fuzz target
 //! `multipart_form` covers it; a body it cannot read is `None`.
 
-use hyscribe_phpser::{Key, Value, is_empty_string, parse_str, php_trim, rawurlencode};
+use std::borrow::Cow;
+
+use axum::http::{HeaderMap, header};
+use hyscribe_phpser::{Key, MAX_INPUT_VARS, Value, is_empty_string, php_trim, register_pairs};
 
 /// `max_file_uploads`: files past this many are dropped.
 const MAX_FILES: usize = 20;
+
+/// `max_multipart_body_parts` as PHP derives it: what follows this many
+/// parts is not read.
+const MAX_PARTS: usize = MAX_INPUT_VARS + MAX_FILES;
+
+/// The most bytes a form's fields and names take, PHP's default
+/// `post_max_size`. They are copied, where a file's bytes never are.
+pub(crate) const MAX_FORM: usize = 8 << 20;
 
 /// A form's fields and files.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Form<'a> {
     /// The fields, by name, in order.
-    pub fields: Vec<(Vec<u8>, &'a [u8])>,
+    pub fields: Vec<(&'a [u8], &'a [u8])>,
     /// The files.
     pub files: Vec<File<'a>>,
 }
@@ -24,13 +35,13 @@ pub struct Form<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub struct File<'a> {
     /// The field's name.
-    pub field: Vec<u8>,
+    pub field: Cow<'a, [u8]>,
     /// `name`: the file name sent, its base name.
-    pub name: Vec<u8>,
+    pub name: &'a [u8],
     /// `full_path`: the file name as sent.
-    pub path: Vec<u8>,
+    pub path: &'a [u8],
     /// `type`: the type sent.
-    pub kind: Vec<u8>,
+    pub kind: &'a [u8],
     /// The file's bytes.
     pub bytes: &'a [u8],
 }
@@ -38,20 +49,15 @@ pub struct File<'a> {
 impl Form<'_> {
     /// `$_POST`.
     pub fn post(&self) -> Value {
-        let pairs: Vec<Vec<u8>> = self
-            .fields
-            .iter()
-            .map(|(name, value)| [rawurlencode(name), b"=".to_vec(), rawurlencode(value)].concat())
-            .collect();
-        parse_str(&pairs.join(&b'&'))
+        let fields = self.fields.iter();
+        register_pairs(fields.map(|(name, value)| (name, value.to_vec())))
     }
 
     /// `$_FILES` with `max` as `upload_max_filesize`, and the bytes of the
     /// files that arrived, each named by [`tmp_name`] as none is written.
     pub fn files(&self, max: u64) -> (Value, Vec<&[u8]>) {
         let mut arrived = Vec::new();
-        let mut pairs = Vec::new();
-        for file in &self.files {
+        let pairs = self.files.iter().flat_map(|file| {
             let error = match (file.name.is_empty(), file.bytes.len() as u64 > max) {
                 (true, _) => 4,
                 (false, true) => 1,
@@ -61,26 +67,26 @@ impl Form<'_> {
                 0 => {
                     arrived.push(file.bytes);
                     let tmp = tmp_name(arrived.len()).into_bytes();
-                    (file.kind.clone(), tmp, file.bytes.len())
+                    (file.kind.to_vec(), tmp, file.bytes.len())
                 }
                 _ => (Vec::new(), Vec::new(), 0),
             };
             let at = file.field.iter().position(|&b| b == b'[');
             let (base, rest) = file.field.split_at(at.unwrap_or(file.field.len()));
             let entries: [(&str, Vec<u8>); 6] = [
-                ("name", file.name.clone()),
-                ("full_path", file.path.clone()),
+                ("name", file.name.to_vec()),
+                ("full_path", file.path.to_vec()),
                 ("type", kind),
                 ("tmp_name", tmp),
                 ("error", error.to_string().into_bytes()),
                 ("size", size.to_string().into_bytes()),
             ];
-            for (attr, value) in entries {
+            entries.into_iter().map(move |(attr, value)| {
                 let name = [base, b"[", attr.as_bytes(), b"]", rest].concat();
-                pairs.push([rawurlencode(&name), b"=".to_vec(), rawurlencode(&value)].concat());
-            }
-        }
-        let mut files = parse_str(&pairs.join(&b'&'));
+                (name, value)
+            })
+        });
+        let mut files = register_pairs(pairs);
         numbers(&mut files, 0, false);
         (files, arrived)
     }
@@ -124,6 +130,12 @@ fn balanced(field: &[u8]) -> bool {
     open == 0
 }
 
+/// The form of a `multipart/form-data` request, if it sent one that can be read.
+pub(crate) fn sent<'a>(headers: &HeaderMap, body: &'a [u8]) -> Option<Form<'a>> {
+    let kind = headers.get(header::CONTENT_TYPE)?;
+    read(body, boundary(kind.as_bytes())?)
+}
+
 /// The boundary of a `multipart/form-data` `Content-Type`, quoted or not.
 pub fn boundary(content_type: &[u8]) -> Option<&[u8]> {
     let kind = content_type
@@ -134,9 +146,8 @@ pub fn boundary(content_type: &[u8]) -> Option<&[u8]> {
     if !kind.eq_ignore_ascii_case(b"multipart/form-data") {
         return None;
     }
-    let (_, value) = params(content_type)
-        .into_iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(b"boundary"))?;
+    let (_, value) =
+        params(content_type).find(|(name, _)| name.eq_ignore_ascii_case(b"boundary"))?;
     (!value.is_empty() && value.len() <= 70).then_some(value)
 }
 
@@ -149,17 +160,11 @@ fn split<'a>(haystack: &'a [u8], needle: &[u8]) -> Option<(&'a [u8], &'a [u8])> 
 
 /// The `name=value` parameters after a header value's first `;`, each
 /// value quoted or not.
-fn params(value: &[u8]) -> Vec<(&[u8], &[u8])> {
-    let mut out = Vec::new();
+fn params(value: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     let mut rest = value;
-    // Each parameter takes at least its `;` and `=`, which bounds the loop.
-    for _ in 0..value.len() {
-        let Some((_, after)) = split(rest, b";") else {
-            break;
-        };
-        let Some((key, after)) = split(after, b"=") else {
-            break;
-        };
+    std::iter::from_fn(move || {
+        let (_, after) = split(rest, b";")?;
+        let (key, after) = split(after, b"=")?;
         let after = after.trim_ascii_start();
         let (value, next) = match after.strip_prefix(b"\"") {
             Some(quoted) => split(quoted, b"\"").unwrap_or((quoted, b"")),
@@ -169,10 +174,9 @@ fn params(value: &[u8]) -> Vec<(&[u8], &[u8])> {
                 (value.trim_ascii_end(), next)
             }
         };
-        out.push((key.trim_ascii(), value));
         rest = next;
-    }
-    out
+        Some((key.trim_ascii(), value))
+    })
 }
 
 /// `php_ap_basename()`: the part after the last `/` or `\`.
@@ -182,12 +186,12 @@ fn basename(name: &[u8]) -> &[u8] {
 }
 
 /// A part's field name, file name as sent, type and body.
-type Part<'a> = (Option<Vec<u8>>, Option<Vec<u8>>, Vec<u8>, &'a [u8]);
+type Part<'a> = (Option<&'a [u8]>, Option<&'a [u8]>, &'a [u8], &'a [u8]);
 
 /// One part, its headers read.
 fn part(raw: &[u8]) -> Option<Part<'_>> {
     let (head, body) = split(raw, b"\r\n\r\n")?;
-    let (mut name, mut file, mut kind) = (None, None, Vec::new());
+    let (mut name, mut file, mut kind) = (None, None, &b""[..]);
     for line in head.split(|&b| b == b'\n') {
         // PHP holds a header line as a C string, which a NUL ends.
         let line = line.split(|&b| b == 0).next().unwrap_or(line);
@@ -199,13 +203,13 @@ fn part(raw: &[u8]) -> Option<Part<'_>> {
         if header.eq_ignore_ascii_case(b"content-disposition") {
             for (key, value) in params(value) {
                 if key.eq_ignore_ascii_case(b"name") {
-                    name = Some(value.to_vec());
+                    name = Some(value);
                 } else if key.eq_ignore_ascii_case(b"filename") {
-                    file = Some(value.to_vec());
+                    file = Some(value);
                 }
             }
         } else if header.eq_ignore_ascii_case(b"content-type") {
-            kind = value.to_vec();
+            kind = value;
         }
     }
     Some((name, file, kind, body))
@@ -233,36 +237,51 @@ pub fn disposition_filename(value: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// The form a body with `boundary` sends, as PHP reads it: once a file is
-/// dropped (a bad name, past the limit) every later file is too.
+/// dropped (a bad name, past the limit) every later file is too. `None`
+/// too for fields and names past [`MAX_FORM`], which PHP leaves unread.
 pub fn read<'a>(body: &'a [u8], boundary: &[u8]) -> Option<Form<'a>> {
     let (_, mut rest) = split(body, &[b"--", boundary].concat())?;
     let separator = [b"\r\n--", boundary].concat();
     let mut form = Form::default();
     let (mut counted, mut anonymous, mut skipping) = (0, 0usize, false);
-    while !rest.starts_with(b"--") {
+    let mut copied = 0usize;
+    for _ in 0..MAX_PARTS {
+        if rest.starts_with(b"--") {
+            break;
+        }
         let (raw, after) = split(rest.strip_prefix(b"\r\n")?, &separator)?;
         rest = after;
         match part(raw)? {
             (None, None, ..) => break,
-            (Some(name), None, _, bytes) => form.fields.push((name, bytes)),
+            (Some(name), None, _, bytes) => {
+                if form.fields.len() == MAX_INPUT_VARS {
+                    continue;
+                }
+                copied += name.len() + bytes.len();
+                form.fields.push((name, bytes));
+            }
             (name, Some(path), kind, bytes) => {
-                let field = name.unwrap_or_else(|| {
+                let field = name.map(Cow::Borrowed).unwrap_or_else(|| {
                     anonymous += 1;
-                    (anonymous - 1).to_string().into_bytes()
+                    Cow::Owned((anonymous - 1).to_string().into_bytes())
                 });
                 skipping = skipping || counted == MAX_FILES || !balanced(&field);
                 if skipping {
                     continue;
                 }
                 counted += usize::from(!path.is_empty());
+                copied += field.len() + 2 * path.len() + kind.len();
                 form.files.push(File {
                     field,
-                    name: basename(&path).to_vec(),
+                    name: basename(path),
                     path,
                     kind,
                     bytes,
                 });
             }
+        }
+        if copied > MAX_FORM {
+            return None;
         }
     }
     Some(form)

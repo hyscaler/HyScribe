@@ -39,7 +39,7 @@ A 501 is a reason to keep PHP WordPress at hand: whatever answers 501 in HyScrib
 
 Posting a comment works in primary mode, with comment paging on or off, from a URL-encoded or a `multipart/form-data` body, and the commenter cookies (`comment_author_*`) fill the comment form and show a visitor their own held comments, as WordPress does. These answer 501:
 
-- A multipart body whose parts HyScribe's reader cannot take
+- A multipart body whose parts HyScribe's reader cannot take, or whose fields come to more than 8 MiB
 - A `redirect_to` sent as an array
 
 ## hs-admin screens
@@ -99,7 +99,7 @@ Ported writes: posts and pages (with the block editor's saves and autosaves), te
 - **Inside the ported writes:** `meta` and note statuses that PHP refuses only after writing, a new password for one's own user, content that embeds a page of the site itself (below), pattern meta that PHP refuses only after writing, autosave `meta`, reverting a template that has no customised post or theme file, text the database refuses
 - **Embeds of the site's own pages:** reading or saving a post in which the address of one of the site's own pages stands alone on its line, in a paragraph of its own or in `[embed]`, unless PHP WordPress has already cached that embed; the front end shows the address as it is. Core's shortcodes, players, playlists, RSS, login and comment blocks and duotone are rendered as PHP renders them, and so are other embeds from the hosts in `EMBED_ALLOWED_HOSTS` ([Security](security.md)). A provider that redirects to a host outside that list leaves the address as it is, as a post on Twitter not yet cached does until `publish.x.com` is added
 - **Arguments:** `after`, `before`, `modified_after`, `modified_before`, `meta`, `wp_pattern_category`, taxonomy queries with `include_children`, `operator=AND` or `tax_relation=OR`, hierarchical term queries, a read whose lists hold more than 5000 items together (as a body can send)
-- **Bodies:** `multipart/form-data`
+- **Bodies:** `multipart/form-data`, and JSON of more than 1,048,576 values
 - **The index:** `/wp-json/` and the namespace indexes list only the routes HyScribe serves (and those an extension registers), so the routes of the list above are left out of them, and `authentication` stays empty on HTTPS, as the application passwords' authorization screen is not served
 - **Extensions' own types:** `/wp/v2/types` and `/wp/v2/taxonomies` list the post types and taxonomies active extensions register with `show_in_rest`, but their items and terms (`wp/v2/<rest_base>`) are not served
 - **Other reads:** `author_ip` on comments, block patterns, global styles with background images, dynamic core blocks in the block renderer not yet checked against PHP, `url-details` while `HTTP_OUTBOUND` is off, `_fields` on templates, some `_embed` answers

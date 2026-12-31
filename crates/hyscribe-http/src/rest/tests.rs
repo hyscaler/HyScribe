@@ -762,6 +762,33 @@ async fn write_bodies_are_read() {
     }
 }
 
+/// A form's fields reach a route that takes no upload, a file reaches the one
+/// that takes it, and a GET has no form, as `$_POST` and `$_FILES` have it.
+#[tokio::test(flavor = "multi_thread")]
+async fn forms_and_files_reach_the_routes_that_read_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = site(false, dir.path()).await;
+    let request = |method: &str, route: &str, kind: &'static str| {
+        axum::http::Request::builder()
+            .method(method)
+            .uri(format!("/?rest_route=/wp/v2/{route}"))
+            .header(header::CONTENT_TYPE, kind)
+    };
+    let multipart = "multipart/form-data; boundary=x";
+    let part = |name: &str| {
+        format!("--x\r\nContent-Disposition: form-data; name={name}\r\n\r\nx\r\n--x--")
+    };
+    let nonce = part("_wpnonce");
+    let response = send(&site, request("POST", "posts/1", multipart), &nonce).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let file = part("file; filename=a.jpg");
+    let response = send(&site, request("POST", "media", multipart), &file).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let form = "application/x-www-form-urlencoded";
+    let response = send(&site, request("GET", "posts", form), "_wpnonce=x").await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
 /// The block editor's preloads for a post and a page as the administrator
 /// on the default install, which has no global styles post for the active
 /// theme to link: each is answered.

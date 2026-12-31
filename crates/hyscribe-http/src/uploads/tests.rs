@@ -1121,6 +1121,115 @@ async fn bodies_are_refused_past_their_limits() {
     assert_ne!(status("/", 2 << 20).await, large);
 }
 
+/// What an upload's route reads into values, not as a file, is held to
+/// PHP's default `post_max_size`, or to the upload's limit below it.
+#[tokio::test]
+async fn forms_sent_to_an_upload_s_route_have_their_own_limit() {
+    use tower::ServiceExt;
+    let status = async |limit: usize, kind: Option<&str>, len: usize| {
+        let state = (
+            limit,
+            crate::Turns::new(),
+            std::time::Duration::from_secs(9),
+        );
+        let app = axum::Router::new().fallback(|| async { "served" }).layer(
+            axum::middleware::from_fn_with_state(state, crate::body_limit),
+        );
+        let mut request = axum::http::Request::post("/wp-json/wp/v2/media");
+        if let Some(kind) = kind {
+            request = request.header(axum::http::header::CONTENT_TYPE, kind);
+        }
+        let body = axum::body::Body::from(vec![b'x'; len]);
+        let request = request.body(body).unwrap();
+        app.oneshot(request).await.unwrap().status().as_u16()
+    };
+    let most = 8 << 20;
+    for kind in [
+        None,
+        Some(""),
+        Some("Application/X-WWW-Form-Urlencoded ; charset=UTF-8"),
+        Some("application/json"),
+        Some("application/problem+json; charset=UTF-8"),
+    ] {
+        assert_eq!(status(65 << 20, kind, most).await, 200, "{kind:?}");
+        assert_eq!(status(65 << 20, kind, most + 1).await, 413, "{kind:?}");
+        assert_eq!(status(1 << 20, kind, (1 << 20) + 1).await, 413, "{kind:?}");
+    }
+    for kind in ["image/png", "multipart/form-data; boundary=B"] {
+        assert_eq!(status(65 << 20, Some(kind), most + 1).await, 200, "{kind}");
+    }
+}
+
+/// A large JSON body waits until others are answered, one of up to 64 KiB
+/// and any other body never; none takes more than every turn.
+#[tokio::test]
+async fn large_json_bodies_wait_for_their_turn() {
+    use tower::ServiceExt;
+    let status = async |left: usize, kind: &str, len: usize| {
+        let turns = crate::Turns {
+            json: Arc::new(tokio::sync::Semaphore::new(left)),
+            ..crate::Turns::new()
+        };
+        let state = (65 << 20, turns, std::time::Duration::from_millis(10));
+        let app = axum::Router::new().fallback(|| async { "served" }).layer(
+            axum::middleware::from_fn_with_state(state, crate::body_limit),
+        );
+        let request = axum::http::Request::post("/wp-json/wp/v2/media")
+            .header(axum::http::header::CONTENT_TYPE, kind)
+            .body(axum::body::Body::from(vec![b'x'; len]))
+            .unwrap();
+        app.oneshot(request).await.unwrap().status().as_u16()
+    };
+    let json = "application/json";
+    assert_eq!(status(0, json, 64 << 10).await, 200);
+    assert_eq!(status(64 << 10, json, (64 << 10) + 1).await, 503);
+    assert_eq!(status((64 << 10) + 1, json, (64 << 10) + 1).await, 200);
+    assert_eq!(status(0, "image/png", 1 << 20).await, 200);
+    assert_eq!(status(4 << 20, json, 6 << 20).await, 200);
+    assert_eq!(status((4 << 20) - 1, json, 6 << 20).await, 503);
+}
+
+/// A body of no named length doubles its room up to 1 MiB, then takes all
+/// it may need, or what there is.
+#[test]
+fn a_growing_body_is_moved_seldom() {
+    const LIMIT: usize = 3 << 20;
+    let room = |held: usize, spare: usize, piece: usize, limit: usize| {
+        let mut whole = Vec::with_capacity(held + spare);
+        whole.resize(held, 0);
+        crate::make_room(&mut whole, piece, limit).map(|()| whole.capacity())
+    };
+    assert_eq!(room(5, 3, 3, LIMIT), Some(8));
+    assert_eq!(room(5, 2, 3, LIMIT), Some(10));
+    assert_eq!(room(5, 0, 9, LIMIT), Some(14));
+    assert_eq!(room(1 << 20, 0, 1, LIMIT), Some(2 << 20));
+    assert_eq!(room((1 << 20) + 1, 0, 1, LIMIT), Some(LIMIT));
+    assert!(room((1 << 20) + 1, 0, 1, usize::MAX).is_some_and(|room| room < LIMIT));
+    assert_eq!(room(1, 0, usize::MAX, usize::MAX), None);
+}
+
+/// A body arrives whole, in one piece, whether its length is named or not.
+#[tokio::test]
+async fn bodies_are_read_in_one_piece() {
+    use crate::whole;
+    use axum::body::Body;
+    let pieces = |count: usize| {
+        let piece = Bytes::from(vec![b'x'; 300 << 10]);
+        let pieces = std::iter::repeat_n(piece, count).map(Ok::<_, std::io::Error>);
+        Body::from_stream(futures_util::stream::iter(pieces))
+    };
+    let len = 10 * (300 << 10);
+    for limit in [len, 64 << 20, usize::MAX] {
+        assert_eq!(whole(pieces(10), limit).await.unwrap().len(), len);
+    }
+    assert!(whole(pieces(10), len - 1).await.is_none());
+    assert_eq!(whole(Body::from("abc"), 3).await.unwrap(), "abc");
+    assert!(whole(Body::from("abc"), 2).await.is_none());
+    let failed = [Ok(Bytes::from("a")), Err(std::io::Error::other("gone"))];
+    let failed = Body::from_stream(futures_util::stream::iter(failed));
+    assert!(whole(failed, 9).await.is_none());
+}
+
 /// Served, an upload's body and any multipart body may pass 4 MiB, up to
 /// `UPLOAD_MAX_SIZE` and its form's allowance.
 #[tokio::test(flavor = "multi_thread")]
@@ -1161,8 +1270,11 @@ async fn served_bodies_take_their_route_s_limit() {
 #[tokio::test]
 async fn an_upload_waits_for_its_turn_within_the_time_limit() {
     use tower::ServiceExt;
-    let full = Arc::new(tokio::sync::Semaphore::new(0));
-    let state = (1 << 20, full, std::time::Duration::from_millis(10));
+    let turns = crate::Turns {
+        uploads: Arc::new(tokio::sync::Semaphore::new(0)),
+        ..crate::Turns::new()
+    };
+    let state = (1 << 20, turns, std::time::Duration::from_millis(10));
     let app = axum::Router::new().fallback(|| async { "served" }).layer(
         axum::middleware::from_fn_with_state(state, crate::body_limit),
     );

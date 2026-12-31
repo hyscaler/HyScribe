@@ -38,6 +38,8 @@ impl JsonError {
     const UTF8: JsonError = JsonError(5);
     const INVALID_PROPERTY_NAME: JsonError = JsonError(9);
     const UTF16: JsonError = JsonError(10);
+    /// No error of PHP's, and never given out: [`json_decode_bounded`].
+    const TOO_MANY: JsonError = JsonError(u8::MAX);
 
     /// `json_last_error_msg()`.
     pub fn message(self) -> &'static str {
@@ -70,6 +72,15 @@ pub fn json_decode_checked(json: &[u8]) -> Result<Value, JsonError> {
     decode_with(json, false, Objects::Array)
 }
 
+/// [`json_decode_checked`], or `None` past `most` values: each takes many
+/// times the bytes it is written in.
+pub fn json_decode_bounded(json: &[u8], most: usize) -> Option<Result<Value, JsonError>> {
+    match decode_bounded(json, false, Objects::Array, most) {
+        Err(JsonError::TOO_MANY) => None,
+        decoded => Some(decoded),
+    }
+}
+
 /// Decodes `json` as `json_decode($json, false)` does: JSON objects become
 /// `stdClass` objects, refusing property names starting with a NUL byte.
 pub fn json_decode_objects(json: &[u8]) -> Option<Value> {
@@ -84,11 +95,21 @@ pub fn json_decode_substituting(json: &[u8]) -> Result<Value, JsonError> {
 }
 
 fn decode_with(json: &[u8], substitute: bool, objects: Objects) -> Result<Value, JsonError> {
+    decode_bounded(json, substitute, objects, usize::MAX)
+}
+
+fn decode_bounded(
+    json: &[u8],
+    substitute: bool,
+    objects: Objects,
+    left: usize,
+) -> Result<Value, JsonError> {
     let mut parser = Parser {
         src: json,
         pos: 0,
         substitute,
         objects,
+        left,
     };
     parser.whitespace();
     let value = parser.value(0)?;
@@ -109,6 +130,8 @@ struct Parser<'a> {
     /// `JSON_INVALID_UTF8_SUBSTITUTE`.
     substitute: bool,
     objects: Objects,
+    /// How many more values it reads.
+    left: usize,
 }
 
 impl Parser<'_> {
@@ -156,6 +179,7 @@ impl Parser<'_> {
 
     /// One value; `depth` counts the arrays and objects around it.
     fn value(&mut self, depth: usize) -> Parsed<Value> {
+        self.left = self.left.checked_sub(1).ok_or(JsonError::TOO_MANY)?;
         match self.peek() {
             Some(b'{' | b'[') if depth + 1 >= JSON_MAX_DEPTH => Err(JsonError::DEPTH),
             Some(b'{') => {
@@ -212,6 +236,8 @@ impl Parser<'_> {
                 break;
             }
         }
+        // A short list would keep room for four entries of 72 bytes.
+        items.shrink_to_fit();
         Ok(Value::Array(items))
     }
 
@@ -254,6 +280,7 @@ impl Parser<'_> {
                 break;
             }
         }
+        entries.shrink_to_fit();
         Ok(entries)
     }
 
@@ -790,6 +817,31 @@ mod tests {
         ] {
             assert_eq!(json_decode(bytes), None, "{bytes:?}");
         }
+    }
+
+    #[test]
+    fn values_are_counted_up_to_a_bound() {
+        let json = br#"[1,{"a":[],"b":"x"}]"#;
+        assert_eq!(
+            json_decode_bounded(json, 5),
+            Some(json_decode_checked(json))
+        );
+        assert_eq!(json_decode_bounded(json, 4), None);
+        assert_eq!(json_decode_bounded(b"[1", 9), Some(Err(JsonError::SYNTAX)));
+    }
+
+    /// Arrays and objects keep no room they do not fill, whatever they hold.
+    #[test]
+    fn decoded_lists_take_no_spare_room() {
+        fn spare(value: &Value) -> usize {
+            let Value::Array(entries) = value else {
+                return 0;
+            };
+            let inner = entries.iter().map(|(_, value)| spare(value));
+            entries.capacity() - entries.len() + inner.sum::<usize>()
+        }
+        let value = json_decode(br#"[[0],[0],{"a":{"b":[1,2,3,4,5]}}]"#).unwrap();
+        assert_eq!(spare(&value), 0);
     }
 
     #[test]

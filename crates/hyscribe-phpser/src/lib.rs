@@ -39,17 +39,19 @@ pub use encode::encode;
 pub use error::{Error, ErrorKind};
 pub use float::Float;
 pub use json::{
-    JSON_MAX_DEPTH, JsonError, json_decode, json_decode_checked, json_decode_objects,
-    json_decode_substituting, json_encode, json_encode_hex_amp, json_encode_localized,
-    json_encode_pretty, json_encode_script_data, json_encode_unescaped, json_localize,
+    JSON_MAX_DEPTH, JsonError, json_decode, json_decode_bounded, json_decode_checked,
+    json_decode_objects, json_decode_substituting, json_encode, json_encode_hex_amp,
+    json_encode_localized, json_encode_pretty, json_encode_script_data, json_encode_unescaped,
+    json_localize,
 };
 pub use md5::{bin2hex, hash_equals, hash_hmac_md5, md5, md5_raw};
 pub use natcmp::strnatcasecmp;
 pub use nav_menu_data::{MAX_FIELDS, MAX_PATH, nav_menu_data_sets, wp_expand_nav_menu_post_data};
 pub use preg::{Captures, Pattern};
 pub use query::{
-    add_query_arg, add_query_values, build_query, parse_str, rawurldecode, rawurlencode,
-    rawurlencode_deep, remove_query_arg, urldecode, urlencode, urlencode_deep,
+    MAX_INPUT_VARS, add_query_arg, add_query_values, build_query, parse_str, rawurldecode,
+    rawurlencode, rawurlencode_deep, register_pairs, remove_query_arg, urldecode, urlencode,
+    urlencode_deep,
 };
 pub use value::{Key, Value, array_merge, lookup, wp_array_set};
 pub use wp::{

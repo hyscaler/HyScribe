@@ -27,11 +27,15 @@ PORT=$("$DOCKER" port "$NAME" 8080/tcp | head -1 | sed 's/.*://')
 until curl -s -o /dev/null "http://127.0.0.1:$PORT/"; do sleep 1; done
 head -c 2097153 /dev/zero | tr '\0' x > "$TMP/big"
 : > "$OUT"
+LONG=$(head -c 6000 /dev/zero | tr '\0' x)
+MANY=$(for n in $(seq 1015); do printf '%s' '--B\r\nContent-Disposition: form-data; name="n'"$n"'"\r\n\r\n'"$n"'\r\n'; done)
 while IFS=$'\t' read -r name body; do
-  printf '%b' "${body%%%big%*}" > "$TMP/body"
-  if [[ "$body" == *%big%* ]]; then
+  sent="${body//%long%/$LONG}"
+  sent="${sent//%many%/$MANY}"
+  printf '%b' "${sent%%%big%*}" > "$TMP/body"
+  if [[ "$sent" == *%big%* ]]; then
     cat "$TMP/big" >> "$TMP/body"
-    printf '%b' "${body#*%big%}" >> "$TMP/body"
+    printf '%b' "${sent#*%big%}" >> "$TMP/body"
   fi
   curl -s -o "$TMP/answer" -H 'Content-Type: multipart/form-data; boundary=B' --data-binary "@$TMP/body" "http://127.0.0.1:$PORT/"
   printf '%s\t%s\t%s\n' "$name" "$(printf '%s' "$body" | xxd -p | tr -d '\n')" "$(xxd -p < "$TMP/answer" | tr -d '\n')" >> "$OUT"

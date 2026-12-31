@@ -134,3 +134,54 @@ fn a_batch_resumes_write_after_write() {
     let body = String::from_utf8_lossy(&served.body).into_owned();
     assert_eq!(body.matches("empty_content").count(), 2, "{body}");
 }
+
+/// A JSON body of more values than a 2 MiB one can hold is not read, on
+/// core's routes and on a batch; one of as many is.
+#[test]
+fn json_of_too_many_values_is_not_read() {
+    let sent = |target: &str, zeros: usize| {
+        let case = RestCase {
+            who: "visitor".into(),
+            method: "POST".into(),
+            target: format!("/?rest_route={target}"),
+            flags: "json".into(),
+            status: 0,
+            headers: Vec::new(),
+            body: Vec::new(),
+            sent: format!(r#"{{"x":[{}0]}}"#, "0,".repeat(zeros - 1)).into_bytes(),
+        };
+        serve_over(content::default_install(), &case).status
+    };
+    // The object and the list are values too.
+    let most = (1 << 20) - 2;
+    assert_eq!(sent("/wp/v2/posts/1", most), 401);
+    assert_eq!(sent("/wp/v2/posts/1", most + 1), 501);
+    assert_eq!(sent("/batch/v1", most), 400);
+    assert_eq!(sent("/batch/v1", most + 1), 501);
+}
+
+/// A parameter taken is the one read, and is left in no source.
+#[test]
+fn a_taken_parameter_is_left_in_no_source() {
+    let named = |name: &str, value: Value| (Key::String(name.into()), value);
+    let both = |value: Value| vec![named("requests", value), named("_fields", text("f"))];
+    let mut params = Params {
+        json: both(Value::Null),
+        post: both(text("post")),
+        get: both(text("get")),
+        url: both(text("url")),
+        defaults: both(text("defaults")),
+        ..Params::default()
+    };
+    assert_eq!(params.take("requests"), Some(text("post")));
+    assert_eq!(params.take("requests"), None);
+    for source in [
+        &params.json,
+        &params.post,
+        &params.get,
+        &params.url,
+        &params.defaults,
+    ] {
+        assert_eq!(source[..], [named("_fields", text("f"))]);
+    }
+}

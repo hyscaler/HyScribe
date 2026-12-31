@@ -62,8 +62,8 @@ fn forms_give_fields_and_files() {
     assert_eq!(
         form.fields,
         [
-            (b"action".to_vec(), &b"upload-attachment"[..]),
-            (b"post_data[context]".to_vec(), &b"x&y=z"[..]),
+            (&b"action"[..], &b"upload-attachment"[..]),
+            (&b"post_data[context]"[..], &b"x&y=z"[..]),
         ]
     );
     let file = find(&form, "async-upload").unwrap();
@@ -72,7 +72,7 @@ fn forms_give_fields_and_files() {
     assert_eq!(file.bytes, b"\xff\xd8bytes\r\n--C");
     let other = find(&form, "file").unwrap();
     assert_eq!(
-        (&other.name[..], &other.kind[..], other.bytes),
+        (other.name, other.kind, other.bytes),
         (&b"n.png"[..], &b""[..], &b""[..])
     );
     assert!(find(&form, "missing").is_none());
@@ -101,10 +101,7 @@ fn a_nul_ends_a_header_line() {
     .concat();
     let form = read(&body, b"B").unwrap();
     let file = find(&form, "file").unwrap();
-    assert_eq!(
-        (&file.name[..], &file.kind[..]),
-        (&b"a"[..], &b"image/jpeg"[..])
-    );
+    assert_eq!((file.name, file.kind), (&b"a"[..], &b"image/jpeg"[..]));
     assert_eq!(file.bytes, b"bytes");
 }
 
@@ -118,7 +115,7 @@ fn files_past_the_limit_are_dropped() {
     body.extend_from_slice(b"--B--");
     let form = read(&body, b"B").unwrap();
     assert_eq!(form.files.len(), 20);
-    assert_eq!(form.files[19].field, b"f19");
+    assert_eq!(&form.files[19].field[..], b"f19");
 }
 
 #[test]
@@ -175,10 +172,16 @@ fn disposition_filenames_are_php_s() {
 }
 
 /// A body of `reference/multipart/cases.list` as `printf '%b'` reads it,
-/// `%big%` standing for its 2097153 bytes.
+/// `%big%`, `%long%` and `%many%` standing for what `golden.sh` sends.
 fn listed(body: &[u8]) -> Vec<u8> {
     let text = String::from_utf8(body.to_vec()).unwrap();
-    let text = text.replace("%big%", &"x".repeat(2_097_153));
+    let field = |n: usize| {
+        format!("--B\\r\\nContent-Disposition: form-data; name=\"n{n}\"\\r\\n\\r\\n{n}\\r\\n")
+    };
+    let text = text
+        .replace("%big%", &"x".repeat(2_097_153))
+        .replace("%long%", &"x".repeat(6000))
+        .replace("%many%", &(1..=1015).map(field).collect::<String>());
     let mut out = Vec::new();
     let mut bytes = text.bytes();
     while let Some(b) = bytes.next() {
@@ -273,4 +276,92 @@ fn files_are_counted_as_php_counts_them() {
     for (field, kept) in names {
         assert_eq!(balanced(field.as_bytes()), kept, "{field}");
     }
+}
+
+/// The form of `body` as it was read before its pairs were registered as
+/// they are: percent-encoded, joined and given to `parse_str()`.
+fn encoded(form: &Form<'_>) -> Value {
+    use hyscribe_phpser::{parse_str, rawurlencode};
+    let pairs = form.fields.iter();
+    let pairs = pairs.map(|(name, value)| [rawurlencode(name), rawurlencode(value)].join(&b'='));
+    parse_str(&pairs.collect::<Vec<_>>().join(&b'&'))
+}
+
+#[test]
+fn fields_are_what_parse_str_makes_of_them() {
+    let names = [
+        "a", "a", " b.c", "l[]", "l[]", "l[k][]", "l[7]", "l[]", "a[x]", "q[", "[z]", "", "m[ ]",
+        "m[a.b]c", "e=f&g", "%41", "+",
+    ];
+    let mut body = Vec::new();
+    for (n, name) in names.iter().enumerate() {
+        let headers = format!("Content-Disposition: form-data; name=\"{name}\"");
+        body.extend(part(&headers, format!("{n}&=%41+\0").as_bytes()));
+    }
+    let deep = format!(
+        "Content-Disposition: form-data; name=\"d{}\"",
+        "[]".repeat(65)
+    );
+    body.extend(part(&deep, b"x"));
+    body.extend_from_slice(b"--B--");
+    let form = read(&body, b"B").unwrap();
+    assert_eq!(form.fields.len(), names.len() + 1);
+    assert_eq!(form.post(), encoded(&form));
+}
+
+/// Fields and names are copied, so they are held to PHP's default
+/// `post_max_size`; a file's bytes are not, and stay slices of the body.
+#[test]
+fn fields_and_names_are_bounded() {
+    let name = |len: usize| {
+        format!(
+            "Content-Disposition: form-data; name=\"{}\"",
+            "n".repeat(len)
+        )
+    };
+    let sent = |parts: &[Vec<u8>]| [&parts.concat()[..], b"--B--"].concat();
+    let whole = |body: &[u8]| read(body, b"B").is_some();
+    assert!(whole(&sent(&[part(&name(1), &vec![b' '; MAX_FORM - 1])])));
+    assert!(!whole(&sent(&[part(&name(1), &vec![b' '; MAX_FORM])])));
+    assert!(!whole(&sent(&[part(&name(MAX_FORM), b"1")])));
+    let half = part(&name(1), &vec![b' '; MAX_FORM / 2]);
+    assert!(!whole(&sent(&[half.clone(), half])));
+    // A file's field name, its file name twice, and its type.
+    let file = |spare: usize| {
+        let quarter = "f".repeat(MAX_FORM / 4);
+        let kind = "k".repeat(MAX_FORM / 4 - spare);
+        let headers = format!(
+            "Content-Disposition: form-data; name=\"{quarter}\"; filename=\"{quarter}\"\r\nContent-Type: {kind}"
+        );
+        sent(&[part(&headers, &vec![b' '; MAX_FORM + 1])])
+    };
+    assert!(whole(&file(0)));
+    let over = part("Content-Disposition: form-data; name=\"x\"", b"");
+    assert!(whole(&[&over[..], &file(1)].concat()));
+    assert!(!whole(&[&over[..], &file(0)].concat()));
+}
+
+/// Past `max_input_vars` fields the rest are left out and the files still
+/// read, up to `max_multipart_body_parts`, past which nothing is.
+#[test]
+fn parts_are_counted_as_php_counts_them() {
+    let field = part("Content-Disposition: form-data; name=\"a[]\"", b"1");
+    let file = part(
+        "Content-Disposition: form-data; name=\"f[]\"; filename=\"\"",
+        b"",
+    );
+    let body = |fields: usize, files: usize| {
+        [&field.repeat(fields)[..], &file.repeat(files), b"--B--"].concat()
+    };
+    let count = |body: &[u8]| {
+        let form = read(body, b"B").unwrap();
+        (form.fields.len(), form.files.len())
+    };
+    assert_eq!(count(&body(1000, 3)), (1000, 3));
+    assert_eq!(count(&body(1010, 30)), (1000, 10));
+    // `$_FILES` holds every file, however many entries that makes.
+    let sent = body(0, 400);
+    let (files, _) = read(&sent, b"B").unwrap().files(0);
+    let names = files.get_path(&["f", "name"]).unwrap();
+    assert_eq!(names.as_array().unwrap().len(), 400);
 }

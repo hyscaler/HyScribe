@@ -1106,7 +1106,6 @@ fn layered(
     time_limit: Duration,
     statics: Arc<files::Statics>,
 ) -> Router {
-    let uploading = Arc::new(Semaphore::new(UPLOADS_AT_ONCE));
     router
         .layer(axum::extract::DefaultBodyLimit::disable())
         .layer(axum::middleware::from_fn_with_state(
@@ -1114,7 +1113,7 @@ fn layered(
             time_limited,
         ))
         .layer(axum::middleware::from_fn_with_state(
-            (upload_limit, uploading, time_limit),
+            (upload_limit, Turns::new(), time_limit),
             body_limit,
         ))
         .layer(axum::middleware::from_fn_with_state(statics, files::fast))
@@ -1191,35 +1190,123 @@ const BODY_LIMIT: usize = 2 << 20;
 /// take stays bounded.
 const UPLOADS_AT_ONCE: usize = 16;
 
+/// The bytes of JSON bodies answered at once, as their values take many
+/// times what they are written in; more wait. One of at most
+/// [`SMALL_JSON`] waits for none.
+const JSON_AT_ONCE: usize = 4 << 20;
+const SMALL_JSON: usize = 64 << 10;
+
+/// The turns bodies wait for.
+#[derive(Clone)]
+struct Turns {
+    /// Of [`UPLOADS_AT_ONCE`].
+    uploads: Arc<Semaphore>,
+    /// Of [`JSON_AT_ONCE`].
+    json: Arc<Semaphore>,
+}
+
+impl Turns {
+    fn new() -> Turns {
+        Turns {
+            uploads: Arc::new(Semaphore::new(UPLOADS_AT_ONCE)),
+            json: Arc::new(Semaphore::new(JSON_AT_ONCE)),
+        }
+    }
+}
+
+/// Whether an upload's route reads a body of the type `kind` into values, not as a file.
+fn is_form(kind: Option<&[u8]>) -> bool {
+    let kind = kind.unwrap_or_default();
+    let media = kind.split(|&b| b == b';').next().unwrap_or_default();
+    let media = media.trim_ascii();
+    media.is_empty()
+        || media.eq_ignore_ascii_case(b"application/x-www-form-urlencoded")
+        || hyscribe_rest::is_json_media_type(kind)
+}
+
+/// Makes room in `whole`, of at most `limit` bytes, for a piece of `piece`.
+/// Past 1 MiB it is room for all the rest: a buffer that grows by doubling
+/// is held twice as it is moved.
+fn make_room(whole: &mut Vec<u8>, piece: usize, limit: usize) -> Option<()> {
+    let held = whole.len();
+    if whole.capacity() - held >= piece {
+        return Some(());
+    }
+    let rest = match held > 1 << 20 {
+        true => limit - held,
+        false => piece.max(held),
+    };
+    let all = whole.try_reserve_exact(rest);
+    all.or_else(|_| whole.try_reserve(piece)).ok()
+}
+
+/// `body` in one piece of at most `limit` bytes, `None` past them or when
+/// it fails. axum's `to_bytes` holds a body twice as it joins its pieces.
+async fn whole(body: axum::body::Body, limit: usize) -> Option<axum::body::Bytes> {
+    use axum::body::HttpBody as _;
+    use futures_util::StreamExt as _;
+    let sent = body.size_hint().exact().unwrap_or(0);
+    let sent = usize::try_from(sent).ok().filter(|&sent| sent <= limit)?;
+    // A length the client names, so memory it cannot have is no abort.
+    let mut whole = Vec::new();
+    whole.try_reserve_exact(sent).ok()?;
+    let mut pieces = body.into_data_stream();
+    while let Some(piece) = pieces.next().await {
+        let piece = piece.ok()?;
+        if piece.len() > limit - whole.len() {
+            return None;
+        }
+        make_room(&mut whole, piece.len(), limit)?;
+        whole.extend_from_slice(&piece);
+    }
+    Some(whole.into())
+}
+
 /// The body read before the route sees it, before its time limit starts:
 /// an upload's, or any `multipart/form-data` body's, up to `upload_limit`,
 /// one at a time of [`UPLOADS_AT_ONCE`] (waiting at most `time_limit` for
-/// its turn, else 503), any other's up to [`BODY_LIMIT`]. A longer body is
-/// refused with 413 as soon as it passes the limit, never buffered whole.
+/// its turn, else 503), any other's up to [`BODY_LIMIT`]. A form or JSON
+/// sent to an upload's route is held to PHP's default `post_max_size`. A longer
+/// body is refused with 413 as soon as it passes the limit, never buffered whole.
 async fn body_limit(
-    State((upload_limit, uploading, time_limit)): State<(usize, Arc<Semaphore>, Duration)>,
+    State((upload_limit, turns, time_limit)): State<(usize, Turns, Duration)>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
     let kind = request.headers().get(header::CONTENT_TYPE);
-    let multipart = kind.is_some_and(|kind| multipart::boundary(kind.as_bytes()).is_some());
+    let kind = kind.map(HeaderValue::as_bytes);
+    let multipart = kind.is_some_and(|kind| multipart::boundary(kind).is_some());
     let upload = uploads::takes_upload(request.uri()) || multipart;
+    let json = kind.is_some_and(hyscribe_rest::is_json_media_type);
+    let limit = match upload {
+        true if !multipart && is_form(kind) => upload_limit.min(multipart::MAX_FORM),
+        true => upload_limit,
+        false => BODY_LIMIT,
+    };
     let _permit = match upload {
-        true => match tokio::time::timeout(time_limit, uploading.acquire_owned()).await {
+        true => match tokio::time::timeout(time_limit, turns.uploads.acquire_owned()).await {
             Ok(permit) => permit.ok(),
             Err(_) => return unavailable(),
         },
         false => None,
     };
-    let limit = if upload { upload_limit } else { BODY_LIMIT };
     let (parts, body) = request.into_parts();
-    match axum::body::to_bytes(body, limit).await {
-        Ok(bytes) => {
-            let request = axum::extract::Request::from_parts(parts, bytes.into());
-            next.run(request).await
+    let Some(bytes) = whole(body, limit).await else {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    };
+    let _json = match json && bytes.len() > SMALL_JSON {
+        true => {
+            let share = u32::try_from(bytes.len().min(JSON_AT_ONCE)).unwrap_or(u32::MAX);
+            let turn = turns.json.acquire_many_owned(share);
+            match tokio::time::timeout(time_limit, turn).await {
+                Ok(permit) => permit.ok(),
+                Err(_) => return unavailable(),
+            }
         }
-        Err(_) => StatusCode::PAYLOAD_TOO_LARGE.into_response(),
-    }
+        false => None,
+    };
+    let request = axum::extract::Request::from_parts(parts, bytes.into());
+    next.run(request).await
 }
 
 /// [`page`] for the site as the database has it now.
@@ -1678,13 +1765,12 @@ async fn page(
             (true, false, true) => extensions::form(&site, &headers, &body),
             _ => None,
         };
-        let (form, files) = match multipart {
-            Some((form, files)) => (Some(form), files),
-            None if held.is_some() => {
-                let form = held.as_ref().map(|(form, _, _)| form.clone());
-                (form, Vec::new())
+        let (form, files, held) = match (multipart, held) {
+            (Some((form, files)), _) => (Some(form), files, None),
+            (None, Some((form, files, uploads))) => {
+                (Some(form), Vec::new(), Some((files, uploads)))
             }
-            None => {
+            (None, None) => {
                 // `$_POST`, unless the body is one only PHP reads.
                 let form = if post {
                     trackback::form(&headers, &body)
@@ -1693,10 +1779,9 @@ async fn page(
                 };
                 let read =
                     !post || body.is_empty() || form.as_array().is_some_and(|f| !f.is_empty());
-                (read.then_some(form), Vec::new())
+                (read.then_some(form), Vec::new(), None)
             }
         };
-        let held = held.map(|(_, files, uploads)| (files, uploads));
         return admin::respond(&site, inner, headers, (post, peer), (form, files, held)).await;
     }
     // The request as made is `$_SERVER['REQUEST_URI']` and `$_GET`.

@@ -583,13 +583,22 @@ pub(crate) fn form(
     headers: &HeaderMap,
     body: &Bytes,
 ) -> Option<(Value, Value, Uploads)> {
-    let kind = headers.get(header::CONTENT_TYPE).map(HeaderValue::as_bytes);
-    let form = crate::multipart::read(body, kind.and_then(crate::multipart::boundary)?)?;
+    let form = crate::multipart::sent(headers, body)?;
+    let (files, uploads) = arrived(site, &form, body);
+    Some((form.post(), files, uploads))
+}
+
+/// `$_FILES` of `form`, read from `body`, and the files that arrived.
+pub(crate) fn arrived(
+    site: &Site,
+    form: &crate::multipart::Form,
+    body: &Bytes,
+) -> (Value, Uploads) {
     let (files, arrived) = form.files(site.upload_max());
     let named = arrived.iter().enumerate();
     let uploads =
         named.map(|(n, bytes)| (crate::multipart::tmp_name(n + 1), body.slice_ref(bytes)));
-    Some((form.post(), files, uploads.collect()))
+    (files, uploads.collect())
 }
 
 /// Keeps a request's [`superglobals`] for the extensions running on `site`.

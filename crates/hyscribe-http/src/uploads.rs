@@ -435,22 +435,26 @@ pub(crate) fn takes_upload(uri: &axum::http::Uri) -> bool {
 /// `$_FILES`: each file sent, by its field.
 pub(crate) type Files = Vec<(Vec<u8>, Sent)>;
 
-/// `$_POST` and `$_FILES` of a `multipart/form-data` body, by field, a
-/// file over `max` bytes refused as PHP refuses one over
-/// `upload_max_filesize`; `None` for another body, or one it cannot read.
+/// `$_POST` and `$_FILES` of a `multipart/form-data` body; `None` for
+/// another body, or one it cannot read.
 pub(crate) fn form(
     headers: &axum::http::HeaderMap,
     body: &Bytes,
     max: u64,
 ) -> Option<(Value, Files)> {
-    let kind = headers.get(axum::http::header::CONTENT_TYPE)?.as_bytes();
-    let form = crate::multipart::read(body, crate::multipart::boundary(kind)?)?;
+    let form = crate::multipart::sent(headers, body)?;
+    Some((form.post(), files(&form, body, max)))
+}
+
+/// `$_FILES` of `form`, read from `body`, by field, a file over `max` bytes
+/// refused as PHP refuses one over `upload_max_filesize`.
+pub(crate) fn files(form: &crate::multipart::Form, body: &Bytes, max: u64) -> Files {
     let files = form.files.iter().map(|file| {
-        let (name, kind) = (file.name.clone(), file.kind.clone());
+        let (name, kind) = (file.name.to_vec(), file.kind.to_vec());
         let sent = Sent::new(name, kind, body.slice_ref(file.bytes), max);
-        (file.field.clone(), sent)
+        (file.field.to_vec(), sent)
     });
-    Some((form.post(), files.collect()))
+    files.collect()
 }
 
 /// The first bytes read of an image to find its size, then sixteen times more.

@@ -7,7 +7,7 @@
 //! where a case needs it.
 
 use hyscribe_model::{Comment, CommentQuery, CommentRow, Term, TermQuery, User, UserQuery};
-use hyscribe_phpser::{Key, Value, parse_str};
+use hyscribe_phpser::{Key, Value, lookup, parse_str};
 use hyscribe_render::site::Site as Reads;
 use hyscribe_render::theme::Theme;
 
@@ -2501,6 +2501,177 @@ fn comments_are_created_as_php_creates_them() {
         r#"{"post":1,"content":"x","author_name":"E","author_email":"e@b.test"}"#,
     );
     assert!(plan.is_some() && status == 201, "{text}");
+}
+
+/// What a request came to, and the hooks it fired.
+type Heard = (
+    (Option<Write>, u16, String),
+    Vec<hyscribe_testkit::hooks::Fired>,
+);
+
+/// The names of a PHP array's keys, `comment_agent` left out: whether the
+/// test request carries a user agent is not what it checks.
+fn check_keys(check: &Value) -> Vec<String> {
+    let entries = check.as_array().unwrap_or_default();
+    let names = entries.iter().map(|(key, _)| key.to_php_string());
+    let names = names.map(|name| String::from_utf8_lossy(&name).into_owned());
+    names.filter(|name| name != "comment_agent").collect()
+}
+
+/// The value of `name` in a PHP array.
+fn check_field(check: &Value, name: &str) -> Option<Value> {
+    lookup(check.as_array().unwrap_or_default(), name).cloned()
+}
+
+fn string(text: &str) -> Option<Value> {
+    Some(Value::String(text.as_bytes().to_vec()))
+}
+
+/// `allow_empty_comment` is asked where PHP asks it, on a create and an
+/// update, with PHP's `$check`; its `true` lets empty content through, and
+/// a callback that answers otherwise or does not run to its end does not.
+#[test]
+fn an_extension_may_allow_an_empty_comment() {
+    let site = noted();
+    let hook = "allow_empty_comment";
+    let ask = |method: &'static str, target: &str, body: &str, answer: Value| -> Heard {
+        let (got, fired) = hyscribe_testkit::hooks::recorded(&[(hook, answer)], || {
+            comes_to(&site, "administrator", method, target, body)
+        });
+        (
+            got,
+            fired
+                .into_iter()
+                .filter(|(name, ..)| name == hook)
+                .collect(),
+        )
+    };
+    let post = "/wp/v2/comments";
+    let note = "/wp/v2/comments/5001";
+    let create = r#"{"post":1,"content":""}"#;
+    // Without an extension on the hook, empty content is refused.
+    for (method, target, body) in [("POST", post, create), ("PUT", note, r#"{"content":""}"#)] {
+        let (plan, status, text) = comes_to(&site, "administrator", method, target, body);
+        assert!(plan.is_none() && status == 400, "{method}: {status} {text}");
+        assert!(text.contains("rest_comment_content_invalid"), "{text}");
+    }
+    // A create asks the hook with the comment as prepared, and its defaults.
+    let ((plan, status, text), asked) = ask("POST", post, create, Value::Bool(true));
+    assert!(plan.is_some() && status == 201, "{status} {text}");
+    let [(_, value, args)] = asked.as_slice() else {
+        panic!("{asked:?}");
+    };
+    assert_eq!(*value, Value::Bool(false));
+    let [check] = args.as_slice() else {
+        panic!("{args:?}");
+    };
+    let expected = [
+        "comment_content",
+        "comment_post_ID",
+        "comment_parent",
+        "comment_type",
+        "comment_author",
+        "comment_author_url",
+        "user_id",
+    ];
+    assert_eq!(check_keys(check), expected);
+    assert_eq!(check_field(check, "comment_content"), string(""));
+    assert_eq!(check_field(check, "comment_post_ID"), Some(Value::Int(1)));
+    assert_eq!(check_field(check, "comment_parent"), Some(Value::Int(0)));
+    assert_eq!(check_field(check, "comment_type"), string("comment"));
+    assert_eq!(check_field(check, "comment_author"), Some(Value::Null));
+    assert_eq!(check_field(check, "user_id"), Some(Value::Int(0)));
+    // Anything but `true`, or a callback that did not run, refuses it.
+    for answer in [Value::Bool(false), Value::Int(1)] {
+        let ((plan, status, text), asked) = ask("POST", post, create, answer);
+        assert!(plan.is_none() && status == 400, "{status} {text}");
+        assert!(text.contains("rest_comment_content_invalid"), "{text}");
+        assert_eq!(asked.len(), 1);
+    }
+    let broken: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        hyscribe_testkit::hooks::unrun(&[hook], Some(Value::Bool(true)));
+    let (plan, status, text) = hyscribe_model::hooks::scoped(&broken, || {
+        comes_to(&site, "administrator", "POST", post, create)
+    });
+    assert!(plan.is_none() && status == 400, "{status} {text}");
+    // The author, dates, agent and note status the request gave come with
+    // it, in PHP's order, but never the email or IP address; a note that
+    // resolves is allowed without the extension's word.
+    let me = super::role("administrator").1;
+    let full = format!(
+        r#"{{"type":"note","post":1,"content":"","author":{me},"author_name":"E","author_email":"e@b.test","author_url":"http://x.test","date":"2026-11-01T10:00:00","author_user_agent":"Bot/1","meta":{{"_wp_note_status":"resolved"}}}}"#
+    );
+    let ((plan, status, text), asked) = ask("POST", post, &full, Value::Bool(false));
+    assert!(plan.is_some() && status == 201, "{status} {text}");
+    let check = &asked[0].2[0];
+    let expected = [
+        "comment_content",
+        "comment_post_ID",
+        "comment_parent",
+        "user_id",
+        "comment_author",
+        "comment_author_url",
+        "comment_date",
+        "comment_date_gmt",
+        "comment_type",
+        "meta",
+    ];
+    assert_eq!(check_keys(check), expected);
+    let user = Value::Int(i64::try_from(me).unwrap_or_default());
+    assert_eq!(check_field(check, "user_id"), Some(user));
+    assert_eq!(check_field(check, "comment_author"), string("E"));
+    assert_eq!(check_field(check, "comment_agent"), string("Bot/1"));
+    assert_eq!(check_field(check, "comment_type"), string("note"));
+    let meta = check_field(check, "meta").unwrap_or_default();
+    assert_eq!(check_field(&meta, "_wp_note_status"), string("resolved"));
+    // Only a note resolves, and only with a status that does.
+    for body in [
+        r#"{"type":"note","post":1,"content":""}"#,
+        r#"{"post":1,"content":"","meta":{"_wp_note_status":"resolved"}}"#,
+    ] {
+        let ((plan, status, text), _) = ask("POST", post, body, Value::Bool(false));
+        assert!(plan.is_none() && status == 400, "{status} {text}");
+        assert!(text.contains("rest_comment_content_invalid"), "{text}");
+    }
+    // Content that is not empty is asked about too.
+    let (_, asked) = ask(
+        "POST",
+        post,
+        r#"{"post":1,"content":"x"}"#,
+        Value::Bool(false),
+    );
+    assert_eq!(asked.len(), 1);
+    // A reaction's content is its key, and its user is pinned after.
+    let react = r#"{"type":"reaction","post":2,"parent":5001,"content":"1f604"}"#;
+    let (_, asked) = ask("POST", post, react, Value::Bool(false));
+    let check = &asked[0].2[0];
+    assert_eq!(check_field(check, "comment_content"), string("1f604"));
+    assert_eq!(check_field(check, "user_id"), Some(Value::Int(0)));
+    let react = r#"{"type":"reaction","post":2,"parent":5001}"#;
+    let ((plan, status, _), asked) = ask("POST", post, react, Value::Bool(false));
+    assert!(plan.is_none() && status == 400 && asked.is_empty());
+    // An update asks it with the fields it prepared and the defaults.
+    let put = r#"{"content":""}"#;
+    let ((plan, status, text), asked) = ask("PUT", note, put, Value::Bool(true));
+    assert!(plan.is_some() && status == 200, "{status} {text}");
+    let expected = [
+        "comment_content",
+        "comment_post_ID",
+        "comment_author",
+        "comment_author_url",
+        "comment_parent",
+        "user_id",
+    ];
+    assert_eq!(check_keys(&asked[0].2[0]), expected);
+    let ((plan, status, text), asked) = ask("PUT", note, put, Value::Bool(false));
+    assert!(plan.is_none() && status == 400, "{status} {text}");
+    assert!(text.contains("rest_comment_content_invalid"), "{text}");
+    assert_eq!(asked.len(), 1);
+    // An update that gives no content asks nothing.
+    let moved = "/wp/v2/comments/5002";
+    let ((plan, status, text), asked) = ask("PUT", moved, r#"{"post":1}"#, Value::Bool(false));
+    assert!(plan.is_some() && status == 200, "{status} {text}");
+    assert!(asked.is_empty(), "{asked:?}");
 }
 
 /// A note moves to another post unless it has replies, and its author is

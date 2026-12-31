@@ -8,6 +8,7 @@
 //! A note is approved without `wp_allow_comment()`. A visitor's create is
 //! refused, as `rest_allow_anonymous_comments` refuses it by default.
 
+use hyscribe_model::hooks::{apply_filters, checked, has_filter};
 use hyscribe_model::{CommentOrder, CommentQuery, CommentRow};
 use hyscribe_phpser::{Key, Value, lookup, php_trim};
 
@@ -228,16 +229,105 @@ fn meta_updates(
     Ok(vec![("_wp_note_status", status)])
 }
 
+/// What `create_item()` adds to the comment it checks.
+struct Creation<'a> {
+    /// The request's `type`, empty for its default, `comment`.
+    kind: &'a [u8],
+    params: &'a Params,
+    /// Whether the request gave the content, which then leads the data.
+    given: bool,
+}
+
+/// The `$check` of `check_is_comment_content_allowed()`: the prepared
+/// comment in PHP's order, then what `wp_parse_args()` defaults. The
+/// commenter's email and IP address, which are personal, are left out, as
+/// where the front end asks.
+fn content_check(save: &CommentSave, create: Option<&Creation>) -> Value {
+    let id = |id: u64| Value::Int(id.cast_signed());
+    let text = |text: &[u8]| Value::String(text.to_vec());
+    let field = |field: &Option<Vec<u8>>| field.as_deref().map(text);
+    let content = text(save.content.as_deref().unwrap_or_default());
+    let (date, gmt) = match &save.date {
+        Some((date, gmt)) => (Some(text(date.as_bytes())), Some(text(gmt.as_bytes()))),
+        None => (None, None),
+    };
+    let mut data: Vec<(&str, Value)> = Vec::new();
+    if create.is_none_or(|create| create.given) {
+        data.push(("comment_content", content.clone()));
+    }
+    let fields = [
+        ("comment_post_ID", save.post_id.map(id)),
+        ("comment_parent", save.parent.map(id)),
+        ("user_id", save.user_id.map(id)),
+        ("comment_author", field(&save.author)),
+        ("comment_author_url", field(&save.author_url)),
+        ("comment_agent", field(&save.agent)),
+        ("comment_date", date),
+        ("comment_date_gmt", gmt),
+    ];
+    for (key, value) in fields {
+        if let Some(value) = value {
+            data.push((key, value));
+        }
+    }
+    if let Some(create) = create {
+        let kind = if create.kind.is_empty() {
+            b"comment".as_slice()
+        } else {
+            create.kind
+        };
+        data.push(("comment_type", Value::String(kind.to_vec())));
+        if !create.given {
+            data.push(("comment_content", content));
+        }
+        if let Some(status) = note_status(create.params)
+            && !matches!(status, Value::Null)
+        {
+            let meta = vec![(Key::String(b"_wp_note_status".to_vec()), status.clone())];
+            data.push(("meta", Value::Array(meta)));
+        }
+    }
+    let defaults = [
+        ("comment_post_ID", Value::Int(0)),
+        ("comment_author", Value::Null),
+        ("comment_author_url", Value::Null),
+        ("comment_parent", Value::Int(0)),
+        ("user_id", Value::Int(0)),
+    ];
+    for (key, value) in defaults {
+        if !data.iter().any(|(name, _)| *name == key) {
+            data.push((key, value));
+        }
+    }
+    let data = data.into_iter();
+    let data = data.map(|(key, value)| (Key::String(key.into()), value));
+    Value::Array(data.collect())
+}
+
 /// `check_is_comment_content_allowed()`: content, where given, is not
-/// empty once trimmed, unless `resolves`: a note that resolves or reopens.
-fn content_allowed(save: &CommentSave, resolves: bool) -> Result<(), RestError> {
-    match save.content.as_deref() {
-        Some(b"") if !resolves => Err(invalid(
+/// empty once trimmed, unless an extension's `allow_empty_comment` allows
+/// it, or the comment is a note that resolves or reopens. A callback that
+/// did not run to its end allows nothing.
+fn content_allowed(save: &CommentSave, create: Option<Creation>) -> Result<(), RestError> {
+    let Some(content) = save.content.as_deref() else {
+        return Ok(());
+    };
+    let hook = "allow_empty_comment";
+    if has_filter(hook) {
+        let check = content_check(save, create.as_ref());
+        let fire = || apply_filters(hook, Value::Bool(false), &[&check]);
+        if let (Value::Bool(true), Ok(())) = checked(hook, fire) {
+            return Ok(());
+        }
+    }
+    let resolves = create.is_some_and(|create| create.kind == b"note" && resolves(create.params));
+    if content.is_empty() && !resolves {
+        return Err(invalid(
             "rest_comment_content_invalid",
             "Invalid comment content.",
-        )),
-        _ => Ok(()),
+        ));
     }
+    Ok(())
 }
 
 /// `wp_check_comment_data_max_lengths()`, by bytes.
@@ -404,19 +494,20 @@ fn plan_create(context: &Context, params: &Params) -> Result<Plan, RestError> {
     // Its type, none or `comment`, is stored as `comment`.
     let mut save = prepared(context, params)?;
     save.note = kind == b"note";
+    let given = save.content.is_some();
+    let reacting = reaction.is_some();
     if let Some(key) = reaction {
-        // Pinned to the current user, whatever the request carried.
-        let user = context.site.user(context.user).unwrap_or_default();
         save.reaction = true;
         save.content = Some(key);
         save.status = None;
-        save.user_id = Some(user.id);
-        save.author = Some(user.display_name);
-        save.author_email = Some(user.email);
-        save.author_url = Some(user.url);
     }
     save.content = Some(save.content.unwrap_or_default());
-    content_allowed(&save, save.note && resolves(params))?;
+    let creation = Creation {
+        kind: &kind,
+        params,
+        given,
+    };
+    content_allowed(&save, Some(creation))?;
     let empty = |field: &Option<Vec<u8>>| {
         field
             .as_ref()
@@ -428,6 +519,14 @@ fn plan_create(context: &Context, params: &Params) -> Result<Plan, RestError> {
         && empty(&save.author_email)
         && empty(&save.author_url);
     if missing && let Some(user) = context.site.user(context.user) {
+        save.user_id = Some(user.id);
+        save.author = Some(user.display_name);
+        save.author_email = Some(user.email);
+        save.author_url = Some(user.url);
+    }
+    if reacting {
+        // Pinned to the current user, whatever the request carried.
+        let user = context.site.user(context.user).unwrap_or_default();
         save.user_id = Some(user.id);
         save.author = Some(user.display_name);
         save.author_email = Some(user.email);
@@ -485,7 +584,7 @@ fn plan_update(context: &Context, params: &Params) -> Result<Plan, RestError> {
     let params = &params;
     let mut save = prepared(context, params)?;
     save.id = comment.id;
-    content_allowed(&save, false)?;
+    content_allowed(&save, None)?;
     max_lengths(&save)?;
     // `wp_update_comment()` filters the content unless the user and the
     // comment's author may post unfiltered HTML.

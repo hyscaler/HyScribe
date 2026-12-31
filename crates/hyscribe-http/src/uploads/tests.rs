@@ -1189,6 +1189,43 @@ async fn large_json_bodies_wait_for_their_turn() {
     assert_eq!(status((4 << 20) - 1, json, 6 << 20).await, 503);
 }
 
+/// Uploads wait for room by the length they name, or by the most they may be.
+#[tokio::test]
+async fn uploads_wait_for_room_for_their_bytes() {
+    use tower::ServiceExt;
+    let status = async |left: usize, limit: usize, body: axum::body::Body| {
+        let turns = crate::Turns {
+            room: Arc::new(tokio::sync::Semaphore::new(left)),
+            ..crate::Turns::new()
+        };
+        let state = (limit, turns, std::time::Duration::from_millis(10));
+        let app = axum::Router::new().fallback(|| async { "served" }).layer(
+            axum::middleware::from_fn_with_state(state, crate::body_limit),
+        );
+        let request = axum::http::Request::post("/wp-json/wp/v2/media")
+            .header(axum::http::header::CONTENT_TYPE, "image/png")
+            .body(body)
+            .unwrap();
+        app.oneshot(request).await.unwrap().status().as_u16()
+    };
+    let named = |len: usize| axum::body::Body::from(vec![b'x'; len]);
+    let unnamed = || {
+        let piece = Ok::<_, std::io::Error>(Bytes::from("x"));
+        axum::body::Body::from_stream(futures_util::stream::iter([piece]))
+    };
+    let limit = 4 << 20;
+    assert_eq!(status(2, limit, named(2 << 10)).await, 200);
+    assert_eq!(status(2, limit, named((2 << 10) + 1)).await, 503);
+    assert_eq!(status(4 << 10, limit, unnamed()).await, 200);
+    assert_eq!(status((4 << 10) - 1, limit, unnamed()).await, 503);
+    // One past the limit waits for nothing.
+    assert_eq!(status(0, limit, named(limit + 1)).await, 413);
+    // One that may be longer than all the room takes it all.
+    assert_eq!(status(256 << 10, usize::MAX, unnamed()).await, 200);
+    assert_eq!(status((256 << 10) - 1, usize::MAX, unnamed()).await, 503);
+    assert_eq!(crate::Turns::new().room.available_permits(), 256 << 10);
+}
+
 /// A body of no named length doubles its room up to 1 MiB, then takes all
 /// it may need, or what there is.
 #[test]

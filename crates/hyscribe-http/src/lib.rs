@@ -46,7 +46,7 @@ use hyscribe_render::template::render_template;
 use hyscribe_render::theme::{self, Theme};
 use hyscribe_render::{search_count, search_terms, sticky_posts};
 use tokio::net::TcpListener;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 mod admin;
 mod attachment_page;
@@ -1190,6 +1190,10 @@ const BODY_LIMIT: usize = 2 << 20;
 /// take stays bounded.
 const UPLOADS_AT_ONCE: usize = 16;
 
+/// The KiB those bodies may come to together, by the length each names, or
+/// the longest it may be. A longer one takes them all.
+const UPLOAD_ROOM: u32 = 256 << 10;
+
 /// The bytes of JSON bodies answered at once, as their values take many
 /// times what they are written in; more wait. One of at most
 /// [`SMALL_JSON`] waits for none.
@@ -1201,14 +1205,26 @@ const SMALL_JSON: usize = 64 << 10;
 struct Turns {
     /// Of [`UPLOADS_AT_ONCE`].
     uploads: Arc<Semaphore>,
+    /// Of [`UPLOAD_ROOM`].
+    room: Arc<Semaphore>,
     /// Of [`JSON_AT_ONCE`].
     json: Arc<Semaphore>,
 }
 
 impl Turns {
+    /// The turn of an upload whose body takes `len` bytes, held until it is
+    /// answered.
+    async fn upload(self, len: usize) -> Option<[OwnedSemaphorePermit; 2]> {
+        let share = u32::try_from(len.div_ceil(1 << 10)).unwrap_or(u32::MAX);
+        let turn = self.uploads.acquire_owned().await.ok()?;
+        let room = self.room.acquire_many_owned(share.min(UPLOAD_ROOM));
+        Some([turn, room.await.ok()?])
+    }
+
     fn new() -> Turns {
         Turns {
             uploads: Arc::new(Semaphore::new(UPLOADS_AT_ONCE)),
+            room: Arc::new(Semaphore::new(UPLOAD_ROOM as usize)),
             json: Arc::new(Semaphore::new(JSON_AT_ONCE)),
         }
     }
@@ -1264,8 +1280,8 @@ async fn whole(body: axum::body::Body, limit: usize) -> Option<axum::body::Bytes
 
 /// The body read before the route sees it, before its time limit starts:
 /// an upload's, or any `multipart/form-data` body's, up to `upload_limit`,
-/// one at a time of [`UPLOADS_AT_ONCE`] (waiting at most `time_limit` for
-/// its turn, else 503), any other's up to [`BODY_LIMIT`]. A form or JSON
+/// one at a time of [`UPLOADS_AT_ONCE`] with room of [`UPLOAD_ROOM`]
+/// (waiting at most `time_limit` for its turn, else 503), any other's up to [`BODY_LIMIT`]. A form or JSON
 /// sent to an upload's route is held to PHP's default `post_max_size`. A longer
 /// body is refused with 413 as soon as it passes the limit, never buffered whole.
 async fn body_limit(
@@ -1283,14 +1299,19 @@ async fn body_limit(
         true => upload_limit,
         false => BODY_LIMIT,
     };
+    let (parts, body) = request.into_parts();
+    let named = axum::body::HttpBody::size_hint(&body).exact();
+    let len = named.map_or(limit, |len| usize::try_from(len).unwrap_or(usize::MAX));
+    if len > limit {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    }
     let _permit = match upload {
-        true => match tokio::time::timeout(time_limit, turns.uploads.acquire_owned()).await {
-            Ok(permit) => permit.ok(),
+        true => match tokio::time::timeout(time_limit, turns.clone().upload(len)).await {
+            Ok(permit) => permit,
             Err(_) => return unavailable(),
         },
         false => None,
     };
-    let (parts, body) = request.into_parts();
     let Some(bytes) = whole(body, limit).await else {
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     };

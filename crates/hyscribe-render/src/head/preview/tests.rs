@@ -172,3 +172,19 @@ fn an_extension_s_theme_style_is_printed_late() {
             .any(|handle| handle == "wp-block-group-theme")
     );
 }
+
+/// The REST widget iframe calls wp_head (class-wp-rest-widget-types-controller.php:640).
+#[test]
+fn the_widget_preview_prints_the_site_icon() {
+    for classic in [true, false] {
+        let url = Value::String(b"/icon".to_vec());
+        let (head, _) = hyscribe_testkit::hooks::recorded(&[("get_site_icon_url", url)], || {
+            previewed("", classic)
+        });
+        assert_eq!(head.0.matches("href=\"/icon\"").count(), 3);
+        assert!(
+            head.0
+                .contains("<meta name=\"msapplication-TileImage\" content=\"/icon\" />\n")
+        );
+    }
+}

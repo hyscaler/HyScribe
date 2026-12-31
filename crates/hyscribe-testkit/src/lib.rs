@@ -322,10 +322,22 @@ pub fn privacy_copy(php: &str, ours: &str) -> String {
 /// which hs-admin answers 501 for and leaves out, and which PHP prints
 /// without its link.
 fn unbuilt_links(page: &str) -> String {
-    cut(
+    let page = cut(
         page,
         "\t\t\t\t\t\t\t<a class=\"button button-compact button-primary load-customize hide-if-no-customize\"\n\t\t\t\t\thref=\"\"",
         ">Live Preview</a>\n",
+    );
+    // PHP's templates assume that every compatible theme has a link.
+    // Require the guard around the original anchors in both templates.
+    let preview = "\t\t\t\t\t\t\t\t\t\t<a class=\"button button-compact button-primary load-customize hide-if-no-customize\"\n\t\t\t\t\t\thref=\"{{{ data.actions.customize }}}\"\n\t\t\t\t\t\taria-label=\"Live Preview {{ data.name }}\"\n\t\t\t\t\t>Live Preview</a>";
+    let customize = "\t\t\t\t<a class=\"button button-compact button-primary customize load-customize hide-if-no-customize\"\n\t\t\t\t\thref=\"{{{ data.actions.customize }}}\"\n\t\t\t\t>Customize</a>";
+    page.replace(
+        preview,
+        &format!("\t\t\t\t\t<# if ( data.actions.customize ) {{ #>\n{preview}\n\t\t\t\t\t<# }} #>"),
+    )
+    .replace(
+        customize,
+        &format!("\t\t\t\t<# if ( data.actions.customize ) {{ #>\n{customize}\n\t\t\t\t<# }} #>"),
     )
 }
 

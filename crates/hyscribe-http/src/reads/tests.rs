@@ -356,3 +356,27 @@ async fn an_upload_image_size_is_that_of_its_file() {
     .await
     .unwrap();
 }
+
+/// The options query includes site_icon even with autoload off. Neither
+/// an absent row nor a zero asks the database anything else.
+#[tokio::test]
+async fn an_unset_site_icon_costs_no_read() {
+    let db = hyscribe_db::Db::connect(&fixture_config()).await.unwrap();
+    let mut site = Site::load(db, None, None).await.unwrap();
+    for icon in [None, Some(b"0".to_vec())] {
+        Arc::make_mut(&mut site.options).remove("site_icon");
+        if let Some(icon) = icon {
+            Arc::make_mut(&mut site.options).insert("site_icon".into(), icon);
+        }
+        let reads = Reads::new(&site, Handle::current());
+        let before = site.waits.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(
+            hyscribe_render::head::favicon_url(&reads)
+                .ends_with(b"/wp-includes/images/w-logo-gray-white-bg.png")
+        );
+        assert_eq!(
+            site.waits.load(std::sync::atomic::Ordering::Relaxed),
+            before
+        );
+    }
+}

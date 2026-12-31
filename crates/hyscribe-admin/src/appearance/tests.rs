@@ -323,3 +323,77 @@ fn a_package_with_an_embedded_parent_shows_its_name() {
     assert_eq!(listed[0].parent.as_deref(), Some("Twenty Twenty-Five"));
     assert!(listed[0].block);
 }
+
+/// The grid is rebuilt from _wpThemeSettings. Both it and the details
+/// dialog must leave out the same links as the server's grid.
+#[test]
+fn live_preview_needs_a_link() {
+    assert_eq!(customize_link(b"javascript:alert(1)"), None);
+    let path = "/hs-admin/themes";
+    let canonical = format!("{SITE}{path}");
+    for (variant, active) in [
+        ("x36:administrator", "twentytwentyfive"),
+        ("x36active:administrator", "hyscribe-classic-fixture"),
+        ("x36child:administrator", "hyscribe-classic-fixture-child"),
+        ("e5pkchild:administrator", "hs-json-child"),
+    ] {
+        let role = Role(variant);
+        let Answer::Page(page) = themes(&role, &request(&canonical, path, &BROWSER), Notice::None)
+        else {
+            panic!("{variant}");
+        };
+        let settings = page.split_once("var _wpThemeSettings = ").unwrap().1;
+        let settings = settings.split_once(";\n").unwrap().0;
+        let settings = hyscribe_phpser::json_decode(settings.as_bytes()).unwrap();
+        let listed = settings.get_str("themes").unwrap().as_array().unwrap();
+        let grid = page.split_once("id=\"tmpl-theme\"").unwrap().0;
+        let mut previews = 0;
+        let mut omitted = 0;
+        for (_, entry) in listed {
+            let slug = entry.get_str("id").unwrap().as_bytes().unwrap();
+            let slug = std::str::from_utf8(slug).unwrap();
+            let url = entry.get_path(&["actions", "customize"]).unwrap();
+            if slug == active {
+                let file = if slug == "twentytwentyfive" {
+                    "site-editor?return="
+                } else {
+                    "customize?theme="
+                };
+                assert!(
+                    std::str::from_utf8(url.as_bytes().unwrap())
+                        .unwrap()
+                        .contains(file)
+                );
+            } else if entry.get_str("blockTheme") == Some(&Value::Bool(true)) {
+                let url = std::str::from_utf8(url.as_bytes().unwrap()).unwrap();
+                assert_eq!(
+                    url,
+                    format!(
+                        "{SITE}/hs-admin/site-editor?wp_theme_preview={slug}&#038;return=%2Fhs-admin%2Fthemes"
+                    )
+                );
+                assert!(grid.contains(&format!("href=\"{url}\"")));
+                previews += 1;
+            } else {
+                assert_eq!(url, &Value::Null, "{variant} {slug}");
+                omitted += 1;
+            }
+        }
+        assert!(omitted > 0 && previews > 0);
+        assert_eq!(grid.matches(">Live Preview</a>").count(), previews);
+        assert!(!grid.contains("href=\"\"\n\t\t\t\t\taria-label=\"Live Preview"));
+        for template in ["tmpl-theme", "tmpl-theme-single"] {
+            let body = page.split_once(&format!("id=\"{template}\"")).unwrap().1;
+            let body = body.split_once("</script>").unwrap().0;
+            let (before, after) = body.split_once(">Live Preview</a>").unwrap();
+            assert!(
+                before
+                    .rsplit_once("<#")
+                    .unwrap()
+                    .1
+                    .starts_with(" if ( data.actions.customize ) { #>")
+            );
+            assert!(after.trim_start().starts_with("<# } #>"));
+        }
+    }
+}

@@ -29,6 +29,8 @@ pub mod classic;
 mod embed;
 pub(crate) mod footer;
 pub mod hints;
+mod icon;
+pub use icon::{favicon_url, site_icon_tags};
 mod preview;
 pub use footer::A11Y_REGIONS;
 mod title;
@@ -308,6 +310,7 @@ pub fn wp_head(
             modules.head()
         }),
         Core::at(50, || head.font_faces()),
+        icon::wp_site_icon(site),
     ]);
     out.extend(do_action_printing("wp_head", &[], core));
     out.extend_from_slice(b"</head>");

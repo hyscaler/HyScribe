@@ -2215,3 +2215,215 @@ fn derived_states_are_listed_once_under_their_store() {
         r#"{"a":["x","y.z"],"b":["x","w"]}"#
     );
 }
+
+/// general-template.php:3919. A preview needs a link the frame can
+/// replace. A missing size affects no other tag.
+#[test]
+fn the_site_icon_follows_each_size_and_the_preview() {
+    let link = "<link rel=\"icon\" href=\"/favicon.ico\" sizes=\"32x32\" />\n";
+    let missing = |_: i64| None;
+    assert_eq!(site_icon_tags(&missing, false), "");
+    assert_eq!(site_icon_tags(&missing, true), link);
+    let icon = |size| match size {
+        512 => Some(b"/full".to_vec()),
+        32 => Some(b"0".to_vec()),
+        180 => Some(b"/a?a=1&b=2".to_vec()),
+        _ => None,
+    };
+    let apple = "<link rel=\"apple-touch-icon\" href=\"/a?a=1&#038;b=2\" />\n";
+    assert_eq!(site_icon_tags(&icon, false), apple);
+    assert_eq!(site_icon_tags(&icon, true), format!("{link}{apple}"));
+    let preview = Previewed(Styled(Vec::new(), false));
+    let head = wp_head(
+        &crate::theme::twentytwentyfive(),
+        &preview,
+        &Request::default(),
+        &Assets::default(),
+        &DocumentTitle::of_site("T"),
+    );
+    assert!(
+        String::from_utf8(head)
+            .unwrap()
+            .ends_with(&format!("{link}</head>"))
+    );
+}
+
+/// general-template.php:1244, 3952. Even an unset icon goes through the
+/// URL filter. The tag filter sees escaped strings without their newlines.
+#[test]
+fn extensions_can_supply_and_filter_the_site_icon() {
+    let url = Value::String(b"/icon".to_vec());
+    let extra = Value::Array(vec![
+        (Key::Int(0), Value::String(b"0".to_vec())),
+        (
+            Key::Int(1),
+            Value::String(b"<meta name=\"added\">".to_vec()),
+        ),
+        (Key::Int(2), Value::Bool(false)),
+    ]);
+    let filters = [("get_site_icon_url", url), ("site_icon_meta_tags", extra)];
+    let (html, calls) =
+        hyscribe_testkit::hooks::recorded(&filters, || site_icon_tags(&|_| None, false));
+    assert_eq!(html, "<meta name=\"added\">\n");
+    assert_eq!(calls.len(), 6);
+    for (call, size) in calls.iter().zip([512, 32, 192, 180, 270]) {
+        assert_eq!(call.0, "get_site_icon_url");
+        assert_eq!(call.1, Value::String(Vec::new()));
+        assert_eq!(call.2, [Value::Int(size), Value::Int(0)]);
+    }
+    assert_eq!(calls[5].0, "site_icon_meta_tags");
+    assert!(calls[5].2.is_empty());
+    let tags = calls[5].1.as_array().unwrap();
+    assert_eq!(tags.len(), 4);
+    for ((key, tag), (i, expected)) in tags.iter().zip((0..).zip([
+        r#"<link rel="icon" href="/icon" sizes="32x32" />"#,
+        r#"<link rel="icon" href="/icon" sizes="192x192" />"#,
+        r#"<link rel="apple-touch-icon" href="/icon" />"#,
+        r#"<meta name="msapplication-TileImage" content="/icon" />"#,
+    ])) {
+        assert_eq!(key, &Key::Int(i));
+        assert_eq!(tag.as_bytes().unwrap(), expected.as_bytes());
+    }
+    let (none, _) =
+        hyscribe_testkit::hooks::recorded(&[("site_icon_meta_tags", Value::Null)], || {
+            site_icon_tags(&|_| None, true)
+        });
+    assert_eq!(none, "");
+}
+
+/// functions.php:1788. The grey logo is the filter's input when no
+/// attachment was found. An empty answer cancels the redirect.
+#[test]
+fn the_favicon_filters_the_default_too() {
+    let site = oracle_site();
+    let (url, calls) =
+        hyscribe_testkit::hooks::recorded(&[("get_site_icon_url", Value::Bool(false))], || {
+            favicon_url(&site)
+        });
+    assert_eq!(url, b"");
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].0, "do_faviconico");
+    assert_eq!(calls[1].0, "get_site_icon_url");
+    assert_eq!(
+        text(Some(&calls[1].1)),
+        "http://127.0.0.1:8081/wp-includes/images/w-logo-gray-white-bg.png"
+    );
+    assert_eq!(calls[1].2, [Value::Int(32), Value::Int(0)]);
+}
+
+/// An extension on both sides of wp_site_icon, supplying an icon where
+/// there is none or removing the callback altogether.
+struct IconOff(bool);
+
+impl hooks::Dispatch for IconOff {
+    fn attached(&self, hook: &str) -> bool {
+        matches!(hook, "wp_head" | "get_site_icon_url")
+    }
+
+    fn filter(&self, hook: &str, _: Value, _: &[Value]) -> Value {
+        assert_eq!(hook, "get_site_icon_url");
+        Value::String(b"/icon".to_vec())
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn printing(
+        &self,
+        _: &str,
+        _: &[Value],
+        core: &mut dyn FnMut(Option<i32>) -> Vec<u8>,
+    ) -> Vec<u8> {
+        let mut head = core(Some(98));
+        head.extend(b"<before>");
+        head.extend(core(Some(99)));
+        head.extend(b"<after>");
+        head.extend(core(None));
+        head
+    }
+
+    fn core_removed(&self, hook: &str, function: &str, priority: i32) -> bool {
+        self.0 && (hook, function, priority) == ("wp_head", "wp_site_icon", 99)
+    }
+}
+
+#[test]
+fn the_site_icon_runs_at_99_on_wp_head_only() {
+    let site = oracle_site();
+    for removed in [false, true] {
+        let dispatch: std::sync::Arc<dyn hooks::Dispatch> = std::sync::Arc::new(IconOff(removed));
+        let head = hooks::scoped(&dispatch, || head_for(&site, &Request::default()));
+        let tags = head
+            .split_once("<before>")
+            .unwrap()
+            .1
+            .split_once("<after>")
+            .unwrap()
+            .0;
+        let expected = site_icon_tags(&|_| Some(b"/icon".to_vec()), false);
+        assert_eq!(tags, if removed { "" } else { expected.as_str() });
+        let theme = crate::theme::twentytwentyfive();
+        let request = Request {
+            embed: true,
+            ..site.base.request("p=1")
+        };
+        let share = Share {
+            secret: "0123456789".into(),
+            suffix: "RAND".into(),
+        };
+        let embed = hooks::scoped(&dispatch, || embed_of(&theme, &site, &request, b"", &share));
+        let embed = String::from_utf8(embed).unwrap();
+        let head = embed.split_once("</head>").unwrap().0;
+        assert!(!head.contains("rel=\"icon\"") && !head.contains("msapplication-TileImage"));
+    }
+}
+
+/// general-template.php:1217. The full image decides has_site_icon(),
+/// then each square uses its own attachment filter and the request scheme.
+#[test]
+fn a_secure_site_uses_the_full_icon_then_four_squares() {
+    let mut site = oracle_site();
+    site.base.home = b"https://host".to_vec();
+    let logo = b"https://127.0.0.1:8081/wp-includes/images/w-logo-gray-white-bg.png";
+    assert_eq!(favicon_url(&site), logo);
+    site.options.push(("site_icon", b"9999"));
+    let empty = Value::Array(vec![(Key::Int(0), Value::String(b"0".to_vec()))]);
+    let (url, _) =
+        hyscribe_testkit::hooks::recorded(&[("wp_get_attachment_image_src", empty)], || {
+            favicon_url(&site)
+        });
+    assert_eq!(url, logo);
+    let image = Value::Array(vec![(
+        Key::Int(0),
+        Value::String(b"http://cdn.test/i.png".to_vec()),
+    )]);
+    let (head, calls) =
+        hyscribe_testkit::hooks::recorded(&[("wp_get_attachment_image_src", image)], || {
+            head_for(&site, &Request::default())
+        });
+    assert_eq!(head.matches("https://cdn.test/i.png").count(), 4);
+    let sizes: Vec<_> = calls
+        .iter()
+        .filter(|call| call.0 == "wp_get_attachment_image_src")
+        .map(|call| {
+            assert_eq!(call.2[0], Value::Int(9999));
+            assert_eq!(call.2[2], Value::Bool(false));
+            call.2[1].clone()
+        })
+        .collect();
+    let square = |size| {
+        Value::Array(vec![
+            (Key::Int(0), Value::Int(size)),
+            (Key::Int(1), Value::Int(size)),
+        ])
+    };
+    assert_eq!(
+        sizes,
+        [
+            Value::String(b"full".to_vec()),
+            square(32),
+            square(192),
+            square(180),
+            square(270)
+        ]
+    );
+}

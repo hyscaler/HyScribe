@@ -6,9 +6,10 @@ use hyscribe_kses::{esc_attr, esc_html, esc_url, parse_url, str_contains, url_qu
 use hyscribe_model::hooks::{Core, apply_filters, do_action, do_action_printing};
 use hyscribe_phpser::{Value, addslashes, is_empty_string, parse_str, urlencode};
 use hyscribe_render::formatting::sanitize_user;
+use hyscribe_render::head::site_icon_tags;
 use hyscribe_render::kses::wp_kses_post;
 
-use crate::assets::{Assets, Urls, inline_script, site_icon_tags};
+use crate::assets::{Assets, Urls, inline_script};
 use crate::look::{login_style, mark_icon};
 use crate::page::EDITOR_PREFETCH_STYLES;
 
@@ -585,7 +586,7 @@ impl Frame<'_> {
                 url
             }
         };
-        let mut icons = site_icon_tags(&|size| site.site_icon(size));
+        let mut icons = site_icon_tags(&|size| site.site_icon(size), false);
         if icons.is_empty() {
             icons = mark_icon(&admin_url);
         }

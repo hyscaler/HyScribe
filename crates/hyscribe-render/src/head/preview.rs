@@ -170,6 +170,7 @@ impl WidgetPreview<'_> {
             Core::at(10, || head.rest_links()),
             Core::at(10, generator),
             Core::at(10, || self.background.1.to_vec()),
+            super::icon::wp_site_icon(self.site),
         ]);
         match self.classic {
             Some(_) => core.push(Core::at(101, || wp_custom_css_cb(self.site, self.active.1))),

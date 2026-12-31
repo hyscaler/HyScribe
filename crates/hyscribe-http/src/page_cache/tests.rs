@@ -894,6 +894,9 @@ fn quiet_writes_are_the_unseen_ones() {
     assert!(quiet(&unseen));
     for seen in [
         changes(&["blogname"], &[]),
+        changes(&["site_icon"], &[]),
+        changes(&[], &[(Table::Postmeta, "_wp_attachment_metadata")]),
+        changes(&[], &[(Table::Postmeta, "_wp_attached_file")]),
         // The Additional CSS: its theme mod, and its post saved or deleted.
         changes(&["theme_mods_twentytwentyfive"], &[]),
         Changes {
@@ -939,6 +942,10 @@ async fn changes_purge_unless_quiet() {
     get(&app, "GET", "/", &[]).await;
     assert_eq!(renders.load(Ordering::SeqCst), 3, "purged again");
     assert_eq!(cache.lock().repurge, None);
+    cache.changed(&changes(&["site_icon"], &[]));
+    assert_eq!(cache.held().0, 0);
+    get(&app, "GET", "/", &[]).await;
+    assert_eq!(renders.load(Ordering::SeqCst), 4, "the icon changed");
 }
 
 /// Whether the route marks the visitor's answer to `target` cacheable.

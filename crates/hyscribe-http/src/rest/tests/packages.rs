@@ -963,6 +963,25 @@ async fn the_block_editor_opens_and_saves_under_a_package() {
             assert_eq!((status, styles().await), (200, 1), "{theme} {uri}");
             assert!(page.contains("wp.editSite.initializeEditor("), "{uri}");
         }
+        // site-editor.php adds p=/ before the editor opens, keeping the preview.
+        let preview =
+            "/hs-admin/site-editor?wp_theme_preview=twentytwentyfive&return=%2Fhs-admin%2Fthemes";
+        let request = axum::http::Request::builder()
+            .uri(preview)
+            .header(header::HOST, "127.0.0.1:8081")
+            .header(header::COOKIE, cookies.as_str())
+            .body(Body::empty())
+            .unwrap();
+        let response = crate::live(Arc::clone(&site))
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FOUND);
+        let location = response.headers()[header::LOCATION].to_str().unwrap();
+        assert_eq!(location, format!("{preview}&p=/"));
+        let (status, page) = asked(&site, location, &cookies, None).await;
+        assert_eq!(status, 200, "{theme}");
+        assert!(page.contains("wp.editSite.initializeEditor("));
         let (status, info) = asked(&site, "/hs-admin/site-health?tab=debug", &cookies, None).await;
         assert_eq!(status, 200, "{theme}");
         let folder = dir.path().join("themes").join(theme);

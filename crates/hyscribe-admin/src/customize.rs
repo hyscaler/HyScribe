@@ -9,10 +9,10 @@
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
 use hyscribe_model::hooks::do_action;
 use hyscribe_phpser::{Key, Value};
-use hyscribe_render::head::{admin_script_modules, emoji_detection_script};
+use hyscribe_render::head::{admin_script_modules, emoji_detection_script, site_icon_tags};
 
 use crate::admin_bar::Browser;
-use crate::assets::{Assets, Urls, site_icon_tags};
+use crate::assets::{Assets, Urls};
 use crate::editor::assets::editor_dependencies;
 use crate::list_table::fill;
 use crate::media::{MEDIA_SCRIPTS, MEDIA_STYLES, enqueue_media_titled};
@@ -303,12 +303,7 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
     ));
     let mut bytes = out.into_bytes();
     bytes.extend(assets.print_admin_styles(urls));
-    let icons = site_icon_tags(&|size| site.site_icon(size));
-    if icons.is_empty() {
-        bytes.extend(b"<link rel=\"icon\" href=\"/favicon.ico\" sizes=\"32x32\" />\n");
-    } else {
-        bytes.extend(icons.into_bytes());
-    }
+    bytes.extend(site_icon_tags(&|size| site.site_icon(size), true).into_bytes());
     bytes.extend(assets.print_head_scripts(urls));
     bytes.extend(
         b"<meta name=\"viewport\" content=\"width=device-width,initial-scale=1.0\"></head>\n",

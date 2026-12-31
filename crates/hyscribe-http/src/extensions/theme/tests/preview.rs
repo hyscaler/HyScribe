@@ -1435,3 +1435,88 @@ async fn a_preview_whose_panels_cannot_be_read_fails() {
     assert_eq!(failed.status(), 500);
     assert!(!page_of(failed).await.contains("_wpCustomizeSettings"));
 }
+
+/// Only the tags wp_site_icon() prints, in head order.
+fn icon_tags(page: &str) -> String {
+    let head = page.split_once("</head>").unwrap().0;
+    let tags = head
+        .split_inclusive('>')
+        .filter_map(|part| part.rsplit_once('<'))
+        .map(|(_, tag)| format!("<{tag}"))
+        .filter(|line| {
+            line.starts_with("<link rel=\"icon\"")
+                || line.starts_with("<link rel=\"apple-touch-icon\"")
+                || line.starts_with("<meta name=\"msapplication-TileImage\"")
+        });
+    tags.collect::<Vec<_>>().join("|")
+}
+
+/// general-template.php:3919 and functions.php:1782, also recorded by
+/// reference/site-icon/golden.sh with the same attachments.
+#[tokio::test(flavor = "multi_thread")]
+async fn front_site_icons_match_php() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let content = include_str!("../../../../../../reference/site-icon/content.sql");
+    let base = "http://127.0.0.1:8081";
+    let file = format!("{base}/wp-content/uploads/2026/11/icon");
+    let tags = format!(
+        r#"<link rel="icon" href="{file}-32x32.png" sizes="32x32" />|<link rel="icon" href="{file}-192x192.png" sizes="192x192" />|<link rel="apple-touch-icon" href="{file}-180x180.png" />|<meta name="msapplication-TileImage" content="{file}-270x270.png" />"#
+    );
+    let mut recorded = String::new();
+    for id in [951, 0, 9999] {
+        let sql = format!("{content}
+            INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('site_icon', '{id}', 'yes') ON DUPLICATE KEY UPDATE option_value = '{id}';
+            UPDATE wp_options SET option_value = '/%postname%/' WHERE option_name = 'permalink_structure';");
+        let world = block_world_over(&sql).await;
+        let page = world.get("/", "").await;
+        assert_eq!(page.status().as_u16(), 200);
+        let icons = icon_tags(&page_of(page).await);
+        assert_eq!(icons, if id == 951 { tags.as_str() } else { "" });
+        recorded.push_str(&format!("block\t{id}\t{icons}\n"));
+        let reply = world.get("/favicon.ico", "").await;
+        let location = header_of(&reply, "location");
+        let by = header_of(&reply, "x-redirect-by");
+        let kind = header_of(&reply, "content-type");
+        assert_eq!(reply.status().as_u16(), 302);
+        assert_eq!((by, kind), ("WordPress", "text/html; charset=UTF-8"));
+        let expected = if id == 951 {
+            format!("{file}-32x32.png")
+        } else {
+            format!("{base}/wp-includes/images/w-logo-gray-white-bg.png")
+        };
+        assert_eq!(location, expected);
+        recorded.push_str(&format!("favicon\t{id}\t302\t{location}\t{by}\t{kind}\n"));
+        assert_eq!(page_of(reply).await, "");
+    }
+    let sql = format!("{content}
+        INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('site_icon', '951', 'yes') ON DUPLICATE KEY UPDATE option_value = '951';
+        INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_note', 'refresh', 'auto');");
+    let world = world_over(&sql, true).await;
+    let page = page_of(world.get("/", "").await).await;
+    let icons = icon_tags(&page);
+    assert_eq!(icons, tags);
+    recorded.push_str(&format!("classic\t951\t{icons}\n"));
+    let golden = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/golden/site-icon-front.tsv"
+    );
+    assert_eq!(recorded, std::fs::read_to_string(golden).unwrap());
+
+    // A preview can replace or clear the stored icon without saving it.
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let cleared = world.preview(&admin, r#"{"site_icon":0}"#, &nonce).await;
+    let page = page_of(cleared).await;
+    let fallback = r#"<link rel="icon" href="/favicon.ico" sizes="32x32" />"#;
+    assert_eq!(icon_tags(&page), fallback);
+    assert!(page.find(fallback).unwrap() < page.find("id=\"wp-custom-css\"").unwrap());
+    let changed = world.preview(&admin, r#"{"site_icon":952}"#, &nonce).await;
+    let icons = icon_tags(&page_of(changed).await);
+    assert_eq!(
+        icons
+            .matches("/wp-content/uploads/2026/11/tiny.png")
+            .count(),
+        4
+    );
+    assert_eq!(world.stored("site_icon").await, ["951"]);
+}

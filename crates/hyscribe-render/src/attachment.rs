@@ -554,7 +554,7 @@ fn size_value(size: Size<'_>) -> Value {
 /// width and height as `(int)` reads them, `resize` being the site logo
 /// block's callback at 10. An answer that is no array with a string URL is
 /// `false`; one longer than [`MAX_FILTERED`] is not taken.
-fn src_filtered(
+pub(crate) fn src_filtered(
     site: &dyn Site,
     id: u64,
     size: Size<'_>,

@@ -606,12 +606,13 @@ fn remove(state: &mut State, (hook, callback, priority): (String, u32, i32)) -> 
 
 /// Core's `the_content`, `wp_head` and publish callbacks an extension may
 /// take off and put back, at PHP's priorities: none of them a check.
-const CORE_FILTERS: [(&str, &str, i32); 16] = [
+const CORE_FILTERS: [(&str, &str, i32); 17] = [
     ("set_comment_cookies", "wp_set_comment_cookies", 10),
     ("wp_head", "_wp_render_title_tag", 1),
     ("wp_head", "_block_template_render_title_tag", 1),
     ("wp_head", "feed_links_extra", 3),
     ("wp_head", "rel_canonical", 10),
+    ("wp_head", "wp_site_icon", 99),
     ("the_content", "do_blocks", 9),
     ("the_content", "wptexturize", 10),
     ("the_content", "wpautop", 10),

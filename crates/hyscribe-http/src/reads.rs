@@ -559,6 +559,8 @@ impl RenderSite for Reads<'_> {
         let stored = self.site.options.get(name).map(Vec::as_slice);
         match self.site.url(name).or(stored) {
             Some(value) => Some(value.to_vec()),
+            // READ_WHEN_OFF includes the icon, so a missing row is final.
+            None if name == "site_icon" => None,
             None => self.memo(&self.options, name.to_string(), || {
                 self.wait(self.site.db.option(name))
             }),

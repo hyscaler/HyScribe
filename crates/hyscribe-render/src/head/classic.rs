@@ -6,9 +6,7 @@
 //! output buffer, which loads block assets on demand and moves the global
 //! styles and the styles enqueued after the head into it once the page is
 //! done (`wp_hoist_late_printed_styles()`), and the toolbar of a user who
-//! shows it. Not ported yet: the late core block styles, which no template
-//! tag served enqueues yet, font faces, a site icon and a `custom_css`
-//! post's styles.
+//! shows it.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -218,6 +216,7 @@ impl ClassicPage<'_> {
         core.push(Core::at(10, || head.canonical(true, None)));
         core.push(Core::at(10, || self.background.to_vec()));
         core.push(Core::at(50, || self.font_faces()));
+        core.push(super::icon::wp_site_icon(self.site));
         core.push(Core::at(101, || {
             super::wp_custom_css_cb(self.site, self.stylesheet)
         }));

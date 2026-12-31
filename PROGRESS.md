@@ -4,6 +4,8 @@ Last updated: 2026-12-31
 
 ## Current phase
 
+**Site Icon and Themes (2026-12-31).** Block and classic themes print the Site Icon on `wp_head`. The Themes grid and details dialog show Live Preview only with a link.
+
 **Admin saves and hooks (2026-12-30).** Reading, Media and profile email changes follow the WordPress forms. Extensions can filter Quick Edit taxonomies, stop a move to the trash, follow comment restoration and filter rendered GUIDs in feeds and REST responses.
 
 **Front end and editing (2026-12-30).** The site icon, canonical host, robots output, sitemap page bounds and login destination follow the request rules in [Compatibility](docs/COMPATIBILITY.md). The editor and autosaves read the same post lock. Edit Media rewrites matching links in private attachments to their attachment-page permalinks when pretty permalinks are enabled.
@@ -542,6 +544,8 @@ The releases and what works today: [docs/ROADMAP.md](docs/ROADMAP.md).
 Mutation testing (`cargo mutants --workspace`, 2026-10-27): 270 mutants, 249 caught, 21 unviable, none missed. `hyscribe-service` and `hyscribe` after the service commands: 90 mutants, none missed.
 
 ## Recently done
+
+Done 2026-12-31. The Customizer preview reflects the selected Site Icon. Extensions can filter the icon URLs and tags, including the URL used by `/favicon.ico`.
 
 Done 2026-12-24 (issue 118): eight page differences of classic themes and extensions answer as PHP does: the short pingback entry of `wp_list_comments()`, a classic theme's `$content_width` in the image sizes, the custom background's style element, the password form of a classic theme, a style registered with no source, the loading attributes of `attachments::image` inside `the_content`, and a REST route that answers `null`; an embed URL in an excerpt is recorded against PHP.
 Done 2026-12-24: searches are kept in a page cache share of their own (first page, asked twice within a minute, 5 percent of the cache, ADR 0027 amendment), and BMP uploads get sizes through an in-house decoder checked against PHP (AVIF and HEIC still without sizes).

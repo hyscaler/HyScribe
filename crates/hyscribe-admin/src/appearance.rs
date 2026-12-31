@@ -179,6 +179,12 @@ fn escaped(url: &[u8]) -> String {
     String::from_utf8_lossy(&esc_url(url)).into_owned()
 }
 
+/// An address rejected by esc_url() leaves no action in the grid or its JSON.
+fn customize_link(url: &[u8]) -> Option<Vec<u8>> {
+    let url = esc_url(url);
+    (!url.is_empty()).then_some(url)
+}
+
 impl Grid<'_> {
     /// The theme's `_wpThemeSettings` entry and its block in the grid.
     fn theme(&self, theme: &Listed) -> (String, String) {
@@ -194,7 +200,7 @@ impl Grid<'_> {
         });
         // The Customizer answers 501 for a theme that is not active, so a
         // classic one has no Live Preview.
-        let customize = (self.options && (theme.block || is_active)).then(|| {
+        let customize = if self.options && (theme.block || is_active) {
             let back = (&b"return"[..], Some(self.back));
             let (file, args) = if theme.block {
                 let preview = (!is_active).then_some(slug.as_bytes());
@@ -207,8 +213,10 @@ impl Grid<'_> {
                 ("customize.php", [(&b"theme"[..], theme), back])
             };
             let url = BarSite::admin_url(site, file);
-            esc_url(&add_query_arg(&args, url.as_bytes()))
-        });
+            customize_link(&add_query_arg(&args, url.as_bytes()))
+        } else {
+            None
+        };
         let activate = self.switch.then(|| {
             // `wp_nonce_url()` escapes with `esc_html()`.
             let url = BarSite::admin_url(

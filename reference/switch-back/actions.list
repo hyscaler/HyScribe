@@ -213,5 +213,5 @@ visit-restart	-	RESTART	EMPTY_TRASH_DAYS=30 DISABLE_WP_CRON=true	-	-	-	-
 visit-first	visitor:ann	GET	/	-	-	-	200
 visit-again	visitor:ann	GET	/	-	-	-	200 X-Ext-Visit: new
 visit-other	visitor:bob	GET	/	-	-	-	200
-visit-token	visitor:bob	GET	/?rest_route=/ext/v1/basics/headers	-	-	-	200 X-Ext-Sent: rest	Cart-Token: %visit-again:X-Ext-Visit%
+visit-token	visitor:bob	GET	/?rest_route=/ext/v1/basics/headers	-	-	-	201 X-Ext-Sent: rest	Cart-Token: %visit-again:X-Ext-Visit%
 visit-done	-	SQL	UPDATE wp_options SET option_value = 'rows' WHERE option_name = 'ext_hooks'	-	-	-	-

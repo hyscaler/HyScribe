@@ -55,7 +55,7 @@ Posting a comment works in primary mode, with comment paging on or off, from a U
 - Categories, Tags, term edit
 - Users list, Add User, Profile, Edit User
 - Settings: General, Writing, Reading, Discussion, Media, Permalinks, Privacy
-- Appearance: Themes, Menus (for a theme that registers menu locations or sidebars) and, for a classic theme, Widgets (without its accessibility mode)
+- Appearance: Themes, Menus (for a theme that registers menu locations or sidebars) and, for a classic theme that removes `widgets-block-editor` support, Widgets (without its accessibility mode). Any other classic theme's Widgets screen answers `501`, also where PHP WordPress shows the classic one because of a plugin such as Classic Widgets
 - Tools, Import, Export, Site Health (the Status tab with HyScribe's own six checks, and the Info tab; its Ajax checks for reaching wordpress.org, background updates, loopback requests and directory sizes answer an error, as HyScribe has no such test), Export Personal Data, Erase Personal Data, Themes (the list, and activating a built-in or installed theme), Plugins (the list, and activating and deactivating installed extensions)
 - Profile and Edit User also when the site is reached over HTTPS, with the application passwords list
 - Updates, refused as PHP refuses it (no user holds `update_core`)
@@ -81,7 +81,7 @@ Ported, through the same checks as PHP:
 - Media: uploads, the attachment edit screen's save, attach and detach, delete
 - Themes: activating a built-in or installed theme
 - Menus: creating, renaming and deleting a menu, saving its items and locations, and the Ajax actions that add items and search the boxes
-- Widgets (classic themes): saving, adding, moving and deleting a widget, with or without JavaScript, and Clear Inactive Widgets
+- Widgets (classic themes that remove `widgets-block-editor` support): saving, adding, moving and deleting a widget, with or without JavaScript, and Clear Inactive Widgets
 - Plugins: activating and deactivating an installed extension
 - Tools: carrying out a confirmed personal data request, the export with its file and mail and the erasure
 

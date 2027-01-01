@@ -6702,6 +6702,49 @@ async fn rendering_past_the_time_limit_fails_the_answer() {
     }
 }
 
+/// The favicon's own read of the site icon fails after the page's reads
+/// answered: a site over tables that hold the icon's post and no post meta.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_read_of_the_site_icon_fails_the_request() {
+    use crate::tests::private_views::execute;
+    let tables = [
+        "posts",
+        "terms",
+        "term_taxonomy",
+        "term_relationships",
+        "users",
+        "usermeta",
+        "comments",
+        "commentmeta",
+        "options",
+    ];
+    let mut config = fixture_config();
+    for table in tables {
+        let sql = format!("CREATE TABLE IF NOT EXISTS fav_{table} LIKE wp_{table}");
+        execute(&config, &sql).await;
+    }
+    execute(&config, "DELETE FROM fav_posts").await;
+    let copy = "INSERT INTO fav_posts SELECT * FROM wp_posts WHERE ID = 1";
+    execute(&config, copy).await;
+    let icon = "UPDATE fav_posts SET post_type = 'attachment', post_status = 'inherit'";
+    execute(&config, icon).await;
+    config.prefix = hyscribe_config::Prefix::new("fav_").unwrap();
+    let rewriter = crate::rewrite::Rewriter::of_types(Vec::new(), Vec::new());
+    let site = crate::tests::site_over(rewriter, config.clone()).await;
+    let mut site = Arc::into_inner(site).unwrap();
+    Arc::make_mut(&mut site.options).insert("site_icon".into(), b"1".to_vec());
+    let reply = request(&Arc::new(site), "GET", "/?favicon=1").await;
+    for table in tables {
+        execute(&config, &format!("DROP TABLE fav_{table}")).await;
+    }
+    assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(
+        reply
+            .body
+            .contains("Error establishing a database connection")
+    );
+}
+
 /// pluggable.php:1518. A false location leaves the response without a
 /// redirect. A replacement is sanitized as a header, not HTML.
 #[tokio::test]

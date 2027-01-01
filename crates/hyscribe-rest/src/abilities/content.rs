@@ -240,12 +240,12 @@ pub(super) fn query(context: &Context, input: &Value) -> Result<Value, RestError
     let reads = context.site.reads();
     let request = render_request(context);
     let mut rendering = Rendering::new(context.site.theme(), reads, &request);
-    let mut items = Vec::new();
-    for post in reads.query(&query) {
-        if post.post_type == post_type && readable(context, &post) {
-            items.push(format_post(context, &post, &fields, &mut rendering)?);
-        }
-    }
+    let items = reads
+        .query(&query)
+        .into_iter()
+        .filter(|post| post.post_type == post_type && readable(context, post))
+        .map(|post| format_post(context, &post, &fields, &mut rendering))
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(output(items, total, pages))
 }
 

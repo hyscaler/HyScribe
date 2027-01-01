@@ -185,6 +185,50 @@ fn a_batch_resumes_write_after_write() {
     assert_eq!(body.matches("empty_content").count(), 2, "{body}");
 }
 
+/// A request of the batch that is no longer ported once an earlier write is
+/// made answers the whole batch 501: the post it trashes then embeds the
+/// site's own pages.
+#[test]
+fn a_request_not_ported_after_a_write_answers_the_batch_501() {
+    let state = |content: &str| {
+        let date = "2026-11-01 10:00:00";
+        let post = format!(
+            "('9905',1,'{date}','{date}','{content}','T9905','','publish','open','open','','p9905','','','{date}','{date}','',0,'http://wp.test/?p=9905',0,'post','',0)"
+        );
+        let state = format!("INSERT INTO `wp_posts` VALUES {post};");
+        let site: &'static Content = Box::leak(Box::new(content::default_install_with(&state)));
+        Oracle::over(site, false)
+    };
+    let (before, after) = (state("Plain"), state("http://127.0.0.1:8081/?p=1"));
+    let body = r#"{"requests":[{"path":"/wp/v2/posts","body":{"title":"a"}},{"method":"DELETE","path":"/wp/v2/posts/9905"}]}"#;
+    let request = Request {
+        method: "POST",
+        route: b"/batch/v1",
+        uri: b"/",
+        get: &[],
+        post: &[],
+        cookie_user: 1,
+        origin: None,
+        nonce: Some(b"%nonce%"),
+        own_nonce: None,
+        method_override: None,
+        content_type: Some(b"application/json"),
+        body: body.as_bytes(),
+        remote_addr: b"",
+        postpass: None,
+        user_agent: None,
+        host: None,
+        now: 0,
+        client: None,
+    };
+    let Answer::Write(pending) = answer(&before, &request) else {
+        panic!("the first request is not written");
+    };
+    let refused = Outcome::Refused("empty_content");
+    let served = written(&after, &request, *pending, refused).served();
+    assert_eq!(served.map(|served| served.status), Some(501));
+}
+
 /// A JSON body of more values than a 2 MiB one can hold is not read, on
 /// core's routes and on a batch; one of as many is.
 #[test]

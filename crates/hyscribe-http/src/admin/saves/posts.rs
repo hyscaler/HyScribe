@@ -573,8 +573,8 @@ fn units(data: &Data) -> Result<[Option<i64>; 6], Error> {
 }
 
 /// The statuses a list's save never gives a post: PHP saves them as asked
-/// (`auto-draft` as a draft). `inherit`, an attachment's own, is dropped by
-/// `edit_post()` before this, as in PHP.
+/// (`auto-draft` as a draft; here it is refused). `inherit`, an attachment's
+/// own, is dropped by `edit_post()` before this, as in PHP.
 const INTERNAL: [&str; 5] = [
     "auto-draft",
     "request-pending",
@@ -636,11 +636,6 @@ fn translate(
         if let Some(refused) = status_refusal(caps, saved.id, &key) {
             return Ok(Err(refused));
         }
-        let key = if key == "auto-draft" {
-            "draft".into()
-        } else {
-            key
-        };
         status = STATUSES.contains(&key.as_str()).then(|| key.into_bytes());
     }
     let previous = post.status.as_bytes();

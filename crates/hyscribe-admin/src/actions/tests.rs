@@ -387,6 +387,20 @@ fn privacy_actions() {
     assert_eq!(outcome(&editor, file, Some(&set)), Some(403));
 }
 
+/// `comment.php`'s save of the edit screen: its nonce first, then
+/// `edit_comment()`'s own check, which a comment that is not there fails.
+#[test]
+fn an_edited_comment_is_saved_only_where_the_user_may_edit_it() {
+    let admin = role("administrator");
+    let save =
+        |id: &str, nonce: &str| format!("action=editedcomment&comment_ID={id}&_wpnonce={nonce}");
+    let valid = |id: &str| save(id, &format!("%nonce:update-comment_{id}%"));
+    let target = "comment.php";
+    assert_eq!(outcome(&admin, target, Some(&valid("1"))), Some(501));
+    assert_eq!(outcome(&admin, target, Some(&valid("99"))), Some(500));
+    assert_eq!(outcome(&admin, target, Some(&save("1", "bad"))), Some(403));
+}
+
 /// Requests the goldens leave out: those that are not actions, those whose
 /// next step is not ported, and arguments PHP reads oddly.
 #[test]

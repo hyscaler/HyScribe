@@ -3971,6 +3971,26 @@ async fn mods_are_read_again_after_they_were_forgotten() {
     });
 }
 
+/// On an admin screen `get_theme_mods()` answers the mods kept under the
+/// theme's name before 3.4, as it does on the front end; a site with no
+/// writer leaves them where they are.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_admin_screen_reads_the_mods_kept_under_the_theme_s_name() {
+    let legacy = "current_theme=Hello&mods_Hello=a%3A1%3A%7Bs%3A1%3A%22a%22%3Bi%3A1%3B%7D&template=t&stylesheet=t";
+    let site = site_on(&hyscribe_testkit::fixture_database(), legacy).await;
+    assert!(site.writer.is_none());
+    let mods = ThemeCall::Get("get_theme_mods".into(), Vec::new());
+    tokio::task::block_in_place(|| {
+        for path in ["/hs-admin/themes", "/"] {
+            let theme = Theme::at(path);
+            assert_eq!(theme.admin(), path != "/");
+            theme.read_from(&site);
+            let answer = theme.answer(&mods);
+            assert_eq!(answer, Ok(array(&[("a", Value::Int(1))])), "{path}");
+        }
+    });
+}
+
 /// The mods are refused outside a request's site, where they cannot be
 /// read and where a write has no row to make; a read's database error is
 /// the call's, and what is written is what the request reads after.

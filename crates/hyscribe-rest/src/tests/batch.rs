@@ -150,6 +150,46 @@ fn served_requests(requests: Option<Value>) -> Option<(u16, Value)> {
     answered.map(|response| (response.status, response.data))
 }
 
+/// An endpoint with no callback and no write ported answers a request whose
+/// checks pass as not ported, which is sent 501, and one whose checks fail
+/// with their error.
+#[test]
+fn a_write_not_ported_is_not_ported_once_its_checks_pass() {
+    let oracle = Oracle::over(content::default_install(), false);
+    let context = crate::Context {
+        catalog: Default::default(),
+        site: &oracle,
+        user: 1,
+        head: false,
+        uri: b"/",
+        parameters: false,
+        remote_addr: b"",
+        postpass: None,
+        postpass_checks: Default::default(),
+        user_agent: None,
+        host: b"",
+        now: 0,
+        given: (None, None),
+        endpoint_nonce: None,
+    };
+    let endpoint = crate::Endpoint {
+        args: Vec::new(),
+        permission: |_, _| Ok(()),
+        callback: None,
+    };
+    let code = |checked: Result<(), crate::response::RestError>| {
+        let params = crate::request::Params::default();
+        let Ok((answered, _)) = crate::responded(&context, &endpoint, (params, None, checked))
+        else {
+            panic!("halted");
+        };
+        answered.err().map(|error| error.code)
+    };
+    assert_eq!(code(Ok(())), Some(crate::response::NOT_PORTED));
+    let refused = crate::response::RestError::status("rest_forbidden", "No.", 403);
+    assert_eq!(code(Err(refused)), Some("rest_forbidden"));
+}
+
 /// Parameters the route's arguments would have refused, requests that are no
 /// array or hold what is no request, are read as none and as a request that
 /// gives nothing.
@@ -212,6 +252,55 @@ fn a_batch_resumes_write_after_write() {
     assert_eq!((writes, served.status), (2, 207));
     let body = String::from_utf8_lossy(&served.body).into_owned();
     assert_eq!(body.matches("empty_content").count(), 2, "{body}");
+}
+
+/// A request planned before the batch's first write that the site, as that
+/// write left it, no longer ports answers the batch 501 once it comes to
+/// its turn: here the meta a menu item is given, registered by then.
+#[test]
+fn a_request_the_written_site_does_not_port_stops_the_batch() {
+    let body = r#"{"requests":[{"path":"/wp/v2/menu-items","body":{"title":"a","url":"/a"}},{"path":"/wp/v2/menu-items","body":{"title":"b","url":"/b","meta":{"ext_note":"x"}}}]}"#;
+    let request = Request {
+        method: "POST",
+        route: b"/batch/v1",
+        uri: b"/",
+        get: &[],
+        post: &[],
+        cookie_user: 1,
+        origin: None,
+        nonce: Some(b"%nonce%"),
+        own_nonce: None,
+        method_override: None,
+        content_type: Some(b"application/json"),
+        body: body.as_bytes(),
+        remote_addr: b"",
+        postpass: None,
+        user_agent: None,
+        host: None,
+        now: 0,
+        client: None,
+    };
+    let before = Oracle::over(content::default_install(), false);
+    let after = Oracle {
+        metas: vec![crate::RegisteredMeta {
+            subtype: "nav_menu_item".into(),
+            key: "ext_note".into(),
+            args: hyscribe_phpser::json_decode(
+                br#"{"type":"string","single":true,"show_in_rest":true}"#,
+            )
+            .unwrap(),
+        }],
+        ..Oracle::over(content::default_install(), false)
+    };
+    let Answer::Write(pending) = answer(&before, &request) else {
+        panic!("not suspended on the first write");
+    };
+    let refused = Outcome::InvalidText("wpdb's".into());
+    let answered = written(&after, &request, *pending, refused);
+    let Answer::Served(served) = answered else {
+        panic!("not served");
+    };
+    assert_eq!(served.status, 501);
 }
 
 /// Each request of a batch is told a filter as itself, not as the batch.

@@ -243,7 +243,7 @@ fn given(params: &Params, mut save: MenuSave) -> MenuSave {
     let int = |name| params.get(name).map(Value::to_int);
     let bytes = |name| params.get(name).map(Value::to_php_string);
     let joined = |name| {
-        let list = params.get(name)?.as_array()?;
+        let list = params.get(name).and_then(Value::as_array)?;
         let items: Vec<Vec<u8>> = list.iter().map(|(_, item)| item.to_php_string()).collect();
         Some(items.join(&b' '))
     };
@@ -325,10 +325,15 @@ fn refusals(context: &Context, save: &mut MenuSave) -> Errors {
 /// `create_item()` and `update_item()` up to their writes, with
 /// `prepare_item_for_database()`. A request for the collection creates.
 pub(super) fn plan(context: &Context, params: &Params) -> Result<Plan, RestError> {
-    let existing = match params.route {
-        COLLECTION => None,
-        _ => Some(get_post(context, params, Kind::MenuItem)?),
-    };
+    match params.route {
+        COLLECTION => planned(context, params, None),
+        _ => get_post(context, params, Kind::MenuItem)
+            .and_then(|post| planned(context, params, Some(post))),
+    }
+}
+
+/// [`plan`] of an update of the stored item `existing`, or of a create.
+fn planned(context: &Context, params: &Params, existing: Option<Post>) -> Result<Plan, RestError> {
     // The meta an extension registered is not written.
     let nothing = Save::default();
     let of = (Kind::MenuItem, existing.as_ref(), &nothing);

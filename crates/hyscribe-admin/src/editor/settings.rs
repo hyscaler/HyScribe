@@ -473,8 +473,9 @@ fn category_shaped(category: &Value) -> bool {
 
 /// `get_block_categories( $context )` for `editor`: the default categories
 /// through `block_categories_all`, handed the context. An answer that is no
-/// array leaves the categories as they were; of an array, the categories
-/// the editor cannot read are dropped, and the rest are listed in order.
+/// array is not taken by the typed filter, so the categories stay as they
+/// were; of an array, the categories the editor cannot read are dropped, and
+/// the rest are listed in order.
 pub fn block_categories_for(editor: Editor) -> Value {
     let hook = "block_categories_all";
     let default = block_categories();
@@ -482,15 +483,13 @@ pub fn block_categories_for(editor: Editor) -> Value {
         return default;
     }
     let args = || vec![context(editor)];
-    let answer = apply_filters_among_with(hook, default.clone(), args, Vec::new());
-    match answer {
-        Value::Array(categories) => {
-            let kept = categories.into_iter().map(|(_, each)| each);
-            let kept = kept.filter(category_shaped).zip(0..);
-            Value::Array(kept.map(|(each, n)| (Key::Int(n), each)).collect())
-        }
-        _ => default,
-    }
+    let answer = apply_filters_among_with(hook, default, args, Vec::new());
+    let categories = answer.as_array().unwrap_or_default().iter();
+    let kept = categories
+        .map(|(_, each)| each)
+        .filter(|each| category_shaped(each));
+    let kept = kept.cloned().zip(0..);
+    Value::Array(kept.map(|(each, n)| (Key::Int(n), each)).collect())
 }
 
 /// `block_editor_settings_all`, handed the context's `name` and the ID of

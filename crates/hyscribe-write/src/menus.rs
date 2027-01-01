@@ -50,6 +50,17 @@ impl From<DbError> for MenuError {
     }
 }
 
+/// The write's own error; a menu's `WP_Error`, which an item's caller does
+/// not answer, is not ported.
+impl From<MenuError> for Error {
+    fn from(err: MenuError) -> Error {
+        match err {
+            MenuError::Write(err) => err,
+            _ => Error::Unported("an error of the menu's term"),
+        }
+    }
+}
+
 /// The error of a term function on a menu.
 fn term_error(err: TermError) -> MenuError {
     match err {

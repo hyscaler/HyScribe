@@ -26,6 +26,24 @@ fn custom(title: &str, url: &str, parent: u64, publish: bool) -> MenuItem {
     }
 }
 
+/// An item's caller keeps a write's own error, and takes a menu's
+/// `WP_Error` for what it does not port.
+#[test]
+fn a_menu_error_is_the_write_s_own_or_not_ported() {
+    let kept = Error::from(MenuError::Write(Error::InvalidText("last".into())));
+    assert!(matches!(kept, Error::InvalidText(ref said) if said == "last"));
+    for err in [
+        MenuError::Exists(b"Main".to_vec()),
+        MenuError::Term(crate::terms::TermError::MissingParent),
+    ] {
+        let unported = Error::from(err);
+        assert!(matches!(
+            unported,
+            Error::Unported("an error of the menu's term")
+        ));
+    }
+}
+
 async fn add_menu(write: &mut Write<'_>, name: &[u8]) -> u64 {
     let id = wp_update_nav_menu_object(write, 0, name).await;
     id.unwrap()

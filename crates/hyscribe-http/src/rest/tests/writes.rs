@@ -1179,6 +1179,25 @@ async fn menu_items_are_written_as_the_menus_screen_writes_them() {
     let outcome = acted(&mut saves_conn().await, &pending.plan, &ctx).await;
     assert!(matches!(outcome, Outcome::Written(written) if written == id));
     assert_eq!(item_rows(id).await.0, "Again|publish|1|Tip|");
+    // A description `wpdb` refuses is the write's last error, and no item is
+    // made.
+    let mut refused = pending.plan.clone();
+    refused.write = hyscribe_rest::Write::MenuItem(Box::new(hyscribe_rest::MenuSave {
+        menu: 870,
+        kind: b"custom".to_vec(),
+        title: b"Bad".to_vec(),
+        url: b"http://example.org/".to_vec(),
+        description: b"x\xffy".to_vec(),
+        ..hyscribe_rest::MenuSave::default()
+    }));
+    let outcome = acted(&mut saves_conn().await, &refused, &ctx).await;
+    let said = "WordPress database error: Processing the value for the following field failed: \
+                post_content. The supplied value may be too long or contains invalid data.";
+    assert!(
+        matches!(&outcome, Outcome::InvalidText(last_error) if last_error == said),
+        "{outcome:?}"
+    );
+    assert_eq!(items_left().await, 1);
     // Menu items have no Trash.
     let delete = format!("/?rest_route=/wp/v2/menu-items/{id}");
     let (status, text) = as_administrator(&site, "DELETE", &delete).await;
@@ -1219,6 +1238,49 @@ async fn a_comment_said_twice_is_a_conflict() {
     let (status, text) = as_administrator(&site, "POST", create).await;
     assert_eq!(status, StatusCode::CONFLICT, "{text}");
     assert!(text.contains("\"code\":\"comment_duplicate\""), "{text}");
+}
+
+/// A duplicate or a flood keeps the message its filter gave, a duplicate
+/// with a 409 and a flood with a 400, as the comments controller answers
+/// the `WP_Error` of `wp_allow_comment()`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_comment_keeps_its_filtered_message() {
+    use hyscribe_phpser::Value;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    fresh().await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = saves_site(dir.path()).await;
+    let body = r#"{"post":1,"content":"Filtered"}"#;
+    let pending = planned(&site, "POST", "/?rest_route=/wp/v2/comments", body).await;
+    let ctx = crate::rest::writes::context(&site, &pending.plan, now());
+    let text = |said: &str| Value::String(said.as_bytes().to_vec());
+    let cases = [
+        (
+            [
+                ("duplicate_comment_id", Value::Int(1)),
+                ("comment_duplicate_message", text("Again")),
+            ],
+            Outcome::Failed("comment_duplicate", "Again".into(), 409),
+        ),
+        (
+            [
+                ("wp_is_comment_flood", Value::Bool(true)),
+                ("comment_flood_message", text("Wait")),
+            ],
+            Outcome::Failed("comment_flood", "Wait".into(), 400),
+        ),
+    ];
+    for (answers, refused) in cases {
+        let hooks: Arc<dyn hyscribe_model::hooks::Dispatch> =
+            hyscribe_testkit::hooks::Recorder::new(&answers, &[]);
+        let mut conn = saves_conn().await;
+        let outcome = acted(&mut conn, &pending.plan, &ctx);
+        let outcome = hyscribe_model::hooks::within(Some(hooks), outcome).await;
+        assert_eq!(outcome, refused);
+    }
+    let sql = "SELECT COUNT(*) FROM wp_comments WHERE comment_content = 'Filtered'";
+    let count = sqlx::query_scalar::<_, i64>(sql);
+    assert_eq!(count.fetch_one(&mut saves_conn().await).await.unwrap(), 0);
 }
 
 /// A media delete's files go once its rows are committed, those of the

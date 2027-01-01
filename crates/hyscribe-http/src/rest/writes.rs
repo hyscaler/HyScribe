@@ -418,8 +418,7 @@ async fn menu_item_saved(
         Err(MenuError::Write(Error::InvalidText(last_error))) => {
             Ok(Outcome::InvalidText(last_error))
         }
-        Err(MenuError::Write(err)) => Err(err),
-        Err(_) => Err(Error::Unported("an error of the menu's term")),
+        Err(err) => Err(err.into()),
     }
 }
 

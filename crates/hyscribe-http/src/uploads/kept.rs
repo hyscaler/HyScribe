@@ -52,22 +52,20 @@ fn sub_folder(local: &Local, folder: &str, sub: &str) -> std::io::Result<Folder>
 /// folders hold together, and how many sub folders it has. A name a sub
 /// folder may have that is not a folder counts as a file.
 fn held(local: &Local, folder: &str, names: &[String]) -> std::io::Result<(usize, usize)> {
-    let (mut files, mut subs) = (0, 0);
-    for name in names.iter().filter(|name| kept_name(name)) {
+    let mut kept = names.iter().filter(|name| kept_name(name));
+    kept.try_fold((0, 0), |(files, subs), name| {
         let opened = match kept_sub(name) {
             true => sub_folder(local, folder, name).ok(),
             false => None,
         };
         match opened {
-            Some(sub) => {
-                let inside = sub.names()?;
-                subs += 1;
-                files += inside.iter().filter(|kept| kept_name(kept)).count();
-            }
-            None => files += 1,
+            Some(sub) => sub.names().map(|inside| {
+                let inside = inside.iter().filter(|kept| kept_name(kept)).count();
+                (files + inside, subs + 1)
+            }),
+            None => Ok((files + 1, subs)),
         }
-    }
-    Ok((files, subs))
+    })
 }
 
 /// `place` split into its sub folder and its name, or refused.
@@ -147,8 +145,8 @@ impl Uploads {
     /// a sub folder not there yet room for one more.
     fn writable<'p>(&self, folder: &str, place: &'p str) -> std::io::Result<(Folder, &'p str)> {
         let (local, dir, names) = self.kept_folder(folder)?;
-        let (sub, name) = split(place)?;
-        let (files, subs) = held(local, folder, &names)?;
+        let counted = |at| held(local, folder, &names).map(|held| (at, held));
+        let ((sub, name), (files, subs)) = split(place).and_then(counted)?;
         let Some(sub) = sub else {
             if !names.iter().any(|kept| kept == name) {
                 room(files)?;
@@ -229,14 +227,17 @@ impl Uploads {
         let (sub, name) = split(place)?;
         let plain = local.open(&format!("{folder}/{place}")).is_some();
         match (plain, sub) {
-            (false, _) => {}
-            (true, None) => dir.delete(name),
-            (true, Some(sub)) => {
-                sub_folder(local, folder, sub)?.delete(name);
-                dir.delete_empty(sub);
+            (false, _) => Ok(false),
+            (true, None) => {
+                dir.delete(name);
+                Ok(true)
             }
+            (true, Some(sub)) => sub_folder(local, folder, sub).map(|inner| {
+                inner.delete(name);
+                dir.delete_empty(sub);
+                true
+            }),
         }
-        Ok(plain)
     }
 }
 

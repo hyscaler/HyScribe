@@ -571,6 +571,20 @@ fn privacy_actions() {
     assert_eq!(outcome(&editor, file, Some(&set)), Some(403));
 }
 
+/// `comment.php`'s save of the edit screen: its nonce first, then
+/// `edit_comment()`'s own check, which a comment that is not there fails.
+#[test]
+fn an_edited_comment_is_saved_only_where_the_user_may_edit_it() {
+    let admin = role("administrator");
+    let save =
+        |id: &str, nonce: &str| format!("action=editedcomment&comment_ID={id}&_wpnonce={nonce}");
+    let valid = |id: &str| save(id, &format!("%nonce:update-comment_{id}%"));
+    let target = "comment.php";
+    assert_eq!(outcome(&admin, target, Some(&valid("1"))), Some(501));
+    assert_eq!(outcome(&admin, target, Some(&valid("99"))), Some(500));
+    assert_eq!(outcome(&admin, target, Some(&save("1", "bad"))), Some(403));
+}
+
 /// Requests the goldens leave out: those that are not actions, those whose
 /// next step is not ported, and arguments PHP reads oddly.
 #[test]
@@ -581,6 +595,7 @@ fn what_is_not_ported_goes_on() {
     for (target, body, expected) in [
         ("edit.php".to_string(), None, None),
         ("comment.php?action=editcomment&c=1".into(), None, None),
+        ("revision.php?revision=1".into(), None, None),
         ("edit.php?action=-1".into(), None, None),
         ("edit.php?action=".into(), None, None),
         (
@@ -1539,6 +1554,9 @@ fn attachment_fields_that_are_no_list_are_not_ported() {
     };
     assert_eq!(sent("&attachments=x"), Some(501));
     assert_eq!(sent("&attachments[804][a]=b"), Some(501));
+    // No fields, or none of this attachment, change nothing.
+    assert_eq!(sent(""), Some(200));
+    assert_eq!(sent("&attachments[805][a]=b"), Some(200));
 }
 
 /// `wp_ajax_delete_post()`: its nonce, and a post the user may delete.

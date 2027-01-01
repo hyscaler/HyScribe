@@ -724,17 +724,17 @@ async fn an_address_past_its_share_is_closed() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let app = Router::new().route("/", axum::routing::get(|| async { "ok" }));
+    let many = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let shared = Arc::clone(&many);
     let limits = Limits {
         connections: 8,
         per_address: 1,
-        shared: Box::new(|_| false),
+        shared: Box::new(move |_| shared.load(std::sync::atomic::Ordering::SeqCst)),
     };
-    tokio::spawn(serve_connections(
-        listener,
-        app,
-        limits,
-        std::future::pending(),
-    ));
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(serve_connections(listener, app, limits, async {
+        let _ = stopped.await;
+    }));
     let request = b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n";
     let mut first = tokio::net::TcpStream::connect(address).await.unwrap();
     first.write_all(request).await.unwrap();
@@ -748,9 +748,17 @@ async fn an_address_past_its_share_is_closed() {
     if let Ok(read) = second.read_to_end(&mut refused).await {
         assert_eq!(read, 0, "{refused:?}");
     }
+    // An address many clients share is not counted.
+    many.store(true, std::sync::atomic::Ordering::SeqCst);
+    let closing = b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    let mut third = tokio::net::TcpStream::connect(address).await.unwrap();
+    third.write_all(closing).await.unwrap();
+    let mut response = Vec::new();
+    third.read_to_end(&mut response).await.unwrap();
+    assert!(response.starts_with(b"HTTP/1.1 200 OK"));
+    many.store(false, std::sync::atomic::Ordering::SeqCst);
     drop(first);
     // Served again once the server has seen `first` close.
-    let closing = b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
     let mut served = false;
     for _ in 0..500 {
         let mut again = tokio::net::TcpStream::connect(address).await.unwrap();
@@ -764,6 +772,8 @@ async fn an_address_past_its_share_is_closed() {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     assert!(served);
+    stop.send(()).unwrap();
+    server.await.unwrap();
 }
 
 /// Once shutdown starts the server stops listening, so new clients are
@@ -7994,6 +8004,49 @@ async fn rendering_past_the_time_limit_fails_the_answer() {
             }
         }
     }
+}
+
+/// The favicon's own read of the site icon fails after the page's reads
+/// answered: a site over tables that hold the icon's post and no post meta.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_read_of_the_site_icon_fails_the_request() {
+    use crate::tests::private_views::execute;
+    let tables = [
+        "posts",
+        "terms",
+        "term_taxonomy",
+        "term_relationships",
+        "users",
+        "usermeta",
+        "comments",
+        "commentmeta",
+        "options",
+    ];
+    let mut config = fixture_config();
+    for table in tables {
+        let sql = format!("CREATE TABLE IF NOT EXISTS fav_{table} LIKE wp_{table}");
+        execute(&config, &sql).await;
+    }
+    execute(&config, "DELETE FROM fav_posts").await;
+    let copy = "INSERT INTO fav_posts SELECT * FROM wp_posts WHERE ID = 1";
+    execute(&config, copy).await;
+    let icon = "UPDATE fav_posts SET post_type = 'attachment', post_status = 'inherit'";
+    execute(&config, icon).await;
+    config.prefix = hyscribe_config::Prefix::new("fav_").unwrap();
+    let rewriter = crate::rewrite::Rewriter::of_types(Vec::new(), Vec::new());
+    let site = crate::tests::site_over(rewriter, config.clone()).await;
+    let mut site = Arc::into_inner(site).unwrap();
+    Arc::make_mut(&mut site.options).insert("site_icon".into(), b"1".to_vec());
+    let reply = request(&Arc::new(site), "GET", "/?favicon=1").await;
+    for table in tables {
+        execute(&config, &format!("DROP TABLE fav_{table}")).await;
+    }
+    assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(
+        reply
+            .body
+            .contains("Error establishing a database connection")
+    );
 }
 
 /// pluggable.php:1518. A false location leaves the response without a

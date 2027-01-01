@@ -119,4 +119,6 @@ async fn only_the_group_s_owner_reads_the_notice_and_only_when_asked() {
     let expired = page_of(live(&site, &back, admin).await).await;
     assert!(expired.contains("<p>Child "));
     assert!(!expired.contains("Settings saved."));
+    // A group of core's, which no plugin registered, saves beside them.
+    save("writing", "/hs-admin/options-general?page=hyscribe-test").await;
 }

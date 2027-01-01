@@ -994,6 +994,7 @@ async fn chosen_page(
     posts: &[(&str, &str, usize)],
 ) -> (i64, Vec<String>) {
     let _one = ONE.lock().await;
+    let _turn = hyscribe_testkit::writes::turn().await;
     Unread::can(can, menus);
     let writer = writer().await;
     let mut write = writer.begin().await.unwrap();
@@ -1196,6 +1197,7 @@ async fn an_attachment_chosen_follows_its_parent_s_status() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_privacy_page_save_fails_at_each_statement() {
     let _one = ONE.lock().await;
+    let _turn = hyscribe_testkit::writes::turn().await;
     Unread::can(true, true);
     let writer = writer().await;
     let attachment = |parent: usize| ("inherit", "attachment", parent);

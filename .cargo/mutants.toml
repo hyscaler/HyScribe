@@ -102,4 +102,6 @@ exclude_re = [
     # hyscribe-rest Site: a site without extensions or a classic theme has no block styles, packaged themes or menu locations, which is what an empty answer is.
     "hyscribe-rest/src/lib\\.rs:.*replace Site::(packaged_themes|nav_menus) -> Vec<.*> with vec!\\[\\]",
     "hyscribe-rest/src/lib\\.rs:.*replace Site::extension_block_styles -> .* with \\(false, vec!\\[\\]\\)",
+    # hyscribe-rest content-query: the query already lists only posts of the type asked for that the user may read, so the check of each post is a second guard no stored post reaches.
+    "hyscribe-rest/src/abilities/content\\.rs:\\d+:52: replace && with \\|\\| in query",
 ]

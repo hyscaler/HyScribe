@@ -340,6 +340,31 @@ async fn shadow_mode_and_failed_writes_write_nothing() {
     }
 }
 
+/// A lost password request whose user cannot be looked up is the
+/// database's error page, never an answer about the account.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_look_up_of_the_user_is_the_database_error_page() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = loaded("DROP TABLE wp_users").await;
+    let site = site(&db, dir.path(), true).await;
+    let handle = Handle::current();
+    let ((status, page), mails) = tokio::task::spawn_blocking(move || {
+        let reads = LoginReads::new(&site, handle, crate::now());
+        let (query, form) = (parse_str(b""), parse_str(b"user_login=admin"));
+        let request = posted(&query, &form);
+        lost_password(&reads, &request, "lostpassword", &mut Vec::new())
+    })
+    .await
+    .unwrap();
+    let page = String::from_utf8(page).unwrap();
+    assert_eq!(
+        (status, mails.len()),
+        (StatusCode::INTERNAL_SERVER_ERROR, 0)
+    );
+    assert!(page.contains("Error establishing"), "{page}");
+}
+
 /// A login hashes a password stored in an old format again and clears a
 /// pending reset key, as `wp_signon()` does, and its cookies are signed for
 /// the new hash; a write the database refuses logs nobody in.

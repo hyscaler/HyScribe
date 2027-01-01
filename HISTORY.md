@@ -33,6 +33,10 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-31: A menu under the mark
 
+- Extensions hear `pre_update_option_{$option}` and `pre_update_option` at every option save, after `sanitize_option()`, for options their grants let them read (never a secret one); an answer is stored only where they may write the option, and a filter that fails keeps the value the save had
+- An extension's own post type takes the status `private` in `posts::insert` and `posts::update`, its password emptied as `wp_insert_post()` empties it; visitors and users without the type's `read_private_posts` never see such a post
+- `posts::insert` and `posts::update` take `to_ping`, cleaned as `sanitize_trackback_urls()` cleans it
+- An extension's kept files may lie one sub folder down, `<folder>/<sub>/<name>`, made with the first file and deleted with the last; names are plain ASCII as before or any UTF-8 `sanitize_file_name()` leaves, and a folder's 512 files and 512 sub folders count its sub folders together
 - The HyScribe mark in the toolbar, on admin screens and on pages of the site, opens a menu as the WordPress logo does: About HyScribe and Get Involved (for who may read), and links to the site, the documentation and the issue tracker. The mark still links to the Dashboard ([ADR 0008](docs/adr/0008-hs-admin-emulates-wp-admin.md), amendment of 2026-12-31)
 
 ## 2026-12-31: Fixes after v0.2.15

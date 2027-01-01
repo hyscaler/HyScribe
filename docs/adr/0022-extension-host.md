@@ -659,7 +659,7 @@ Status: Accepted, 2026-12-27. It changes "What a sensitive hook answers" of the 
 - The outcomes of the last kind are counted for each hook of a request. Whoever fires a hook that decides asks whether the count moved while it ran (`hooks::checked`), in place of a rule for each hook
 - Where it moved, the registration, the lost password request, the comment, the upload, the REST request or the REST save is refused as WordPress refuses one, before the first write; a post asks for its password; a new comment waits for moderation, unless it is spam or trash; an option keeps its value and a missing one is not added; a Customizer value is not valid
 - The refusal says that the check could not be made and nothing of the extension. The log names it, at most once in 60 seconds for each extension in visitors' requests, as their faults are
-- A hook that decides and that the host cannot give a callback is a check that cannot run: the REST API's `rest_authentication_errors`, `rest_endpoints`, `rest_pre_dispatch`, `rest_request_before_callbacks` and `rest_dispatch_request` refuse every request, `rest_pre_insert_{$name}` and `rest_preprocess_comment` their saves, `registration_errors` and `lostpassword_user_data` their forms, `pre_update_option` and `pre_update_option_{$option}` keep the options' values, for as long as the extension is active
+- A hook that decides and that the host cannot give a callback is a check that cannot run: the REST API's `rest_authentication_errors`, `rest_endpoints`, `rest_pre_dispatch`, `rest_request_before_callbacks` and `rest_dispatch_request` refuse every request, `rest_pre_insert_{$name}` and `rest_preprocess_comment` their saves, `registration_errors` and `lostpassword_user_data` their forms, for as long as the extension is active. `pre_update_option` and `pre_update_option_{$option}` are served since 2027-01-01: a callback that does not run to its end on one keeps the value of an option it is told of, one it may read
 
 ### What is no failure
 
@@ -675,7 +675,7 @@ Status: Accepted, 2026-12-27. It changes "What a sensitive hook answers" of the 
 ### The cost of it
 
 - An extension that fails on every request closes what it checks until it is repaired or deactivated. In an administrator's requests its faults still count, and the third in ten minutes disables it, which opens the checks again
-- An extension on `pre_update_option` freezes the site's settings; one on the REST hooks above closes the REST API. Neither worked before: their callbacks were never called
+- An extension whose callback on `pre_update_option` fails keeps the options it may read as they are; one on the REST hooks above closes the REST API, whose callbacks were never called
 
 ### Alternatives
 

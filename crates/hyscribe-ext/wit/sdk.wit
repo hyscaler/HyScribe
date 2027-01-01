@@ -1818,8 +1818,14 @@ interface main-query {
 /// the CSV an import reads in pieces, its logs) lie in a folder of its own,
 /// one of the manifest's `[uploads] folders`, which the host keeps from the
 /// web: `list`, `read`, `append`, `keep-upload` and `remove`. A file is
-/// `folder/name`, the name 1 to 128 letters, digits, `.`, `_` and `-`, no
-/// leading dot or `..`. A folder holds at most 512 files of 256 MiB; a call
+/// `folder/name` or, one sub folder down, `folder/sub/name`: the sub folder
+/// 1 to 64 ASCII letters, digits, `_` and `-`, made with its first file and
+/// deleted with its last; the name 1 to 128 bytes of UTF-8 that
+/// `sanitize_file_name()` leaves as it is, with no separator, control or
+/// bidirectional character, no dot or space at either end, no `..`, no
+/// device name of Windows and not `index.html` or `.htaccess`. A folder
+/// holds at most 512 files of 256 MiB with those of its sub folders, and
+/// 512 sub folders; a call
 /// reads or appends at most 1 MiB or 4 MiB, a request writes at most 16 MiB.
 /// They answer in any request but an action or a cron event, and are kept on
 /// this machine whether the uploads are in a bucket or not.
@@ -1838,10 +1844,12 @@ interface files {
     /// name or type with a line break or over 255 bytes.
     serve: func(path: string, filename: string, content-type: option<string>, inline: bool) -> result<_, sdk-error>;
 
-    /// The files of a folder the manifest's `[uploads] folders` names, each
-    /// with its size and its modification time, by name: `scandir()` of it
-    /// with `filesize()` and `filemtime()`. The folder is made, and kept from
-    /// the web, where missing. `denied` for any other folder.
+    /// The files of a folder the manifest's `[uploads] folders` names, or of
+    /// a sub folder of it (`folder/sub`), each with its size and its
+    /// modification time, by name: `scandir()` of it with `filesize()` and
+    /// `filemtime()`. The folder is made, and kept from the web, where
+    /// missing; a sub folder not there holds none. `denied` for any other
+    /// folder.
     %list: func(folder: string) -> result<list<tuple<string, u64, u64>>, sdk-error>;
 
     /// `fread()` of up to `limit` bytes (at most 1 MiB) of the file `path`
@@ -1853,7 +1861,8 @@ interface files {
     /// `file_put_contents( $path, $bytes, FILE_APPEND )`, or without
     /// `FILE_APPEND` when `restart` is set: `bytes` (at most 4 MiB) added to
     /// the file, made where missing, or the file started over. Its size
-    /// after. `failed` past 512 files in the folder or 256 MiB in the file.
+    /// after. `failed` past 512 files in the folder and its sub folders, 512
+    /// sub folders or 256 MiB in the file.
     append: func(path: string, bytes: list<u8>, restart: bool) -> result<u64, sdk-error>;
 
     /// `move_uploaded_file( $tmp_name, $path )` of a file of `$_FILES` that

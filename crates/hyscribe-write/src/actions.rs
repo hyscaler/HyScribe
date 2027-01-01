@@ -432,13 +432,6 @@ pub fn check_filters(
     })
 }
 
-/// Whether no callback is due on `hook`, a filter that decides and that the
-/// host does not fire.
-pub(crate) fn served(write: &mut Write<'_>, hook: &str) -> bool {
-    let hook = hook.to_string();
-    !fired(&hook) || in_write(write, move || hooks::unserved(&hook).is_ok())
-}
-
 /// [`apply_filters`] with core's own callback of the priority `core` names,
 /// which answers the value beside it, ahead of the extensions' there.
 pub(crate) fn apply_filters_around(

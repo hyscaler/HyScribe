@@ -134,20 +134,19 @@ impl PostType {
         PostType { shown, ..self }
     }
 
-    /// The type with `private` and `auto-draft` as well, which core's own
-    /// screens and REST controllers give any type's posts.
+    /// The type with `auto-draft` as well, which core's own screens and REST
+    /// controllers give any type's posts.
     #[must_use]
     pub fn with_core_statuses(mut self) -> PostType {
-        self.statuses
-            .extend(["private", "auto-draft"].map(String::from));
+        self.statuses.push("auto-draft".into());
         self
     }
 
     /// Whether the type's posts may have `status`: a draft, pending,
-    /// published or scheduled, or one its extension registered.
+    /// published, scheduled or private, or one its extension registered.
     #[must_use]
     pub fn serves(&self, status: &str) -> bool {
-        ["draft", "pending", "publish", "future"].contains(&status)
+        ["draft", "pending", "publish", "future", "private"].contains(&status)
             || self.statuses.iter().any(|s| s == status)
     }
 }

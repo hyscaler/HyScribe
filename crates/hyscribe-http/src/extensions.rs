@@ -1102,6 +1102,7 @@ fn given(postarr: &Value, args: &mut PostArgs) {
         ("post_content_filtered", &mut args.content_filtered),
         ("post_excerpt", &mut args.excerpt),
         ("post_password", &mut args.password),
+        ("to_ping", &mut args.to_ping),
         ("guid", &mut args.guid),
     ];
     for (key, slot) in bytes {
@@ -3451,14 +3452,14 @@ impl hyscribe_ext::Site for Live {
     /// own: an upload of `$_FILES` that arrived is kept from the request's
     /// held files.
     fn keep(&self, call: &KeptCall) -> Result<Kept, String> {
-        if !matches!(call, KeptCall::List(_) | KeptCall::Read(..)) {
+        if !matches!(call, KeptCall::List(..) | KeptCall::Read(..)) {
             self.held()?;
         }
         let uploads = self.11.clone().ok_or("the site has no uploads folder")?;
         let none = Kept::default;
         match call {
-            KeptCall::List(folder) => uploads
-                .kept_list(folder)
+            KeptCall::List(folder, sub) => uploads
+                .kept_list(folder, sub.as_deref())
                 .map_err(shown)
                 .map(|entries| Kept { entries, ..none() }),
             KeptCall::Read(folder, name, offset, limit) => uploads

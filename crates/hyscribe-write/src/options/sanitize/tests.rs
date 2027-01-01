@@ -71,9 +71,79 @@ async fn configured_addresses_are_kept() {
     );
 }
 
+/// Answers each filter before an update with its name, what it was handed
+/// and the option as the firing write holds it.
+struct BeforeUpdate;
+
+impl hyscribe_model::hooks::Dispatch for BeforeUpdate {
+    fn attached(&self, hook: &str) -> bool {
+        hook.starts_with("pre_update_option")
+    }
+
+    fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
+        let (sender, stored) = std::sync::mpsc::channel();
+        let job: crate::actions::Job = Box::new(move |write| {
+            Box::pin(async move {
+                let stored = get_option(write, "blogname").await.unwrap();
+                sender.send(stored.to_php_string()).unwrap();
+            })
+        });
+        assert!(crate::actions::run_in_firing_write(job).is_ok());
+        let mut parts = vec![hook.as_bytes().to_vec(), value.to_php_string()];
+        parts.extend(args.iter().map(Value::to_php_string));
+        parts.push(stored.recv().unwrap());
+        Value::String(parts.join(&b'|'))
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// `update_option()`'s filters run after `sanitize_option()`, in the write:
+/// `pre_update_option_{$option}` handed the value, the old value and the
+/// option, then `pre_update_option` handed its answer, the option and the
+/// old value; what they answer is the value to save. A secret option, and
+/// an option whose sanitizing did not run to its end, reach neither.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_filters_before_an_update_follow_sanitize_option() {
+    use hyscribe_model::hooks::{Dispatch, within};
+    use std::sync::Arc;
+
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    rolled_back(async |write| {
+        let old = get_option(write, "blogname").await.unwrap().to_php_string();
+        let old = String::from_utf8(old).unwrap();
+        let dispatch: Arc<dyn Dispatch> = Arc::new(BeforeUpdate);
+        let saved = sanitize_update(write, "blogname", text("a & b"));
+        let saved = within(Some(dispatch.clone()), saved).await.unwrap();
+        let named = format!("pre_update_option_blogname|a &amp; b|{old}|blogname|{old}");
+        let expected = format!("pre_update_option|{named}|blogname|{old}|{old}");
+        assert_eq!(saved.value, text(&expected));
+        assert!(!saved.unchecked && saved.error.is_none());
+        let secret = sanitize_update(write, "auth_salt", text("s"));
+        let secret = within(Some(dispatch), secret).await.unwrap();
+        assert_eq!(secret.value, text("s"));
+        // Past the value's check, the filters are not reached.
+        let unrun = hyscribe_testkit::hooks::unrun(&["sanitize_option_blogname"], None);
+        let kept = within(Some(unrun), sanitize_update(write, "blogname", text("x")));
+        let kept = kept.await.unwrap();
+        assert_eq!((kept.value, kept.unchecked), (text(&old), true));
+    })
+    .await;
+    // The read of the old value, and of the value kept.
+    fails_at_each_step(
+        async |_| (),
+        async |write, ()| {
+            let unrun = hyscribe_testkit::hooks::unrun(&["pre_update_option"], None);
+            let saved = sanitize_update(write, "blogname", text("x"));
+            within(Some(unrun), saved).await.map(drop)
+        },
+    )
+    .await;
+}
+
 /// An option keeps its value where a check of it did not run to its end:
-/// `sanitize_option_{$option}`, and the two filters before an update, which
-/// the host does not fire. A secret option is on none of them.
+/// `sanitize_option_{$option}`, and the two filters before an update. A
+/// secret option is on none of them.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_option_that_was_not_checked_keeps_its_value() {
     use hyscribe_model::hooks::within;

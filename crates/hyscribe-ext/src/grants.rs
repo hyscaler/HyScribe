@@ -3417,18 +3417,34 @@ impl Grants {
         )
     }
 
-    /// A file kept in a folder of its own, `folder/name`: the folder one of
-    /// `[uploads] folders` and the name one [`kept_name`] allows. The folder
-    /// and the name.
+    /// A file kept in a folder of its own, `folder/name` or one sub folder
+    /// below it, `folder/sub/name`: the folder one of `[uploads] folders`, the
+    /// longest that holds the path, and the rest one [`kept_place`] allows.
+    /// The folder and the rest.
     pub(crate) fn kept(&self, path: &str) -> Result<(String, String), String> {
+        // Of the granted folders that hold the path, the longest sorts last.
+        let found = self.upload_folders.iter().rev().find_map(|folder| {
+            let place = path.strip_prefix(folder.as_str())?.strip_prefix('/')?;
+            kept_place(place).map(|_| (folder.clone(), place.to_string()))
+        });
+        found.ok_or_else(|| {
+            format!("{path} is not a file of a folder the manifest's [uploads] folders names")
+        })
+    }
+
+    /// A folder of its own to list: one of `[uploads] folders`, or a sub
+    /// folder right below it that [`kept_sub`] allows. The folder and the sub
+    /// folder.
+    pub(crate) fn kept_folder(&self, path: &str) -> Result<(String, Option<String>), String> {
+        if self.upload_folders.contains(path) {
+            return Ok((path.to_string(), None));
+        }
         let split = path.rsplit_once('/');
         let found =
-            split.filter(|(folder, name)| kept_name(name) && self.upload_folders.contains(*folder));
+            split.filter(|(folder, sub)| kept_sub(sub) && self.upload_folders.contains(*folder));
         found
-            .map(|(folder, name)| (folder.to_string(), name.to_string()))
-            .ok_or_else(|| {
-                format!("{path} is not a file of a folder the manifest's [uploads] folders names")
-            })
+            .map(|(folder, sub)| (folder.to_string(), Some(sub.to_string())))
+            .ok_or_else(|| format!("{path} is not a folder the manifest's [uploads] grants"))
     }
 
     /// Whose files of the request it keeps, `[uploads] handle`: denied
@@ -3449,6 +3465,9 @@ impl Grants {
     /// its name: the folder and the name.
     pub(crate) fn upload_public(&self, path: &str) -> Result<(String, String), String> {
         let (folder, name) = self.kept(path)?;
+        allow(!name.contains('/'), || {
+            format!("{path} is not a file right inside a folder of [uploads] folders")
+        })?;
         let kind = name.rsplit_once('.').map_or("", |(_, kind)| kind);
         allow(PUBLIC_TYPES.contains(&kind), || {
             format!(
@@ -3608,8 +3627,9 @@ impl Grants {
     }
 
     /// `wp_mail()` with `attachments`, each a path under a granted folder
-    /// and a file in one of the extension's own `[uploads] folders`, at any
-    /// depth, named as [`kept_name`] allows.
+    /// and a file the extension keeps in one of its own `[uploads] folders`,
+    /// `uploads/<folder>/<name>` or `uploads/<folder>/<sub>/<name>`, as
+    /// [`Grants::kept`] allows.
     pub(crate) fn mail(&self, attachments: &[String]) -> Result<(), String> {
         allow(self.mail, || "mail is not in the manifest".into())?;
         let outside = attachments.iter().find(|path| {
@@ -3623,14 +3643,8 @@ impl Grants {
             return Err(format!("{path} is not in a folder the manifest grants"));
         }
         let own = |path: &&String| {
-            let inside = |folder: &String| {
-                path.strip_prefix("uploads/")
-                    .and_then(|rest| rest.strip_prefix(folder.as_str()))
-                    .is_some_and(|rest| rest.starts_with('/'))
-            };
-            self.upload_folders.iter().any(inside)
-                && !path.contains("/.")
-                && path.rsplit('/').next().is_some_and(kept_name)
+            let rest = path.strip_prefix("uploads/");
+            rest.is_some_and(|rest| self.kept(rest).is_ok())
         };
         let other = attachments.iter().find(|path| !own(path));
         other.map_or(Ok(()), |path| {
@@ -3723,17 +3737,58 @@ pub fn reserved(folder: &str) -> bool {
 /// The longest name of a file an extension keeps.
 const MAX_KEPT_NAME: usize = 128;
 
-/// Whether `name` is one a file an extension keeps may have: 1 to 128 ASCII
-/// letters, digits, `.`, `_` and `-`, never starting with a dot, holding
-/// `..` or being the folder's own `index.html`, so it names a plain file of
-/// its folder and no path.
+/// The bidirectional controls, which make a name read other than it is.
+const BIDI: [char; 12] = [
+    '\u{61c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}',
+    '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+];
+
+/// Whether `name` is one a file an extension keeps may have: 1 to 128 bytes
+/// of ASCII letters, digits, `.`, `_` and `-` (so `a.min.css`, which
+/// `sanitize_file_name()` would mark as `a.min_.css`, stays as it always
+/// was), or of UTF-8 that `sanitize_file_name()` leaves as they are; with no
+/// separator, control or bidirectional character, no dot or space at either
+/// end, no `..`, no name Windows keeps for a device, and neither the
+/// folder's own `index.html` nor `.htaccess` in any letter case, so it names
+/// a plain file of its folder and no path.
 pub fn kept_name(name: &str) -> bool {
-    let known = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-');
+    let shown = |c: char| !c.is_control() && !BIDI.contains(&c) && !matches!(c, '/' | '\\');
+    let ascii = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-');
     (1..=MAX_KEPT_NAME).contains(&name.len())
-        && name.bytes().all(known)
-        && !name.starts_with('.')
+        && name.chars().all(shown)
+        && !name.starts_with(['.', ' '])
+        && !name.ends_with(['.', ' '])
         && !name.contains("..")
-        && name != "index.html"
+        && portable(name)
+        && !folder_own(name)
+        && (name.bytes().all(ascii)
+            || hyscribe_image::upload::sanitize_file_name(name.as_bytes(), false) == name)
+}
+
+/// Whether `name` is the folder's own page or `.htaccess`, which keep it
+/// from the web, in any letter case.
+fn folder_own(name: &str) -> bool {
+    name.eq_ignore_ascii_case("index.html") || name.eq_ignore_ascii_case(".htaccess")
+}
+
+/// The longest name of a sub folder of an extension's folder.
+const MAX_KEPT_SUB: usize = 64;
+
+/// Whether `sub` is one a sub folder of an extension's folder may have: 1 to
+/// 64 ASCII letters, digits, `_` and `-`.
+pub fn kept_sub(sub: &str) -> bool {
+    let known = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-');
+    (1..=MAX_KEPT_SUB).contains(&sub.len()) && sub.bytes().all(known)
+}
+
+/// Where a kept file lies below its folder: `name`, or `sub/name` one sub
+/// folder down, as [`kept_sub`] and [`kept_name`] allow them; the sub folder
+/// and the name.
+pub fn kept_place(place: &str) -> Option<(Option<&str>, &str)> {
+    match place.split_once('/') {
+        None => kept_name(place).then_some((None, place)),
+        Some((sub, name)) => (kept_sub(sub) && kept_name(name)).then_some((Some(sub), name)),
+    }
 }
 
 /// Whether `folder` is one folder of its own in the uploads folder: one

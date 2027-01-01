@@ -12,7 +12,7 @@ use hyscribe_render::formatting::{is_email, sanitize_email};
 use hyscribe_render::kses::wp_kses_data;
 
 use crate::Error;
-use crate::actions::{check_filters, fired, served};
+use crate::actions::{check_filters, fired};
 
 use super::get_option;
 
@@ -52,21 +52,41 @@ async fn unchecked(write: &mut Write<'_>, option: &str) -> Result<Sanitized, Err
     held.map_err(Error::from)
 }
 
-/// [`sanitize_option`] of a value `update_option()` is given. The host does
-/// not fire the filters `pre_update_option_{$option}` and
-/// `pre_update_option`, so an option one of them is on keeps its value.
+/// [`sanitize_option`] of a value `update_option()` is given, then the
+/// filters `pre_update_option_{$option}`, handed the value, the old value
+/// and the option, and `pre_update_option`, handed the value, the option and
+/// the old value, in the write, before the caller compares the value with
+/// the stored one. A secret option is handed to neither. Where a callback
+/// did not run to its end, the option keeps its value.
 pub async fn sanitize_update(
     write: &mut Write<'_>,
     option: &str,
     value: Value,
 ) -> Result<Sanitized, Error> {
+    let sanitized = sanitize_option(write, option, value).await?;
     let named = format!("pre_update_option_{option}");
     let hooks = [named.as_str(), "pre_update_option"];
-    let handed = !hyscribe_sqlcheck::secret_option(option);
-    if handed && hooks.iter().any(|hook| !served(write, hook)) {
-        return unchecked(write, option).await;
+    let heard = !hyscribe_sqlcheck::secret_option(option) && hooks.iter().any(|h| fired(h));
+    if sanitized.unchecked || !heard {
+        return Ok(sanitized);
     }
-    sanitize_option(write, option, value).await
+    let old = get_option(write, option).await?;
+    let name = Value::String(option.as_bytes().to_vec());
+    let mut value = sanitized.value;
+    for (hook, args) in [
+        (named.as_str(), vec![old.clone(), name.clone()]),
+        ("pre_update_option", vec![name, old]),
+    ] {
+        if !fired(hook) {
+            continue;
+        }
+        let (answer, unrun) = check_filters(write, hook, value, args);
+        if unrun.is_some() {
+            return unchecked(write, option).await;
+        }
+        value = answer;
+    }
+    Ok(Sanitized { value, ..sanitized })
 }
 
 /// Whether `zone` is a time zone PHP knows, as spelled.

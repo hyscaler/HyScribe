@@ -21,7 +21,7 @@ use tokio::time::Instant;
 use crate::ext_hooks::inside;
 use crate::headers::{breaks_line, parse};
 use crate::hooks::Hooks;
-use crate::transport::{LIMIT, Relay, message};
+use crate::transport::{LIMIT, Relay, mailbox, message};
 use crate::unsubscribe::Unsubscribe;
 use crate::{Attachment, Mail};
 
@@ -424,16 +424,11 @@ impl Mailer {
         if !charset.eq_ignore_ascii_case(b"UTF-8") {
             return Err("refused: a charset other than UTF-8");
         }
-        let reply_to = headers
-            .reply_to
-            .iter()
-            .filter_map(|r| recipient(r))
-            .collect();
-        let to = atts
-            .to
-            .split(|&b| b == b',')
-            .filter_map(recipient)
-            .collect();
+        // One that is no address is left out, as `wp_mail()` goes on past
+        // what PHPMailer refuses.
+        let taken = |entry: &[u8]| recipient(entry).filter(|r| mailbox(r).is_some());
+        let reply_to = headers.reply_to.iter().filter_map(|r| taken(r)).collect();
+        let to = atts.to.split(|&b| b == b',').filter_map(taken).collect();
         if breaks_line(&from_name) {
             return Err("refused: a line break in the sender's name");
         }

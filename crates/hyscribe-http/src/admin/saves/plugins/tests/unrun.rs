@@ -320,46 +320,55 @@ async fn an_unchecked_rest_request_is_refused() {
     }
 }
 
+/// The two settings the General form and the REST API save here.
+const NAMED: &str = "SELECT GROUP_CONCAT(option_value ORDER BY option_name SEPARATOR '/') \
+    FROM wp_options WHERE option_name IN ('blogdescription', 'blogname')";
+
+/// The General settings saved through the form with `name` as the title
+/// and the tagline.
+async fn general_saved(checked: &Checked, name: &str) {
+    let nonce = session_nonce(&checked.site, &checked.cookies, "general-options").await;
+    let body = format!(
+        "option_page=general&action=update&_wpnonce={nonce}&_wp_http_referer=%2Fhs-admin%2Foptions-general&blogname={name}&blogdescription={name}&siteurl=http%3A%2F%2F127.0.0.1%3A8081&home=http%3A%2F%2F127.0.0.1%3A8081&new_admin_email=admin%40default-install.test&default_role=subscriber&timezone_string=UTC%2B0&date_format=F+j%2C+Y&time_format=g%3Ai+a&start_of_week=1"
+    );
+    let answer = posted(&checked.site, "/hs-admin/options", &checked.cookies, body).await;
+    assert_eq!(answer.status(), 302, "{name}");
+}
+
 /// A setting keeps its value, in the Settings form and the REST API, and an
-/// option that is missing is not added; the other settings are saved.
+/// option that is missing is not added; the other settings are saved. Three
+/// faults within ten minutes disable a plugin, which then decides nothing,
+/// so each check that traps runs on a site of its own.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unchecked_setting_keeps_its_value() {
     let _saves = SAVES.lock().await;
-    let dir = tempfile::tempdir().unwrap();
-    let checked = Checked::new(dir.path()).await;
-    let named = "SELECT GROUP_CONCAT(option_value ORDER BY option_name SEPARATOR '/') \
-        FROM wp_options WHERE option_name IN ('blogdescription', 'blogname')";
-    let old = checked.one("SELECT option_value FROM wp_options WHERE option_name = 'blogname'");
-    let old = old.await;
-    let nonce = session_nonce(&checked.site, &checked.cookies, "general-options").await;
-    let save = async |name: &str| {
-        let body = format!(
-            "option_page=general&action=update&_wpnonce={nonce}&_wp_http_referer=%2Fhs-admin%2Foptions-general&blogname={name}&blogdescription={name}&siteurl=http%3A%2F%2F127.0.0.1%3A8081&home=http%3A%2F%2F127.0.0.1%3A8081&new_admin_email=admin%40default-install.test&default_role=subscriber&timezone_string=UTC%2B0&date_format=F+j%2C+Y&time_format=g%3Ai+a&start_of_week=1"
-        );
-        let answer = posted(&checked.site, "/hs-admin/options", &checked.cookies, body).await;
-        assert_eq!(answer.status(), 302, "{name}");
-    };
     for (number, hook) in ["sanitize_option_blogname", "pre_update_option_blogname"]
         .into_iter()
         .enumerate()
     {
+        let dir = tempfile::tempdir().unwrap();
+        let checked = Checked::new(dir.path()).await;
+        let old = "SELECT option_value FROM wp_options WHERE option_name = 'blogname'";
+        let old = checked.one(old).await;
         checked.on("trap", hook).await;
         let name = format!("Form{number}");
-        save(&name).await;
-        assert_eq!(checked.one(named).await, format!("{name}/{old}"), "{hook}");
+        general_saved(&checked, &name).await;
+        assert_eq!(checked.one(NAMED).await, format!("{name}/{old}"), "{hook}");
         let name = format!("Rest{number}");
         let body = format!(r#"{{"title":"{name}","description":"{name}"}}"#);
         let (status, page) = checked.rest(true, ("POST", "/wp/v2/settings", &body)).await;
         assert_eq!(status, 200, "{hook}: {page}");
-        assert_eq!(checked.one(named).await, format!("{name}/{old}"), "{hook}");
+        assert_eq!(checked.one(NAMED).await, format!("{name}/{old}"), "{hook}");
     }
-    let kept = checked.one(named).await;
+    let dir = tempfile::tempdir().unwrap();
+    let checked = Checked::new(dir.path()).await;
+    let kept = checked.one(NAMED).await;
     checked.on("trap", "pre_update_option").await;
-    save("Both").await;
-    assert_eq!(checked.one(named).await, kept);
+    general_saved(&checked, "Both").await;
+    assert_eq!(checked.one(NAMED).await, kept);
     checked.on("error", "sanitize_option_blogname").await;
-    save("Both").await;
-    assert_eq!(checked.one(named).await, "Both/Both");
+    general_saved(&checked, "Both").await;
+    assert_eq!(checked.one(NAMED).await, "Both/Both");
 }
 
 /// A post whose password could not be asked about asks for its password.

@@ -1558,7 +1558,7 @@ impl Site for TestSite {
         let mut kept = Kept::default();
         match call {
             KeptCall::Read(_, name, ..) if name == "boom" => return Err(FAIL.into()),
-            KeptCall::List(_) => kept.entries = vec![("a.csv".into(), 3, 100)],
+            KeptCall::List(..) => kept.entries = vec![("a.csv".into(), 3, 100)],
             KeptCall::Read(..) => kept.bytes = b"abc".to_vec(),
             KeptCall::Append(_, _, bytes, _) => kept.size = bytes.len() as u64,
             KeptCall::Take(..) => kept.size = 5,
@@ -3903,7 +3903,7 @@ fn the_files_an_extension_keeps_are_its_own_and_bounded() -> Result<(), Fault> {
         .iter()
         .filter(|line| line.starts_with("keep "))
         .collect();
-    assert_eq!(calls[0], r#"keep List("ext_uploads")"#);
+    assert_eq!(calls[0], r#"keep List("ext_uploads", None)"#);
     assert_eq!(calls[1], r#"keep Read("ext_uploads", "a.csv", 1, 2)"#);
     assert_eq!(
         calls[calls.len() - 2],

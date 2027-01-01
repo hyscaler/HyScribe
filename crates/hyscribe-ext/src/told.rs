@@ -197,8 +197,43 @@ fn without_texts(value: &Value) -> Value {
     }
 }
 
+/// The filter `update_option()` hands the value, the option and the old
+/// value, and the prefix of the one named for the option, handed the value,
+/// the old value and the option.
+const BEFORE_UPDATE: &str = "pre_update_option";
+
+/// Of a filter before an option's update, the option it is for, none where
+/// it names none; of any other hook, nothing. `rest` is what it is handed
+/// after the value.
+pub(crate) fn updated_option<'a>(hook: &'a str, rest: &'a [Value]) -> Option<Option<&'a str>> {
+    let name = match hook.strip_prefix(BEFORE_UPDATE)? {
+        "" => rest.first().and_then(Value::as_bytes),
+        named => Some(named.strip_prefix('_')?.as_bytes()),
+    };
+    Some(name.and_then(|name| std::str::from_utf8(name).ok()))
+}
+
+/// Whether the extension holding `grants` hears a filter before the update
+/// of `option`: one it may read, never a secret one.
+pub(crate) fn hears_update(grants: &Grants, option: Option<&str>) -> bool {
+    option.is_some_and(|name| {
+        !name.is_empty()
+            && !hyscribe_sqlcheck::secret_option(name)
+            && grants.option_read(name).is_ok()
+    })
+}
+
+/// Whether the answer of the extension holding `grants` to a filter before
+/// the update of `option` is stored: where it may write the option.
+pub(crate) fn writes_update(grants: &Grants, option: Option<&str>) -> bool {
+    hears_update(grants, option) && option.is_some_and(|name| grants.option(name).is_ok())
+}
+
 /// What the grants of users and comments leave of `args`.
 fn told_of_users<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option<Cow<'a, [Value]>> {
+    if let Some(option) = updated_option(hook, args.get(1..).unwrap_or_default()) {
+        return hears_update(grants, option).then_some(Cow::Borrowed(args));
+    }
     if let Some(name) = hyscribe_model::hooks::saved_option(hook, args) {
         grants.option_read(std::str::from_utf8(name).ok()?).ok()?;
         return Some(Cow::Borrowed(args));

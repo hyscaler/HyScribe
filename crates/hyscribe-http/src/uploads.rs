@@ -628,6 +628,11 @@ impl Folder {
         let _ = rustix::fs::unlinkat(&self.0, name, rustix::fs::AtFlags::empty());
     }
 
+    /// Deletes the folder `name` if it is empty; a link is never followed.
+    fn delete_empty(&self, name: &str) {
+        let _ = rustix::fs::unlinkat(&self.0, name, rustix::fs::AtFlags::REMOVEDIR);
+    }
+
     /// The file `name` open to read, never through a link.
     fn open(&self, name: &str) -> std::io::Result<std::fs::File> {
         let flags = NOT_WAITING.union(rustix::fs::OFlags::NOFOLLOW);
@@ -684,6 +689,10 @@ impl ByPath {
 
     fn delete(&self, name: &str) {
         let _ = std::fs::remove_file(self.0.join(name));
+    }
+
+    fn delete_empty(&self, name: &str) {
+        let _ = std::fs::remove_dir(self.0.join(name));
     }
 
     fn open(&self, name: &str) -> std::io::Result<std::fs::File> {

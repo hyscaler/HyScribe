@@ -295,6 +295,54 @@ fn an_option_action_is_told_only_for_an_option_that_is_read() {
     assert!(told(&reads, "added_option", &args(&[0xff, 0xfe])).is_none());
 }
 
+/// The filters before an option's update are told of an option the
+/// extension reads, never of a secret one even when granted by name, and of
+/// none they do not name; their answer is kept where it writes the option.
+#[test]
+fn a_filter_before_an_update_is_told_of_an_option_that_is_read() {
+    let names = |names: &[&str]| names.iter().map(ToString::to_string).collect();
+    let grants = Grants {
+        options: names(&["ext_note", "auth_key"]),
+        read_options: names(&["ext_seen"]),
+        ..Grants::default()
+    };
+    // `pre_update_option_{$option}`: the value, the old value, the option.
+    let named = |option: &str| {
+        let hook = format!("pre_update_option_{option}");
+        let args = [text("new"), text("old"), text(option)];
+        let rest = args.get(1..).unwrap();
+        let heard = told(&grants, &hook, &args).is_some();
+        let option = updated_option(&hook, rest).unwrap();
+        assert_eq!(hears_update(&grants, option), heard, "{hook}");
+        (heard, writes_update(&grants, option))
+    };
+    assert_eq!(named("ext_note"), (true, true));
+    assert_eq!(named("ext_seen"), (true, false));
+    assert_eq!(named("blogname"), (true, false));
+    assert_eq!(named("auth_key"), (false, false));
+    assert_eq!(named("admin_email"), (false, false));
+    // `pre_update_option`: the value, the option, the old value.
+    let generic = |option: Value| {
+        let args = [text("new"), option, text("old")];
+        let heard = told(&grants, "pre_update_option", &args).is_some();
+        let option = updated_option("pre_update_option", args.get(1..).unwrap());
+        (heard, writes_update(&grants, option.unwrap()))
+    };
+    assert_eq!(generic(text("ext_note")), (true, true));
+    assert_eq!(generic(text("blogname")), (true, false));
+    assert_eq!(generic(text("auth_key")), (false, false));
+    assert_eq!(generic(Value::Int(1)), (false, false));
+    assert_eq!(generic(Value::String(vec![0xff])), (false, false));
+    assert_eq!(generic(text("")), (false, false));
+    assert!(told(&grants, "pre_update_option", &[text("new")]).is_none());
+    assert!(told(&grants, "pre_update_option_", &[text("new")]).is_none());
+    // Only these two hooks name an option so.
+    for hook in ["pre_update_optionx", "pre_update", "update_option_ext_note"] {
+        assert_eq!(updated_option(hook, &[text("ext_note")]), None, "{hook}");
+    }
+    assert!(!writes_update(&grants, None));
+}
+
 /// A new comment's data reaches `preprocess_comment` and
 /// `pre_comment_approved` with the commenter's IP address only under
 /// `[comments] client`; every other value and hook is told as it was.

@@ -452,10 +452,15 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         };
         let public = NewPost::Own(own(r#"{"public":true}"#), Vec::new());
         let queried = NewPost::Own(own(r#"{"query_var":"x"}"#), Vec::new());
+        let private = concat!(
+            r#"{"post_type":"ext_item","post_title":"P","post_status":"private","#,
+            r#""post_password":"x","to_ping":" http://a.test/t ftp://b.test\nhttps://c.test/u "}"#
+        );
         let posts = [
             online.insert_post(&draft, &queried),
-            online.insert_post(&json(r#"{"post_status":"private"}"#), &public),
+            online.insert_post(&json(r#"{"post_status":"ext_gone"}"#), &public),
             online.insert_post(&draft, &public),
+            online.insert_post(&json(private), &public),
         ];
         let set = |name: &str, value: &str| {
             online.update_option(name, text(value), None).unwrap();
@@ -607,6 +612,17 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         |result: &Result<u64, String>| result.as_ref().is_err_and(|e| e.starts_with("Unported"));
     assert!(unported(&posts[0]) && unported(&posts[1]), "{posts:?}");
     assert!(posts[2].as_ref().is_ok_and(|id| *id > 0), "{posts:?}");
+    // A private post of its own type, its password emptied as PHP's
+    // `wp_insert_post()` empties it, its pings as `sanitize_trackback_urls()`
+    // leaves them.
+    let private = *posts[3].as_ref().unwrap();
+    let stored = reader.post(private).await.unwrap().unwrap();
+    assert_eq!(
+        (stored.status.as_str(), &stored.password[..]),
+        ("private", &b""[..])
+    );
+    let (to_ping, _) = reader.post_pings(private).await.unwrap().unwrap();
+    assert_eq!(to_ping, b"http://a.test/t\nhttps://c.test/u");
     let [pretty, stopped] = more;
     let pretty = pretty.unwrap();
     let saved = reader.post(pretty).await.unwrap().unwrap();
@@ -4275,7 +4291,9 @@ async fn the_files_an_extension_keeps_are_its_site_s() {
         KeptCall::Read("logs".into(), "none".into(), 0, 1),
         KeptCall::Remove("logs".into(), "a.log".into()),
         KeptCall::Remove("logs".into(), "a.log".into()),
-        KeptCall::List("logs".into()),
+        KeptCall::List("logs".into(), None),
+        KeptCall::Append("logs".into(), "day/b.log".into(), b"xy".to_vec(), false),
+        KeptCall::List("logs".into(), Some("day".into())),
     ];
     let answers = asked(&live, move |live| {
         calls.iter().map(|call| live.keep(call)).collect::<Vec<_>>()
@@ -4311,9 +4329,37 @@ async fn the_files_an_extension_keeps_are_its_site_s() {
             .collect::<Vec<_>>(),
         [("in.csv", 4)]
     );
+    // A file one sub folder down is kept and listed in its sub folder.
+    assert_eq!(sizes[10], Ok(2));
+    let listed = &answers[11].as_ref().unwrap().entries;
+    assert_eq!(listed.len(), 1);
+    assert_eq!((listed[0].0.as_str(), listed[0].1), ("b.log", 2));
+    let day = dir.path().join("logs/day/b.log");
+    assert_eq!(std::fs::read(day).unwrap(), b"xy");
+    // Before an admin action's own checks, files are listed and read but
+    // none is written or removed.
+    live.hold_writes(true);
+    let held = asked(&live, |live| {
+        let listed = live.keep(&KeptCall::List("logs".into(), None));
+        let read = live.keep(&KeptCall::Read("logs".into(), "in.csv".into(), 0, 9));
+        let written = KeptCall::Append("logs".into(), "c.log".into(), b"z".to_vec(), false);
+        let removed = KeptCall::Remove("logs".into(), "in.csv".into());
+        let refused = [live.keep(&written), live.keep(&removed)];
+        (
+            listed.map(|kept| kept.entries.len()),
+            read.map(|kept| kept.bytes),
+            refused.map(Result::err),
+        )
+    });
+    let (listed, read, refused) = held.await;
+    assert_eq!(listed, Ok(1));
+    assert_eq!(read, Ok(b"a,b\n".to_vec()));
+    assert_eq!(refused, [Some(UNCHECKED.into()), Some(UNCHECKED.into())]);
+    assert!(!dir.path().join("logs/c.log").exists());
+    assert!(dir.path().join("logs/in.csv").exists());
     let (_, live) = scratch(Theme::new(true), Some(posting())).await;
     let none = asked(&live, |live| {
-        live.keep(&KeptCall::List("logs".into())).map(drop)
+        live.keep(&KeptCall::List("logs".into(), None)).map(drop)
     });
     assert_eq!(none.await, Err("the site has no uploads folder".into()));
 }

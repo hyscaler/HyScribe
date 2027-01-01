@@ -1897,8 +1897,11 @@ fn kept_files_are_appended_read_listed_and_removed() {
         files::read("ext/none", 0, 1),
         Err(SdkError::Failed("ext/none is not kept".into()))
     );
+    // A file one sub folder down is listed in its sub folder only.
+    assert_eq!(files::append("ext/day/d.csv", b"w", false), Ok(1));
     let listed = vec![("a.csv".into(), 4, now), ("b.csv".into(), 1, now)];
     assert_eq!(files::list("ext"), Ok(listed));
+    assert_eq!(files::list("ext/day"), Ok(vec![("d.csv".into(), 1, now)]));
     assert_eq!(files::append("ext/a.csv", b"z", true), Ok(1));
     host.state(|state| state.uploads.insert("up-1".into(), b"hello".to_vec()));
     assert_eq!(files::keep_upload("up-1", "ext/in.csv"), Ok(5));

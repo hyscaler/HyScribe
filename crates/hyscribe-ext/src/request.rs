@@ -35,7 +35,7 @@ use crate::main_query::{
     Changed, MainQuery, POSTS_CLAUSES, POSTS_JOIN, POSTS_ORDERBY, POSTS_WHERE, PRE_GET_POSTS,
 };
 use crate::resolved::{self, Filtered, Resolved};
-use crate::told::{answered, told};
+use crate::told::{answered, hears_update, told, updated_option, writes_update};
 use crate::value::{
     Crossing, Lowered, TOO_LARGE, Uncrossed, lift, lower_all, restored, stored_all,
 };
@@ -2063,7 +2063,10 @@ impl Shared {
                 Fired::Filter if rest_query(hook) => {
                     self.may_collect(ext, hook, args, answer.as_ref())
                 }
-                Fired::Filter => true,
+                Fired::Filter => match updated_option(hook, args.get(1..).unwrap_or_default()) {
+                    Some(option) => writes_update(grants, option),
+                    None => true,
+                },
                 Fired::Action => false,
                 Fired::PrintStep if !registered.action => false,
                 Fired::Print | Fired::PrintStep => {
@@ -2098,11 +2101,17 @@ impl Shared {
     }
 
     /// Counts each extension whose `init` failed that remembers `hook`; for
-    /// `user_has_cap`, only one whose manifest owns a capability in `caps`.
+    /// `user_has_cap`, only one whose manifest owns a capability in `caps`,
+    /// and for a filter before an option's update, where `caps` is what it
+    /// is handed after the value, only one that would hear it.
     fn count_failed(&self, hook: &str, caps: Option<&Value>) {
+        let rest = caps.map(std::slice::from_ref).unwrap_or_default();
+        let option = updated_option(hook, rest);
         for failed in &self.extensions.failed {
             let applies = failed.hooks.contains(hook)
-                && (hook != USER_HAS_CAP || owns_any_grant(&failed.grants, caps));
+                && (hook != USER_HAS_CAP || owns_any_grant(&failed.grants, caps))
+                && option
+                    .is_none_or(|option| option.is_none() || hears_update(&failed.grants, option));
             if applies {
                 self.count_unrun(hook);
             }

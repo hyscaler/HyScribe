@@ -158,7 +158,11 @@ fn types_read_as_register_post_type_sets_them() {
     }
     let held = plain.with_statuses(vec!["ext_hold".into()]);
     assert!(held.serves("ext_hold"));
-    assert!(!held.serves("private"));
+    // `private` as `wp_insert_post()` takes it of any type; an auto-draft
+    // and a status nobody registered are not served.
+    assert!(held.serves("private"));
+    assert!(!held.serves("auto-draft") && !held.serves("ext_other"));
+    assert!(held.with_core_statuses().serves("auto-draft"));
 }
 
 /// Runs `f` on the fixture as the administrator, rolled back.
@@ -287,8 +291,8 @@ async fn registered_posts_are_written_as_their_type_says() {
     let full = PostType::registered("ext_item", &args(full)).unwrap();
     let empty = rolled_back(async |w, ctx| insert(w, ctx, item("draft", b""), &full).await);
     assert!(matches!(empty.await, Err(Error::Refused("empty_content"))));
-    let private = rolled_back(async |w, ctx| insert(w, ctx, item("private", b"A"), &full).await);
-    assert!(matches!(private.await, Err(Error::Unported(_))));
+    let held = rolled_back(async |w, ctx| insert(w, ctx, item("ext_gone", b"A"), &full).await);
+    assert!(matches!(held.await, Err(Error::Unported(_))));
     let parented = rolled_back(async |w, ctx| {
         let args = PostArgs {
             parent: 1,
@@ -555,21 +559,29 @@ async fn registered_posts_change_as_their_own_type() {
         Ok((before, deleted, w.object_terms(1, "category").await?.len()))
     });
     assert_eq!(termed.await.unwrap(), (1, true, 0));
-    // The trash is an update's only, and other statuses are not ported.
+    // The trash is an update's only, and a status nobody registered is not
+    // ported; `private` is stored as `wp_update_post()` stores it.
     let trashed = rolled_back(async |w, ctx| {
         let prepared = wp_insert_post_data(w, ctx, item("trash", b"A"), &plain).await?;
         wp_insert_registered_post(w, ctx, prepared, &[]).await
     });
     assert!(matches!(trashed.await, Err(Error::Unported(_))));
-    let private = rolled_back(async |w, ctx| {
-        let prepared = wp_insert_post_data(w, ctx, item("draft", b"A"), &plain).await?;
-        let (id, _) = wp_insert_registered_post(w, ctx, prepared, &[]).await?;
-        let change = |args: &mut PostArgs| args.status = "private".into();
-        wp_update_post_data(w, ctx, id, &change, &plain)
-            .await
-            .map(drop)
-    });
-    assert!(matches!(private.await, Err(Error::Unported(_))));
+    let changed = async |status: &'static str| {
+        rolled_back(async |w, ctx| {
+            let prepared = wp_insert_post_data(w, ctx, item("draft", b"A"), &plain).await?;
+            let (id, _) = wp_insert_registered_post(w, ctx, prepared, &[]).await?;
+            let change = |args: &mut PostArgs| args.status = status.into();
+            let prepared = wp_update_post_data(w, ctx, id, &change, &plain).await?;
+            wp_insert_registered_post(w, ctx, prepared, &[]).await?;
+            Ok(w.post(id).await?.unwrap().status)
+        })
+        .await
+    };
+    assert_eq!(changed("private").await.unwrap(), "private");
+    assert!(matches!(
+        changed("ext_other").await,
+        Err(Error::Unported(_))
+    ));
 }
 
 /// With `EMPTY_TRASH_DAYS` at 0 the trash deletes an extension's post.

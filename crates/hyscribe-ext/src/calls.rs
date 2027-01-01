@@ -2178,7 +2178,7 @@ fn unread(unread: Unread) -> SdkError {
 }
 
 /// The keys of `$postarr` a new post is written from, its meta among them.
-const POSTARR: [&str; 15] = [
+const POSTARR: [&str; 16] = [
     "post_type",
     "post_title",
     "post_content",
@@ -2191,6 +2191,7 @@ const POSTARR: [&str; 15] = [
     "comment_status",
     "ping_status",
     "post_password",
+    "to_ping",
     "post_date",
     "post_date_gmt",
     "meta_input",
@@ -4632,10 +4633,11 @@ fn keep(state: &State, call: &KeptCall) -> Result<Kept, SdkError> {
     state.site()?.keep(call).map_err(failed)
 }
 
-/// `files.list` (SDK 0.9): the files of a folder of `[uploads] folders`.
-fn kept_list(state: &State, folder: &str) -> Result<Vec<(String, u64, u64)>, SdkError> {
-    state.grants.upload_folder(folder).map_err(denied)?;
-    keep(state, &KeptCall::List(folder.to_string())).map(|kept| kept.entries)
+/// `files.list` (SDK 0.9): the files of a folder of `[uploads] folders`, or
+/// of a sub folder right below it.
+fn kept_list(state: &State, path: &str) -> Result<Vec<(String, u64, u64)>, SdkError> {
+    let (folder, sub) = state.grants.kept_folder(path).map_err(denied)?;
+    keep(state, &KeptCall::List(folder, sub)).map(|kept| kept.entries)
 }
 
 /// `files.read`: up to `limit` bytes of a kept file from `offset`.

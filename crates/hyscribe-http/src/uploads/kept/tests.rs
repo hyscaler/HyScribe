@@ -46,7 +46,7 @@ fn bucketed(exports: Option<&Path>) -> Uploads {
 fn files_are_kept_appended_read_listed_and_removed() {
     let dir = tempfile::tempdir().unwrap();
     let uploads = uploads(dir.path());
-    assert_eq!(uploads.kept_list("wc-logs").unwrap(), []);
+    assert_eq!(uploads.kept_list("wc-logs", None).unwrap(), []);
     let folder = dir.path().join("wc-logs");
     assert_eq!(std::fs::read(folder.join("index.html")).unwrap(), b"");
     assert_eq!(
@@ -70,7 +70,7 @@ fn files_are_kept_appended_read_listed_and_removed() {
             .unwrap(),
         0
     );
-    let listed = uploads.kept_list("wc-logs").unwrap();
+    let listed = uploads.kept_list("wc-logs", None).unwrap();
     let names: Vec<_> = listed
         .iter()
         .map(|(name, size, _)| (name.as_str(), *size))
@@ -110,13 +110,13 @@ fn an_upload_is_kept_where_no_file_is() {
 fn a_folder_and_a_file_are_bounded() {
     let dir = tempfile::tempdir().unwrap();
     let uploads = uploads(dir.path());
-    assert_eq!(uploads.kept_list("full").unwrap(), []);
+    assert_eq!(uploads.kept_list("full", None).unwrap(), []);
     for n in 0..MAX_FILES {
         std::fs::write(dir.path().join(format!("full/f{n}.log")), b"").unwrap();
     }
     // The folder's own files and a hidden one are not counted.
     std::fs::write(dir.path().join("full/.hidden"), b"").unwrap();
-    assert_eq!(uploads.kept_list("full").unwrap().len(), MAX_FILES);
+    assert_eq!(uploads.kept_list("full", None).unwrap().len(), MAX_FILES);
     let refused = uploads
         .kept_append(("full", "new.log"), b"x", false)
         .unwrap_err();
@@ -180,13 +180,13 @@ fn a_folder_open_to_the_web_or_a_link_is_not_used() {
     let uploads = uploads(dir.path());
     std::fs::create_dir_all(dir.path().join("open")).unwrap();
     std::fs::write(dir.path().join("open/.htaccess"), b"Options -Indexes").unwrap();
-    let refused = uploads.kept_list("open").unwrap_err();
+    let refused = uploads.kept_list("open", None).unwrap_err();
     assert_eq!(refused.to_string(), "the folder is not kept from the web");
     assert!(uploads.kept_append(("open", "a.log"), b"x", false).is_err());
     assert!(!dir.path().join("open/a.log").exists());
     // A folder that is a link.
     symlink(outside.path(), dir.path().join("linked")).unwrap();
-    assert!(uploads.kept_list("linked").is_err());
+    assert!(uploads.kept_list("linked", None).is_err());
     assert!(
         uploads
             .kept_append(("linked", "a.log"), b"x", false)
@@ -195,11 +195,11 @@ fn a_folder_open_to_the_web_or_a_link_is_not_used() {
     assert!(!outside.path().join("a.log").exists());
     // Files that are links, or folders, are neither listed, read, appended
     // to nor deleted.
-    assert_eq!(uploads.kept_list("mine").unwrap(), []);
+    assert_eq!(uploads.kept_list("mine", None).unwrap(), []);
     let mine = dir.path().join("mine");
     symlink(outside.path().join("secret.txt"), mine.join("link.log")).unwrap();
     std::fs::create_dir(mine.join("sub.log")).unwrap();
-    assert_eq!(uploads.kept_list("mine").unwrap(), []);
+    assert_eq!(uploads.kept_list("mine", None).unwrap(), []);
     assert!(uploads.kept_read(("mine", "link.log"), (0, 9)).is_err());
     assert!(
         uploads
@@ -218,8 +218,139 @@ fn a_folder_open_to_the_web_or_a_link_is_not_used() {
         b"secret"
     );
     assert!(mine.join("sub.log").is_dir());
+    // A sub folder that is a link is neither listed, written in nor read.
+    symlink(outside.path(), mine.join("ln")).unwrap();
+    assert!(uploads.kept_list("mine", Some("ln")).is_err());
+    let appended = uploads.kept_append(("mine", "ln/a.log"), b"x", false);
+    assert!(appended.is_err());
+    assert!(uploads.kept_new(("mine", "ln/b.log"), b"x").is_err());
+    let read = uploads.kept_read(("mine", "ln/secret.txt"), (0, 9));
+    assert!(read.is_err());
+    assert!(!uploads.kept_remove(("mine", "ln/secret.txt")).unwrap());
+    assert!(!outside.path().join("a.log").exists());
+    assert!(!outside.path().join("b.log").exists());
+    assert!(outside.path().join("secret.txt").exists());
     // A folder path that leaves the uploads.
-    assert!(uploads.kept_list("../x").is_err());
+    assert!(uploads.kept_list("../x", None).is_err());
+}
+
+/// A file one sub folder down is kept in a sub folder made for it, listed
+/// apart, read and removed, and the sub folder goes with its last file.
+#[test]
+fn a_sub_folder_is_made_for_its_first_file_and_goes_with_its_last() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    let sub = dir.path().join("wc-logs/2027");
+    assert_eq!(uploads.kept_list("wc-logs", Some("2027")).unwrap(), []);
+    assert!(!sub.exists());
+    let file = ("wc-logs", "2027/a.log");
+    assert_eq!(uploads.kept_append(file, b"abc", false).unwrap(), 3);
+    let other = ("wc-logs", "2027/b.csv");
+    assert_eq!(uploads.kept_new(other, b"xy").unwrap(), 2);
+    assert_eq!(uploads.kept_read(file, (1, 9)).unwrap(), b"bc");
+    let listed = uploads.kept_list("wc-logs", Some("2027")).unwrap();
+    let names: Vec<_> = listed
+        .iter()
+        .map(|(name, size, _)| (name.as_str(), *size))
+        .collect();
+    assert_eq!(names, [("a.log", 3), ("b.csv", 2)]);
+    // The folder lists its own files, never its sub folders, and its
+    // `.htaccess` keeps the sub folder from the web.
+    assert_eq!(uploads.kept_list("wc-logs", None).unwrap(), []);
+    assert!(!sub.join(".htaccess").exists());
+    assert!(uploads.kept_remove(file).unwrap());
+    assert!(sub.is_dir());
+    assert!(uploads.kept_remove(other).unwrap());
+    assert!(!sub.exists());
+    assert!(!uploads.kept_remove(file).unwrap());
+    // Listing a sub folder that is gone, beside the folder's own files,
+    // holds none and makes none.
+    assert_eq!(uploads.kept_list("wc-logs", Some("2027")).unwrap(), []);
+    assert!(!sub.exists());
+    // A place that is not one is refused before anything is opened.
+    for place in ["../a.log", "a/b/c.log", "2027/", "/a.log", ".x/a.log"] {
+        let at = ("wc-logs", place);
+        let refused = uploads.kept_read(at, (0, 1)).unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput, "{place}");
+        let refused = uploads.kept_remove(at).unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput, "{place}");
+        let refused = uploads.kept_append(at, b"x", false).unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput, "{place}");
+    }
+    assert!(!dir.path().join("a").exists());
+    assert!(!dir.path().join("wc-logs/a").exists());
+}
+
+/// The files of a folder and its sub folders count together, a name a sub
+/// folder may have that is a file counting as one.
+#[test]
+fn sub_folders_share_the_folder_s_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    assert_eq!(uploads.kept_list("full", None).unwrap(), []);
+    let top = dir.path().join("full");
+    std::fs::create_dir(top.join("a")).unwrap();
+    for n in 0..MAX_FILES - 1 {
+        std::fs::write(top.join(format!("a/f{n}.log")), b"").unwrap();
+    }
+    std::fs::write(top.join("plain"), b"").unwrap();
+    let full = "the folder holds as many files as it may";
+    let refused = uploads
+        .kept_append(("full", "b/new.log"), b"x", false)
+        .unwrap_err();
+    assert_eq!(refused.to_string(), full);
+    assert!(!top.join("b").exists());
+    let refused = uploads
+        .kept_append(("full", "a/new.log"), b"x", false)
+        .unwrap_err();
+    assert_eq!(refused.to_string(), full);
+    let refused = uploads.kept_new(("full", "new.log"), b"x").unwrap_err();
+    assert_eq!(refused.to_string(), full);
+    // A file there is still written to.
+    let there = uploads.kept_append(("full", "a/f0.log"), b"x", false);
+    assert_eq!(there.unwrap(), 1);
+    let there = uploads.kept_append(("full", "plain"), b"x", false);
+    assert_eq!(there.unwrap(), 1);
+    // One file fewer, one more is kept in a new sub folder.
+    assert!(uploads.kept_remove(("full", "plain")).unwrap());
+    let kept = uploads.kept_append(("full", "b/new.log"), b"x", false);
+    assert_eq!(kept.unwrap(), 1);
+}
+
+/// A folder holds 512 sub folders: a new one is refused past them, one
+/// there still takes a file.
+#[test]
+fn a_folder_holds_512_sub_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    assert_eq!(uploads.kept_list("many", None).unwrap(), []);
+    for n in 0..MAX_SUBS {
+        std::fs::create_dir(dir.path().join(format!("many/s{n}"))).unwrap();
+    }
+    let refused = uploads
+        .kept_append(("many", "new/a.log"), b"x", false)
+        .unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "the folder holds as many folders as it may"
+    );
+    assert!(!dir.path().join("many/new").exists());
+    let kept = uploads.kept_append(("many", "s0/a.log"), b"x", false);
+    assert_eq!(kept.unwrap(), 1);
+}
+
+/// A folder by path, Windows's way, is deleted only when it is empty.
+#[test]
+fn a_folder_by_path_is_deleted_only_when_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = ByPath(dir.path().to_path_buf());
+    std::fs::create_dir(dir.path().join("held")).unwrap();
+    std::fs::write(dir.path().join("held/a.log"), b"").unwrap();
+    std::fs::create_dir(dir.path().join("empty")).unwrap();
+    folder.delete_empty("held");
+    folder.delete_empty("empty");
+    assert!(dir.path().join("held/a.log").exists());
+    assert!(!dir.path().join("empty").exists());
 }
 
 /// With a bucket the files lie on this machine, beside the exports, and
@@ -234,10 +365,10 @@ fn a_bucket_keeps_the_files_on_this_machine() {
         std::fs::read(dir.path().join("wc-logs/a.log")).unwrap(),
         b"abc"
     );
-    assert_eq!(uploads.kept_list("wc-logs").unwrap().len(), 1);
+    assert_eq!(uploads.kept_list("wc-logs", None).unwrap().len(), 1);
     let none = bucketed(None);
     assert!(none.kept_in().is_none());
-    assert!(none.kept_list("wc-logs").is_err());
+    assert!(none.kept_list("wc-logs", None).is_err());
     assert!(none.kept_read(file, (0, 1)).is_err());
     assert!(none.kept_append(file, b"x", false).is_err());
     assert!(none.kept_new(file, b"x").is_err());
@@ -283,7 +414,7 @@ fn a_folder_with_its_index_gets_the_missing_htaccess() {
     let folder = dir.path().join("own");
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join("index.html"), b"mine").unwrap();
-    assert_eq!(uploads.kept_list("own").unwrap(), []);
+    assert_eq!(uploads.kept_list("own", None).unwrap(), []);
     assert_eq!(std::fs::read(folder.join("index.html")).unwrap(), b"mine");
     assert_eq!(
         std::fs::read(folder.join(".htaccess")).unwrap(),

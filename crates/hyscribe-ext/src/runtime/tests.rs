@@ -2017,6 +2017,72 @@ fn deciding_hooks_exclude_sign_in_and_non_deciding_ones() {
     }
 }
 
+/// The filters before an option's update answer for an option the
+/// extension writes; of one it only reads the value stays, and of one it
+/// does not read, a secret among them, it is told nothing. After a failed
+/// start, they are unrun only for an option it would be told of.
+#[test]
+fn a_filter_before_an_update_changes_only_options_it_writes() {
+    let (dir, folder, _) = installed();
+    let filters = "filters = [\"pre_update_option\", \"pre_update_option_ext_title\", ";
+    let sensitive =
+        "sensitive = [\"pre_update_option_blogname\", \"pre_update_option_admin_email\", ";
+    let manifest = String::from_utf8_lossy(MANIFEST)
+        .replacen("filters = [", filters, 1)
+        .replacen("sensitive = [", sensitive, 1);
+    std::fs::write(folder.join(manifest::FILE), manifest).unwrap();
+    let runtime = Runtime::new(dir.path(), &dir.path().join("themes"));
+    approve(&runtime);
+    let site = TestSite::new();
+    let hooks = concat!(
+        "on:answers:pre_update_option,pre_update_option_ext_title,",
+        "pre_update_option_blogname,pre_update_option_admin_email"
+    );
+    site.set_option("ext_hooks", hooks);
+    let active = files(&[FILE]);
+    let on: Arc<dyn Site> = site.clone();
+    let (request, reports) = runtime.request(&active, None, on.clone());
+    assert!(reports.is_empty(), "{reports:?}");
+    let request = request.unwrap();
+    let (answered, new) = (text("answered by the extension"), text("new"));
+    for (option, changed) in [
+        ("ext_title", true),
+        ("blogname", false),
+        ("admin_email", false),
+        ("auth_key", false),
+    ] {
+        let expected = if changed { &answered } else { &new };
+        let rest = [text(option), text("old")];
+        let generic = request.filter("pre_update_option", new.clone(), &rest);
+        assert_eq!(&generic, expected, "{option}");
+        let named = format!("pre_update_option_{option}");
+        let named = request.filter(&named, new.clone(), &[text("old"), text(option)]);
+        assert_eq!(&named, expected, "{option}");
+        assert_eq!(request.unrun("pre_update_option"), 0);
+    }
+
+    site.set_option("ext_hooks", "start:trap");
+    let (failed, _) = runtime.request(&active, None, on);
+    let failed = failed.unwrap();
+    assert_eq!(failed.index("hyscribe-test"), None);
+    let unrun = |hook: &str, rest: &[Value]| {
+        let before = failed.unrun(hook);
+        assert_eq!(failed.filter(hook, text("new"), rest), text("new"));
+        failed.unrun(hook) - before
+    };
+    let generic = |option: &str| unrun("pre_update_option", &[text(option), text("old")]);
+    assert_eq!(generic("blogname"), 1);
+    assert_eq!(generic("admin_email"), 0);
+    let named = |option: &str| {
+        let hook = format!("pre_update_option_{option}");
+        unrun(&hook, &[text("old"), text(option)])
+    };
+    assert_eq!(named("blogname"), 1);
+    assert_eq!(named("admin_email"), 0);
+    // A value that does not name an option is refused as before.
+    assert_eq!(unrun("pre_update_option", &[]), 1);
+}
+
 /// Before a plugin has ever started well, a trap, timeout or memory fault in
 /// `init` refuses the deciding sensitive hooks its manifest was granted,
 /// lasts across requests, keeps sign in open and records visitor faults for

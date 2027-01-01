@@ -1924,7 +1924,9 @@ pub mod files {
             let modified = state.now.unsigned_abs();
             let kept = state.kept.iter();
             let named = kept.filter_map(|(path, bytes)| {
-                let name = path.strip_prefix(&prefix)?;
+                let name = path
+                    .strip_prefix(&prefix)
+                    .filter(|name| !name.contains('/'))?;
                 Some((name.to_string(), bytes.len() as u64, modified))
             });
             named.collect()

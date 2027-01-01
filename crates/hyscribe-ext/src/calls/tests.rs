@@ -16,6 +16,20 @@ fn names_within_wordpress_limits() {
     assert_eq!(named("", "Taxonomy", 32), Err(empty));
 }
 
+/// `to_ping` is a field of `$postarr`, a text as the others; `pinged`, which
+/// only the pings write, is not.
+#[test]
+fn postarr_takes_to_ping_as_text() {
+    let given = json(r#"{"post_title":"A","to_ping":"http://a.test/"}"#).unwrap();
+    assert_eq!(postarr(given.clone(), &[]), Ok(given));
+    let listed = json(r#"{"to_ping":["http://a.test/"]}"#).unwrap();
+    let not_text = SdkError::Invalid("to_ping is a string or a number".into());
+    assert_eq!(postarr(listed, &[]), Err(not_text));
+    let pinged = json(r#"{"pinged":"http://a.test/"}"#).unwrap();
+    let unserved = SdkError::Invalid("pinged is not served".into());
+    assert_eq!(postarr(pinged, &[]), Err(unserved));
+}
+
 #[test]
 fn taxonomy_names_are_lower_case_and_not_cores() {
     assert_eq!(own_name("ext_brand", "Taxonomy", &CORE_TAXONOMIES), Ok(()));

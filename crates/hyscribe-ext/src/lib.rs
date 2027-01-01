@@ -63,7 +63,7 @@ pub use extension::{
 };
 pub use grants::{
     Grants, MAX_PENDING_EVENTS, MAX_PUBLIC_BYTES, MAX_PUBLIC_FILE, MAX_PUBLIC_FILES, PUBLIC_TYPES,
-    ROLE_CEILING, host_pattern, kept_name, portable, relative, reserved,
+    ROLE_CEILING, host_pattern, kept_name, kept_place, kept_sub, portable, relative, reserved,
 };
 /// Whether `args` of a post type or taxonomy hold only slugs a registration
 /// takes (the fuzz target's way to the check).

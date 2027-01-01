@@ -1091,6 +1091,7 @@ dependencies = [
  "crc32fast",
  "hyscribe-auth",
  "hyscribe-config",
+ "hyscribe-image",
  "hyscribe-kses",
  "hyscribe-model",
  "hyscribe-phpser",

@@ -2072,8 +2072,10 @@ pub mod files {
         wit::serve(path, filename, content_type, inline)
     }
 
-    /// The files of a folder the manifest's `[uploads] folders` names, each
-    /// with its size and modification time, by name.
+    /// The files of a folder the manifest's `[uploads] folders` names, or of
+    /// a sub folder of it (`folder/sub`), each with its size and
+    /// modification time, by name. A kept file is `folder/name` or
+    /// `folder/sub/name`.
     pub fn list(folder: &str) -> Result<Vec<(String, u64, u64)>, SdkError> {
         wit::list(folder)
     }

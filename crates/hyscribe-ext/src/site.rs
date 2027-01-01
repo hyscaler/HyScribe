@@ -1127,11 +1127,12 @@ pub enum Unedited {
 }
 
 /// A call of the `files` interface on the files an extension keeps: a
-/// folder of `[uploads] folders` and a name within it.
+/// folder of `[uploads] folders` and where a file lies within it, its name
+/// or `sub/name` one sub folder down.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeptCall {
-    /// The files of a folder.
-    List(String),
+    /// The files of a folder, or of its sub folder.
+    List(String, Option<String>),
     /// The folder, the name, the first byte and the most bytes to read.
     Read(String, String, u64, u32),
     /// The folder, the name, the bytes and whether to start the file over.

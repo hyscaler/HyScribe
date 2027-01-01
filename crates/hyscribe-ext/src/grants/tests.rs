@@ -980,6 +980,7 @@ fn mail_and_its_attachments() {
     for not_own in [
         "uploads/wpcf7_uploads/a1/.htaccess",
         "uploads/wpcf7_uploads/.a1/cv.pdf",
+        "uploads/wpcf7_uploads/a1/b2/cv.pdf",
         "uploads/wpcf7_uploads/index.html",
         "uploads/wpcf7_uploads/a b.pdf",
         "uploads/2026/cv.pdf",
@@ -1934,8 +1935,9 @@ fn comments_are_inserted_as_granted() {
     assert_eq!(listed[0], ("Comment types it inserts", kinds));
 }
 
-/// A file it keeps is `folder/name` of one of its `[uploads] folders`, the
-/// name of letters, digits, dots, underscores and hyphens: never hidden,
+/// A file it keeps is `folder/name` or `folder/sub/name` of one of its
+/// `[uploads] folders`, the name ASCII letters, digits, dots, underscores
+/// and hyphens or a name `sanitize_file_name()` leaves: never hidden,
 /// holding `..`, the folder's `index.html`, or over 128 bytes.
 #[test]
 fn files_are_kept_in_the_folders_granted() {
@@ -1946,12 +1948,46 @@ fn files_are_kept_in_the_folders_granted() {
     for path in [
         "wc-logs/a.log",
         "wc-logs/fatal-errors_2026-12-22.log",
+        "wc-logs/日志.log",
         "a/b/c",
+        "wc-logs/a/b",
+        "wc-logs/2027-01_x/report.csv",
+        "a/b/c/d",
     ] {
         let (folder, name) = grants.kept(path).unwrap();
         assert_eq!(format!("{folder}/{name}"), path);
     }
+    // The longest granted folder that holds the path is its folder.
+    let place = ("a/b".to_string(), "c/d".to_string());
+    assert_eq!(grants.kept("a/b/c/d"), Ok(place));
     let long = format!("wc-logs/{}", "a".repeat(129));
+    let deep = format!("wc-logs/{}/a", "s".repeat(65));
+    for path in [
+        "wc-logs/a/b/c",
+        "wc-logs/.s/a",
+        "wc-logs/s.t/a",
+        "wc-logs/a b/c",
+        "wc-logs//a",
+        "wc-logs/s/",
+        "wc-logs/s/index.html",
+        "wc-logs/INDEX.HTML",
+        "wc-logs/.HTACCESS",
+        "wc-logs/a\u{202e}gol.txt",
+        "wc-logs/a\tb",
+        "wc-logs/a.",
+        "wc-logs/a ",
+        " wc-logs/a",
+        "wc-logs/ a",
+        "wc-logs/CON.txt",
+        "wc-logs/lpt1",
+        "wc-logs/é.log",
+        "wc-logs/a#b",
+        &deep,
+    ] {
+        assert!(grants.kept(path).is_err(), "{path}");
+    }
+    let widest = format!("wc-logs/{}/a", "s".repeat(64));
+    assert!(grants.kept(&widest).is_ok());
     for path in [
         "wc-logs",
         "wc-logs/",
@@ -1961,7 +1997,6 @@ fn files_are_kept_in_the_folders_granted() {
         "wc-logs/a..b",
         "wc-logs/../a",
         "wc-logs/a b",
-        "wc-logs/a/b",
         "other/a",
         "a/a",
         "wc-logs\\a",
@@ -1975,6 +2010,60 @@ fn files_are_kept_in_the_folders_granted() {
     assert!(kept_name(&"a".repeat(128)));
     assert!(!kept_name(&"a".repeat(129)) && !kept_name("") && !kept_name("é"));
     assert!(kept_name("a.b-c_d") && kept_name("index.htm") && !kept_name("index.html"));
+    assert!(kept_name("日志") && !kept_name("a\u{200f}b") && !kept_name("a\u{7f}"));
+    // Plain ASCII names are kept as they always were, even those
+    // `sanitize_file_name()` would mark (`a.min_.css`) or rename (`c` to
+    // `unnamed-file.c`); any other name is one it leaves as it is.
+    assert!(kept_name("a.min.css") && kept_name("a_b.min.css") && kept_name("a-b.min.css"));
+    assert!(kept_name("c") && !kept_name("日.min.css") && kept_name("日.css"));
+    assert!(!kept_name("a b") && !kept_name("a\\b") && !kept_name("a/b"));
+    assert!(kept_sub("a") && kept_sub(&"Z-_9".repeat(16)) && !kept_sub(&"a".repeat(65)));
+    assert!(!kept_sub("") && !kept_sub("a.b") && !kept_sub("日") && !kept_sub("a b"));
+    assert_eq!(kept_place("a.log"), Some((None, "a.log")));
+    assert_eq!(kept_place("s/a.log"), Some((Some("s"), "a.log")));
+    for place in [
+        "",
+        "/a",
+        "s/",
+        "s/t/a",
+        ".s/a",
+        "s/.a",
+        "s t/a",
+        "s/index.html",
+    ] {
+        assert_eq!(kept_place(place), None, "{place}");
+    }
+}
+
+/// A folder listed is one of `[uploads] folders` or a sub folder right
+/// below it, never two down, a hidden one or one it was not granted.
+#[test]
+fn a_folder_of_its_own_is_listed_with_its_sub_folders() {
+    let grants = Grants {
+        upload_folders: set(&["wc-logs", "a/b"]),
+        ..Grants::default()
+    };
+    let folder = |name: &str, sub: Option<&str>| Ok((name.to_string(), sub.map(String::from)));
+    assert_eq!(grants.kept_folder("wc-logs"), folder("wc-logs", None));
+    assert_eq!(grants.kept_folder("a/b"), folder("a/b", None));
+    let dated = folder("wc-logs", Some("2027"));
+    assert_eq!(grants.kept_folder("wc-logs/2027"), dated);
+    assert_eq!(grants.kept_folder("a/b/c"), folder("a/b", Some("c")));
+    for path in [
+        "wc-logs/",
+        "wc-logs/a/b",
+        "wc-logs/.a",
+        "wc-logs/a.b",
+        "wc-logs/..",
+        "a",
+        "a/c",
+        "other",
+        "other/a",
+        "/wc-logs",
+    ] {
+        let why = format!("{path} is not a folder the manifest's [uploads] grants");
+        assert_eq!(grants.kept_folder(path), Err(why), "{path}");
+    }
 }
 
 /// A file it places is one `[uploads] files` names or one right inside one
@@ -2166,7 +2255,9 @@ fn public_files_are_of_the_granted_types_in_the_granted_folders() {
         assert!(on.upload_public(path).is_err(), "{path}");
     }
     assert!(on.upload_public("other/a.css").is_err());
-    assert!(on.upload_public("assets/sub/a.css").is_err());
+    // A file it keeps may lie in a sub folder; one the web reads may not.
+    let sub = "assets/sub/a.css is not a file right inside a folder of [uploads] folders";
+    assert_eq!(on.upload_public("assets/sub/a.css"), Err(sub.to_string()));
     let bad = Grants {
         upload_write: set(&["css", "html"]),
         ..Grants::default()

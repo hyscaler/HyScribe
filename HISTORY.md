@@ -2,13 +2,14 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
-## 2026-12-31: Fixes after v0.2.16
+## 2027-01-01: v0.2.17
 
+- A security release: v0.2.16 with the fixes below
 - Fixed: the front end printed no Site Icon, and `/favicon.ico` always redirected to WordPress's grey logo. Every page's head now prints the four icon tags at `wp_head` priority 99 as `wp_site_icon()` does, for block themes and theme packages alike, sharing one builder with hs-admin and the login screen, and `/favicon.ico` redirects to the 32 pixel icon, or to the grey logo when the site has none, with PHP's headers. The `get_site_icon_url`, `site_icon_meta_tags` and `do_faviconico` hooks are honoured, and an extension may take `wp_site_icon` off `wp_head` at 99. A site without an icon reads nothing more from the database, and a cached page is dropped when the icon changes
 - Fixed: Appearance, Themes printed a Live Preview button with an empty link for a classic theme that is not active, which only reloaded the screen. The button is now left out of the grid, its JSON and both templates wherever its link would be empty
 - Fixed: a message whose `Reply-To` header, or one of whose recipients, is no address was refused whole. That address is now left out and the message sent, as `wp_mail()` does; a contact form whose mail template names a field the form lacks sends its mail again
-- Security: a contributor or an author could learn the title of a post they may not read, and an author or an editor that of a personal data request. The breadcrumbs block also named a draft or private page above a published one to visitors. Titles are now shown, and parents set, only where the reader has the right to that post
-- Security: a large request body could take many times its size in memory before any login was checked, so a visitor could have the service stopped on a machine with little memory. Every release up to v0.2.16 is affected, with or without extensions. A body is now held once and read once, and what is copied out of it is bounded (docs/SECURITY_MODEL.md)
+- Security: a contributor or an author could learn the title of a post they may not read, and an author or an editor that of a personal data request. The breadcrumbs block also named a draft or private page above a published one to visitors. Titles are now shown, and parents set, only where the reader has the right to that post. Reported by Ugur Celik (ucsurf)
+- Security: a large request body could take many times its size in memory before any login was checked, so a visitor could have the service stopped on a machine with little memory. Every release up to v0.2.16 is affected, with or without extensions. A body is now held once and read once, and what is copied out of it is bounded (docs/SECURITY_MODEL.md). Reported by boy00720
 - Comment authors' email and IP addresses are kept from REST comment searches by users who do not moderate comments, and comments such users may not read are kept out of their search totals
 - Drafts, pending, scheduled and trashed posts of others are kept from authors and contributors in REST lists and their totals, and private ones from users who may not read them; the same in the content query ability
 - Password protected posts are kept out of the searches of logged in users who may not edit them, on the front end and in the REST API

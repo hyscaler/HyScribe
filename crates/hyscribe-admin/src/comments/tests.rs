@@ -97,6 +97,63 @@ fn pages_are_php_s() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The list of a post's comments headed as every post's: no title, link or
+/// count of the post.
+fn assert_unnamed(page: &str) {
+    assert!(
+        page.contains("<h1 class=\"wp-heading-inline\">\nComments</h1>"),
+        "{page}"
+    );
+    assert!(!page.contains("comments-view-item-link"), "{page}");
+    assert!(!page.contains("Comments on &#8220;"), "{page}");
+    assert!(!page.contains("<title>Comments ("), "{page}");
+}
+
+/// The list of comments on a post, as `role` of the content variant sees it.
+fn post_comments(role: &'static str, post: &str) -> String {
+    let path = format!("/hs-admin/edit-comments?p={post}");
+    let args = CommentArgs {
+        post: Some(post.into()),
+        clauses: comment_order("", "").unwrap(),
+        ..CommentArgs::default()
+    };
+    let url = format!("{SITE}{path}");
+    let request = crate::tests::request(&url, &path, &crate::tests::BROWSER);
+    match edit_comments(&Role(role), &args, None, &request).unwrap() {
+        Answer::Page(page) => page,
+        _ => panic!("{role} {post}: no page"),
+    }
+}
+
+/// A post is named only to who may read it, and a protected one only to
+/// who may also edit it (docs/COMPATIBILITY.md). In the `cforeign` variant
+/// posts 1, a draft, and 501, protected, are another user's: an author
+/// sees either list headed as every post's, where PHP names, links and
+/// counts the post; an editor and the administrator see them named as PHP
+/// names them.
+#[test]
+fn a_post_is_named_to_its_readers_alone() {
+    assert_unnamed(&post_comments("cforeign:author", "501"));
+    assert_unnamed(&post_comments("cforeign:author", "1"));
+    assert_unnamed(&post_comments("cforeign:contributor", "1"));
+    for (role, post, title) in [
+        ("cforeign:editor", "501", "Locked away"),
+        ("cforeign:administrator", "1", "Hello world!"),
+        ("cforeign:editor", "1", "Hello world!"),
+    ] {
+        let named = post_comments(role, post);
+        assert!(named.contains("Comments on &#8220;<a href="), "{named}");
+        assert!(named.contains(title), "{role} {post}");
+        assert!(named.contains("comments-view-item-link"), "{named}");
+    }
+    // Post 1 has a comment awaiting moderation, counted in the title.
+    let named = post_comments("cforeign:editor", "1");
+    assert!(named.contains("<title>Comments (1) on &#8220;"), "{named}");
+    // The post's own author, as every recorded variant has it, sees it named.
+    let own = post_comments("comments:author", "501");
+    assert!(own.contains("Comments on &#8220;<a href="), "{own}");
+}
+
 /// In the extended view the row actions always show.
 #[test]
 fn the_extended_view_shows_row_actions() {
@@ -389,4 +446,18 @@ fn a_form_sent_back_is_redirected() {
         Some(Answer::Redirect("/hs-admin/edit-comments?s=a".into()))
     );
     assert!(matches!(sent("subscriber"), Some(Answer::Denied(_))));
+}
+
+/// The list limited to a post the user may not read has nothing of it, where
+/// PHP's names it.
+#[test]
+fn an_unreadable_post_is_not_named() {
+    // Post 302 is another user's, pending review.
+    let listed = |role, id| ListedPost::new(&Role(role), id);
+    let hidden = listed("posts:author", 302);
+    assert_eq!((hidden.name, hidden.heading.as_str()), (None, "Comments"));
+    assert!(hidden.view_link.is_empty() && hidden.bar_view.is_none());
+    let named = listed("posts:editor", 302);
+    assert_eq!(named.name.as_deref(), Some("Pending review"));
+    assert!(named.bar_view.is_some());
 }

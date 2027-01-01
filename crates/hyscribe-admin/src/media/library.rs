@@ -24,8 +24,8 @@ use crate::list_table::{
 use crate::menu::{Screen, esc_link, link};
 use crate::page::{HelpTab, Page, Request, admin_page, json, query_strings, table_view, text};
 use crate::posts::{
-    Answer, author_ids, author_lists, comments_bubble, draft_or_post_title, edit_link,
-    hidden_columns, per_page,
+    Answer, PRIVATE_POST, author_ids, author_lists, comments_bubble, draft_or_post_title,
+    edit_link, hidden_columns, per_page,
 };
 
 const GRID: &str = include_str!("grid.html");
@@ -768,7 +768,7 @@ fn column_author(site: &dyn MediaSite, post: &Post) -> String {
 
 /// `column_parent()`: the post the file is attached to, `parent`, with a
 /// link to detach it, or one to attach it.
-fn column_parent(site: &dyn MediaSite, post: &Post, parent: Option<&Post>) -> String {
+pub(super) fn column_parent(site: &dyn MediaSite, post: &Post, parent: Option<&Post>) -> String {
     let can_edit = site.can_post("edit_post", post);
     let Some(parent) = parent else {
         let attach = if can_edit {
@@ -778,7 +778,7 @@ fn column_parent(site: &dyn MediaSite, post: &Post, parent: Option<&Post>) -> St
         };
         return format!("(Unattached)\t\t\t{attach}");
     };
-    let title = draft_or_post_title(parent);
+    let mut title = draft_or_post_title(parent);
     let kind = parent.post_type.as_str();
     let edited = EDITED_TYPES.contains(&kind);
     let mut out = if edited && site.can_post("edit_post", parent) {
@@ -789,7 +789,9 @@ fn column_parent(site: &dyn MediaSite, post: &Post, parent: Option<&Post>) -> St
     } else if (edited || HIDDEN_TYPES.contains(&kind)) && site.can_post("read_post", parent) {
         format!("<strong>{title}</strong>")
     } else {
-        "(Private post)".into()
+        // The link's label below names it too, where PHP's gives the title.
+        title = PRIVATE_POST.into();
+        title.clone()
     };
     if can_edit {
         let url = format!(

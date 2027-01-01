@@ -2,14 +2,47 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2027-01-01: v0.2.17
+
+- A security release: v0.2.16 with the fixes below
+- Fixed: the front end printed no Site Icon, and `/favicon.ico` always redirected to WordPress's grey logo. Every page's head now prints the four icon tags at `wp_head` priority 99 as `wp_site_icon()` does, for block themes and theme packages alike, sharing one builder with hs-admin and the login screen, and `/favicon.ico` redirects to the 32 pixel icon, or to the grey logo when the site has none, with PHP's headers. The `get_site_icon_url`, `site_icon_meta_tags` and `do_faviconico` hooks are honoured, and an extension may take `wp_site_icon` off `wp_head` at 99. A site without an icon reads nothing more from the database, and a cached page is dropped when the icon changes
+- Fixed: Appearance, Themes printed a Live Preview button with an empty link for a classic theme that is not active, which only reloaded the screen. The button is now left out of the grid, its JSON and both templates wherever its link would be empty
+- Fixed: a message whose `Reply-To` header, or one of whose recipients, is no address was refused whole. That address is now left out and the message sent, as `wp_mail()` does; a contact form whose mail template names a field the form lacks sends its mail again
+- Security: a contributor or an author could learn the title of a post they may not read, and an author or an editor that of a personal data request. The breadcrumbs block also named a draft or private page above a published one to visitors. Titles are now shown, and parents set, only where the reader has the right to that post. Reported by Ugur Celik (ucsurf)
+- Security: a large request body could take many times its size in memory before any login was checked, so a visitor could have the service stopped on a machine with little memory. Every release up to v0.2.16 is affected, with or without extensions. A body is now held once and read once, and what is copied out of it is bounded (docs/SECURITY_MODEL.md). Reported by boy00720
+- Comment authors' email and IP addresses are kept from REST comment searches by users who do not moderate comments, and comments such users may not read are kept out of their search totals
+- Drafts, pending, scheduled and trashed posts of others are kept from authors and contributors in REST lists and their totals, and private ones from users who may not read them; the same in the content query ability
+- Password protected posts are kept out of the searches of logged in users who may not edit them, on the front end and in the REST API
+- User logins are kept from REST user searches by users who may not list users
+- A post's password is no longer compared for a user who may not read the post
+- A post a user may not read is no longer named on the comments screen filtered to it
+- Admin comment edits refuse what WordPress 7.2 refuses, and only moderators set a comment's user and IP address
+- Quick Edit, Bulk Edit and the media grid move items to the Trash only for users who may delete them, and refuse internal statuses
+- Each of these is listed among the deliberate differences in docs/COMPATIBILITY.md
+- Fixed: a core option stored with autoload off, no or auto-off (by an import tool, a plugin or SQL) read as empty on the front end, so a static front page showed the latest posts. The statement that loads the autoloaded options now also takes the rows of the options the host reads under a fixed name (`READ_WHEN_OFF`, kept complete by a test) and of the `widget_` and `theme_mods_` options, so a page view sends no further query and no unrelated off row is held in memory. A taxonomy's `_children` option is read by name when not loaded. PHP's pages over such rows are recorded in `reference/pages/golden.sh autoload-off`
+- Fixed: a style an extension registers with no source (`wp_register_style( $handle, false )`, only inline CSS) printed a `<link>` to the package's folder, which answered 404, beside its inline style. It now prints its inline style alone, as PHP does, whether it is enqueued on its own or reached as another style's dependency. A script with no source and a screen of hs-admin already did
+- Fixed: an extension's own admin page answered 501 after an `options.php` save when it is not under Settings, as `settings-updated` was taken only there. A page under any menu is now served with `settings-updated` and any other argument. WordPress prints "Settings saved." itself only under Settings, so a page elsewhere calls `admin::settings-errors( "" )`, which then gives it the saved group's notice: to the extension that registered the group, for the user who saved it, once
+- Fixed: Site Health answered 501, on both tabs, while an installed theme package was active (a classic or block theme, a child theme included). Both tabs open with any theme the site has. The Info tab's Active Theme section lists the package's name, version, author, author website, features and folder, and a child theme's Parent Theme section lists its parent, read from `style.css` as the Themes screen reads them, checked against recordings from WordPress 7.2 for a classic theme, a block theme and a child theme. The Info tab does not list inactive themes, and the Status tab runs HyScribe's own checks, not all of WordPress's
+- The database server now stops each read of a request at `REQUEST_TIME_LIMIT`; writes, exports, upgrades, cron jobs, the installer and the command line keep reading without that limit
+- The read connections follow the requests served at once: twice the CPUs, from 8 to 32, opened as needed, which leaves room under a server's default of 151 for two processes
+- A connection whose client takes nothing of its answer for 60 seconds is closed, and one public address holds at most 128 connections at once; loopback, private addresses and trusted proxies are not counted
+- A lost password request whose mail the reset limits would refuse now writes no key, and a reset key written alone no longer empties the page cache
+- A classic theme's `post_class()` checks the password cookie within the request's 32 passwords
+- The locks of random content lookups are bounded as their pools are, without dropping a pool kept
+- A dotted `_fields` path is read 64 levels deep
+
 ## 2026-12-31: A menu under the mark
 
 - The HyScribe mark in the toolbar, on admin screens and on pages of the site, opens a menu as the WordPress logo does: About HyScribe and Get Involved (for who may read), and links to the site, the documentation and the issue tracker. The mark still links to the Dashboard ([ADR 0008](docs/adr/0008-hs-admin-emulates-wp-admin.md), amendment of 2026-12-31)
 
 ## 2026-12-31: Fixes after v0.2.15
 
-- Front pages now show the Site Icon, including changes in a Customizer preview. The favicon redirect uses the filtered icon URL. The Themes grid and details dialog omit Live Preview when a theme has no preview link
+- In a Customizer preview the front pages show the previewed Site Icon, and the favicon redirect uses the filtered icon URL
 - Export Personal Data and Erase Personal Data now accept requests by username or email address, send or resend confirmation links, and mark requests complete or delete them individually or in bulk
+
+## 2026-12-31: v0.2.16
+
+- v0.2.15 with the two fixes below and nothing else
 - Fixed: saving the Menus screen under an installed theme answered 500 and wrote nothing, since v0.2.14. The theme's name was read in a way the save does not allow. Every action of the screen is now tested under an installed theme
 - Fixed: a view of the Plugins screen deactivated each active plugin no installed extension stands in for, so PHP WordPress ran without it after a switch back. WordPress deactivates a plugin only when its file is gone, which HyScribe cannot see, so such a plugin now stays active and the screen names it as one HyScribe does not run. A path that climbs out of the plugins folder is still deactivated, as in WordPress
 - Fixed: an extension's callbacks on `get_the_guid`, `the_title`, `rest_prepare_{$post_type}` and the excerpt hooks could not ask which post the REST API was preparing, nor in a feed item, a revision or the content abilities. Each now finds its post as `get_the_ID()` answers, as in PHP, the post it replaced put back afterwards, recorded from PHP 7.2 for posts, pages, media and the feeds

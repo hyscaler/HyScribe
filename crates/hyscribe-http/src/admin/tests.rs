@@ -4323,6 +4323,90 @@ fn unviewed(php: &str) -> String {
     php.replacen(view, "</span>", 1)
 }
 
+/// A save's notice belongs to the user who saved and the extension that
+/// registered its group, and to no other extension's page.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_save_s_notice_belongs_to_the_extension_of_its_group() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    hyscribe_testkit::writes::run_sql(&db, TEST_PLUGIN_ACTIVE.to_string())
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = logged_in(&db.name, dir.path()).await;
+    let site = with_test_extension(site, dir.path());
+    let request = &site.running.as_ref().unwrap().request;
+    let group = b"hyscribe_test".to_vec();
+    let owners = request.group_owners(&group);
+    assert!(!owners.is_empty());
+    let place = request.index(&owners[0]).unwrap();
+    let saved = |group: &[u8], owners: Vec<String>| SettingsReturn {
+        user: 1,
+        until: 0,
+        group: group.to_vec(),
+        owners,
+        errors: Vec::new(),
+    };
+    assert!(saved(&group, owners.clone()).owns(1, request, place));
+    assert!(!saved(&group, owners.clone()).owns(2, request, place));
+    assert!(!saved(&group, owners.clone()).owns(1, request, place + 1));
+    assert!(!saved(&group, vec!["other".into()]).owns(1, request, place));
+    assert!(!saved(b"hyscribe_other", owners).owns(1, request, place));
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+}
+
+/// Site Health reads an installed theme's files from the themes folder of
+/// the running extensions, and none where the site runs no extensions or
+/// the folder is not there.
+#[tokio::test(flavor = "multi_thread")]
+async fn site_health_finds_an_installed_theme_in_the_themes_folder() {
+    use hyscribe_admin::site_health::HealthSite;
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    hyscribe_testkit::writes::run_sql(&db, TEST_PLUGIN_ACTIVE.to_string())
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let (bare, _) = logged_in(&db.name, other.path()).await;
+    let (site, _) = logged_in(&db.name, dir.path()).await;
+    let site = with_test_extension(site, dir.path());
+    let themes = dir.path().join("plugins");
+    std::fs::create_dir(themes.join("a-theme")).unwrap();
+    std::fs::write(themes.join("a-file"), "x").unwrap();
+    let handle = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let reads = LoginReads::new(&site, handle.clone(), now());
+        let admin = Admin::new(&reads, &site, hyscribe_model::User::default());
+        let folder = themes.join("a-theme").display().to_string();
+        assert_eq!(admin.theme_folder("a-theme"), Some(folder));
+        assert_eq!(admin.theme_folder("a-file"), None);
+        assert_eq!(admin.theme_folder("missing"), None);
+        let reads = LoginReads::new(&bare, handle, now());
+        let admin = Admin::new(&reads, &bare, hyscribe_model::User::default());
+        assert_eq!(admin.theme_folder("a-theme"), None);
+    })
+    .await
+    .unwrap();
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+}
+
 #[test]
 fn a_replaced_transient_is_not_the_saved_group_s_notice() {
     let saved = SettingsReturn {
@@ -4728,6 +4812,53 @@ async fn export_download_needs_the_shared_site() {
     .await
     .unwrap();
     assert!(!given);
+}
+
+/// A site whose reads have the request's time limit, as the server runs
+/// one, still gives the whole file: its headers, and the channel's end
+/// after the items.
+#[tokio::test(flavor = "multi_thread")]
+async fn export_download_from_a_site_with_a_time_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let limit = std::time::Duration::from_secs(30);
+    let config = hyscribe_testkit::fixture_database();
+    let db = hyscribe_db::Db::connect_timed(&config, limit, 2)
+        .await
+        .unwrap();
+    let url = Some("http://127.0.0.1:8081".to_string());
+    let site = Site::load(db, url.clone(), url).await.unwrap();
+    assert_eq!(site.db.time_limit(), Some(limit));
+    let site = site.with_install(oracle_install());
+    let sessions = hyscribe_auth::sessions::Sessions::new(dir.path());
+    let site = Arc::new(salted(site).with_sessions(sessions));
+    let login = axum::http::Request::builder()
+        .method("POST")
+        .uri("/hs-login")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from("log=admin&pwd=reference-only-password"))
+        .unwrap();
+    let response = router(Arc::clone(&site)).oneshot(login).await.unwrap();
+    let cookies: Vec<String> = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|c| c.to_str().unwrap().split(';').next().unwrap().to_string())
+        .collect();
+    let cookies = cookies.join("; ");
+    let path = "/hs-admin/export?download=true&content=pages";
+    let response = get(&site, path, "127.0.0.1:8081", &cookies).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let name = response.headers()[header::CONTENT_DISPOSITION]
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(name.starts_with("attachment; filename="), "{name}");
+    let file = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(file.starts_with(b"<?xml"));
+    assert!(file.trim_ascii_end().ends_with(b"</rss>"));
+    assert!(export_ids(&file).contains('2'), "the sample page");
 }
 
 /// The meta of terms and comments is in the file as stored, and a site

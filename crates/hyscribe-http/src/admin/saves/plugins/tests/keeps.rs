@@ -310,3 +310,22 @@ async fn a_visitor_keeps_no_html_script_or_svg() {
     }
     assert!(files_below(&dir.path().join("uploads")).is_empty());
 }
+
+/// A route that takes no upload sees the type a form with a file was sent as.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_route_sees_the_type_of_a_form_with_a_file() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _, _plugins, _, _) = active(dir.path(), MANIFEST).await;
+    let request = Request::builder()
+        .method("POST")
+        .uri("/?rest_route=/ext-batch/v1/plain")
+        .header(header::HOST, "127.0.0.1:8081")
+        .header(header::CONTENT_TYPE, KIND)
+        .extension(crate::Peer(std::net::Ipv4Addr::LOCALHOST.into()));
+    let body = form(&[("a", "a.txt", "text/plain", b"x")]);
+    let request = request.body(axum::body::Body::from(body)).unwrap();
+    let response = crate::live(site).oneshot(request).await.unwrap();
+    let answer = page_of(response).await;
+    assert!(answer.contains(r"multipart\/form-data"), "{answer}");
+}

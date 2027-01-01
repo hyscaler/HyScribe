@@ -112,6 +112,7 @@ impl Classic {
         renderer.nav_printed = self.printed.clone();
         renderer.elements_id = self.elements_id;
         renderer.duotone = self.duotone.clone();
+        renderer.context.cookie_checks = std::sync::Arc::clone(&self.cookie_checks);
     }
 
     /// `get_avatar( $id_or_email, $size, $default, $alt, $args )` of a user

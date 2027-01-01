@@ -897,3 +897,32 @@ fn a_type_has_the_taxonomies_registered_for_it() {
     assert_eq!(names(&POST), ["category", "post_tag", "ext_topic"]);
     assert_eq!(names(&PAGE), ["ext_shelf"]);
 }
+
+/// The list names a post's parent to those who may read it only, where PHP
+/// names it to all.
+#[test]
+fn an_unreadable_parent_is_not_named() {
+    // Post 302 is another user's, pending review.
+    let child = Post {
+        id: 77,
+        parent: 302,
+        ..hello()
+    };
+    let columns = columns(&POST, "", false);
+    let shown = |role, level| {
+        let kinds = (&columns[..], &[][..]);
+        row(&Role(role), (&POST, &child), kinds, "", false, level)
+    };
+    for level in [Level::Tree(0), Level::Flat(0)] {
+        let hidden = shown("posts:author", level);
+        assert!(hidden.contains("Child of (Private post)"), "{hidden}");
+        assert!(!hidden.contains("Pending review"), "{hidden}");
+        let named = shown("posts:editor", level);
+        assert!(named.contains("Child of Pending review"), "{named}");
+    }
+    let parents = shown("posts:author", Level::Tree(0));
+    assert!(
+        parents.contains("| Parent Page: (Private post)"),
+        "{parents}"
+    );
+}

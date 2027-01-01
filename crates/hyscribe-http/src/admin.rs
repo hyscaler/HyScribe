@@ -2865,7 +2865,9 @@ fn export_download(admin: &Admin, query: &str) -> Option<Response> {
         },
         Some(other) => export::Args::of(other),
     };
-    let site = admin.shared.clone()?;
+    // The file is read after the request ends, as fast as the client takes
+    // it, so its reads go without the request's time limit.
+    let site = Arc::new(admin.shared.as_ref()?.with_long_reads());
     let handle = Handle::current();
     let locale = admin.reads.locale(admin.user.id);
     let registered = site

@@ -18,11 +18,11 @@ use super::tags::image_size;
 use super::{Classic, Scope, Unserved};
 use crate::attachment::{attachment_is_image, image_src, metadata, post_status, post_thumbnail_id};
 use crate::content::{get_the_content, password_form, wp_link_pages};
-use crate::core_blocks::{adjacent_post, adjacent_post_link, taxonomy_exists};
+use crate::core_blocks::{adjacent_post, adjacent_post_link, cookie_required, taxonomy_exists};
 use crate::discussion::pings_open;
 use crate::formatting::{contains, explode};
 use crate::permalinks::permalink;
-use crate::post::{post_class, the_title, wp_post_fields};
+use crate::post::{post_class_asking, the_title, wp_post_fields};
 use crate::site::Site;
 
 /// The date tags, which differ in the stamp and the default format.
@@ -715,7 +715,10 @@ impl Classic {
     pub(super) fn classes(&self, scope: &Scope<'_>, post: &Post, first: Option<&Value>) -> Vec<u8> {
         let given = super::given_classes(first).join(&b' ');
         let given = String::from_utf8_lossy(&given);
-        let classes = post_class(scope.site, Some(scope.request), &given, post);
+        // The password checked within the request's cap.
+        let cookie = cookie_required(&self.cookie_checks, scope.request, &post.password);
+        let required = crate::post::password_required(post, cookie, None);
+        let classes = post_class_asking(scope.site, Some(scope.request), &given, post, required);
         // Only a theme that supports thumbnails marks a post with one.
         let marked = given.split_whitespace().any(|c| c == "has-post-thumbnail");
         if (scope.supports)("post-thumbnails") || marked {

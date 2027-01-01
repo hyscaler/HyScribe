@@ -514,6 +514,18 @@ fn open_status(params: &Params, name: &str) -> Option<String> {
     given.map(|status| String::from_utf8_lossy(&status.to_php_string()).into_owned())
 }
 
+/// Refuses a `post` that moves an attachment from its `current` parent to a
+/// post the user may not edit. PHP checks it when the attachment is made only.
+fn may_attach(context: &Context, params: &Params, current: u64) -> Result<(), RestError> {
+    let post = params.get("post").map_or(0, Value::to_int);
+    let post = u64::try_from(post).unwrap_or_default();
+    if post == 0 || post == current || context.can_for("edit_post", post) {
+        return Ok(());
+    }
+    let message = "Sorry, you are not allowed to attach files to this post.";
+    Err(context.forbidden("rest_cannot_edit", message))
+}
+
 /// An attachment's `post`, its parent: neither a revision nor an attachment.
 fn checked_parent(context: &Context, params: &Params) -> Result<u64, RestError> {
     let post = params
@@ -563,6 +575,7 @@ fn plan_edit(context: &Context, params: &Params) -> Result<Plan, RestError> {
             400,
         ));
     }
+    may_attach(context, params, post.parent)?;
     let modifiers = match params.get("modifiers") {
         // The `modifiers` param takes precedence over the older format.
         Some(given) => {
@@ -847,7 +860,9 @@ pub(crate) fn planned_save(
         None => None,
     };
     let id = existing.as_ref().map_or(0, |post| post.id);
+    let current_parent = existing.as_ref().map_or(0, |post| post.parent);
     if kind == Kind::Attachment {
+        may_attach(context, params, current_parent)?;
         checked_parent(context, params)?;
     }
     let given = |name| match field(kind, name) {
@@ -895,9 +910,13 @@ pub(crate) fn planned_save(
     }
     let parent = params.get("parent").filter(|_| field(kind, "parent"));
     if let Some(parent) = parent.map(Value::to_int) {
-        let found = u64::try_from(parent)
-            .ok()
-            .filter(|&parent| parent == 0 || context.site.post(parent).is_some());
+        let found = u64::try_from(parent).ok().filter(|&parent| {
+            // A new parent the user may not read is answered as a missing one.
+            let kept = parent == current_parent;
+            parent == 0
+                || context.site.post(parent).is_some()
+                    && (kept || context.can_for("read_post", parent))
+        });
         let message = "Invalid post parent ID.";
         save.parent = Some(found.ok_or_else(|| invalid("rest_post_invalid_id", message))?);
     }

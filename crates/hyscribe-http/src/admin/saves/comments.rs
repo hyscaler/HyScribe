@@ -494,7 +494,7 @@ pub(super) fn edited<'a>(
             referred => referred.filter(|r| !r.is_empty()).map(Value::to_php_string),
         };
         if let Err(message) = edit::edit_comment(write, asked, site, None).await? {
-            return Err(Stop::Died(Answer::Died(message)));
+            return Err(Stop::Died(edit_refused(message)));
         }
         let id = asked.post("comment_ID").map_or(0, absint);
         let post = asked.post("comment_post_ID").map_or(0, absint);
@@ -502,6 +502,15 @@ pub(super) fn edited<'a>(
         let back = referred.unwrap_or_else(|| list.into_bytes());
         Ok(Answer::Redirect(format!("{}#comment-{id}", text(&back))))
     })
+}
+
+/// `edit_comment()`'s refusal as the edit screen dies with it: a
+/// reaction's with a 403, a `WP_Error`'s with `wp_die()`'s default 500.
+pub(super) fn edit_refused(message: &'static str) -> Answer {
+    match message {
+        edit::REACTION => Answer::Denied(message),
+        _ => Answer::Died(message),
+    }
 }
 
 /// A comment's row sent once committed, as `WP_Ajax_Response` adds it.

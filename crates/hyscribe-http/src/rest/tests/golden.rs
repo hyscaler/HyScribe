@@ -285,6 +285,11 @@ async fn replay(
                 continue;
             }
             assert_eq!(served.status, case.status, "{what}");
+            // A deliberate difference: a low role is shown less than PHP
+            // shows it (`RestCase::kept_private`), so only the status is PHP's.
+            if case.kept_private() {
+                continue;
+            }
             let mut php = case.headers.clone();
             php.sort();
             assert_eq!(rest_headers(&served.headers), php, "{what}");

@@ -262,3 +262,28 @@ fn trails_stop_where_parents_do() {
         );
     }
 }
+
+/// An ancestor the visitor may not read is left out of the trail, unless it
+/// was published before it was trashed.
+#[test]
+fn unreadable_ancestors_are_left_out() {
+    let page = |id, parent, status: &str| Post {
+        id,
+        parent,
+        title: format!("P{id}").into_bytes(),
+        post_type: "page".into(),
+        status: status.into(),
+        ..Post::default()
+    };
+    let posts = vec![
+        page(1, 2, "publish"),
+        page(2, 3, "draft"),
+        page(3, 0, "publish"),
+    ];
+    let html = render(&hand_made(posts, vec![]), &Request::default(), Some(1));
+    assert!(html.contains("P1") && html.contains("P3"), "{html}");
+    assert!(!html.contains("P2") && !html.contains("no title"), "{html}");
+    let posts = vec![page(1, 2, "publish"), page(2, 0, "trash")];
+    let html = render(&hand_made(posts, vec![]), &Request::default(), Some(1));
+    assert!(html.contains("P2"), "{html}");
+}

@@ -335,6 +335,7 @@ impl Accounts {
             Ok((pool, killer)) => {
                 let prefix = self.config.prefix.clone();
                 let db = Db {
+                    long: pool.clone(),
                     pool,
                     prefix,
                     charset: self.config.charset.clone(),
@@ -346,6 +347,7 @@ impl Accounts {
                     // Of its pool of two, none.
                     holds: Arc::new(tokio::sync::Semaphore::new(0)),
                     limits: None,
+                    time_limit: None,
                 };
                 self.pools().insert(id.to_string(), db);
                 Ok(())

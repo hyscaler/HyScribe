@@ -833,6 +833,41 @@ async fn saves_stop_as_php_stops() {
     assert_eq!(answer, Ok(Ajax::Text("1".into())));
 }
 
+/// The capabilities of user 1 set to editing others' published posts alone,
+/// without deleting them.
+const EDITS_ONLY: &str = "UPDATE wp_usermeta SET meta_value = \
+    'a:3:{s:10:\"edit_posts\";b:1;s:17:\"edit_others_posts\";b:1;s:20:\"edit_published_posts\";b:1;}' \
+    WHERE user_id = 1 AND meta_key = 'wp_capabilities'";
+
+/// With `MEDIA_TRASH`, a deliberate difference (docs/COMPATIBILITY.md):
+/// the grid's Trash needs `delete_post`, and no internal status is given
+/// but an attachment's own `inherit`; an administrator trashes as
+/// WordPress does.
+#[tokio::test]
+async fn grid_statuses_need_their_capabilities() {
+    let _turn = turn().await;
+    let constants = Constants {
+        media_trash: true,
+        ..Constants::default()
+    };
+    let site = Unread(constants, false, None, None);
+    let save = async |sql: &[&str], status: &str| {
+        let body = format!("action=save-attachment&id=801&changes[status]={status}");
+        tried_ajax(&site, sql, b"save-attachment", &body).await
+    };
+    let refused = Ok(Ajax::Json("{\"success\":false}".into()));
+    let saved = Ok(Ajax::Json("{\"success\":true}".into()));
+    assert_eq!(save(&[EDITS_ONLY], "trash").await, refused);
+    for status in ["auto-draft", "request-pending", "request-completed"] {
+        assert_eq!(save(&[], status).await, refused, "{status}");
+    }
+    for status in ["TRASH", "tr%C3%A1sh", "Auto-Draft"] {
+        assert_eq!(save(&[EDITS_ONLY], status).await, refused, "{status}");
+    }
+    assert_eq!(save(&[], "trash").await, saved);
+    assert_eq!(save(&[EDITS_ONLY], "inherit").await, saved);
+}
+
 /// `upload.php`'s bulk actions PHP dies on, or has nothing to do for.
 #[tokio::test]
 async fn bulk_actions_die_as_php_dies() {

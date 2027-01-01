@@ -95,7 +95,8 @@ impl Relay {
 }
 
 /// `message` as the library builds it, from `out`'s checked fields, its
-/// ID at `domain`; none when the library refuses an address.
+/// ID at `domain`; none when it has no recipient or the library refuses the
+/// sender's address. One it refuses among the others is left out.
 pub(crate) fn message(out: &Outgoing, id: &str) -> Option<Message> {
     let from: Address = out.from.parse().ok()?;
     let name = Some(out.from_name.clone()).filter(|name| !name.is_empty());
@@ -103,11 +104,11 @@ pub(crate) fn message(out: &Outgoing, id: &str) -> Option<Message> {
         .from(Mailbox::new(name, from))
         .subject(out.subject.clone())
         .message_id(Some(id.to_string()));
-    for to in &out.to {
-        builder = builder.to(mailbox(to)?);
+    for to in out.to.iter().filter_map(mailbox) {
+        builder = builder.to(to);
     }
-    for reply_to in &out.reply_to {
-        builder = builder.reply_to(mailbox(reply_to)?);
+    for reply_to in out.reply_to.iter().filter_map(mailbox) {
+        builder = builder.reply_to(reply_to);
     }
     if let Some(unsubscribe) = &out.unsubscribe {
         let list = HeaderName::new_from_ascii_str("List-Unsubscribe");
@@ -155,7 +156,7 @@ pub(crate) fn message(out: &Outgoing, id: &str) -> Option<Message> {
 }
 
 /// `recipient` through the library's address parser.
-fn mailbox(recipient: &Recipient) -> Option<Mailbox> {
+pub(crate) fn mailbox(recipient: &Recipient) -> Option<Mailbox> {
     let address: Address = recipient.address.parse().ok()?;
     let name = Some(recipient.name.clone()).filter(|name| !name.is_empty());
     Some(Mailbox::new(name, address))

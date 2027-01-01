@@ -7,7 +7,7 @@
 use crate::value::{Key, Value};
 
 /// `max_input_vars`: pairs past this many are dropped.
-const MAX_INPUT_VARS: usize = 1000;
+pub const MAX_INPUT_VARS: usize = 1000;
 
 /// `max_input_nesting_level`: a name with more `[...]` groups is dropped.
 const MAX_NESTING: usize = 64;
@@ -16,6 +16,16 @@ const MAX_NESTING: usize = 64;
 /// `php_default_treat_data()` and `php_register_variable_ex()` build them.
 pub fn parse_str(query: &[u8]) -> Value {
     Value::Array(parse_pairs(query))
+}
+
+/// `php_register_variable_ex()` of each pair in turn: what `parse_str()`
+/// makes of them percent-encoded, without its limit on their number.
+pub fn register_pairs<N: AsRef<[u8]>>(pairs: impl IntoIterator<Item = (N, Vec<u8>)>) -> Value {
+    let mut result = Vec::new();
+    for (name, value) in pairs {
+        register(&mut result, name.as_ref(), value);
+    }
+    Value::Array(result)
 }
 
 fn parse_pairs(query: &[u8]) -> Vec<(Key, Value)> {
@@ -115,7 +125,8 @@ fn insert(
         Some((next, rest)) => {
             let mut inner = match old {
                 Value::Array(inner) => inner,
-                _ => Vec::new(),
+                // Most levels of a deep name hold one entry.
+                _ => Vec::with_capacity(1),
             };
             insert(&mut inner, next.as_deref(), rest, value);
             Value::Array(inner)

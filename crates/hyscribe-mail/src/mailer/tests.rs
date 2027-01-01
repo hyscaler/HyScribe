@@ -724,16 +724,16 @@ async fn header_injection_is_refused() {
             "a line break in the headers",
         ),
         (
-            b"a@example.test, not an address",
+            b"not an address, nor this",
             b"Hi",
             b"",
-            "an address the parser refuses",
+            "no address the parser takes",
         ),
         (
             b"\xff@example.test",
             b"Hi",
             b"",
-            "an address that is not UTF-8",
+            "no address the parser takes",
         ),
     ];
     for (to, subject, headers, why) in cases {
@@ -747,12 +747,6 @@ async fn header_injection_is_refused() {
             &format!("wp_mail_failed refused: {why}")
         );
     }
-    let bad_reply_to = mail(b"a@example.test", b"Hi", b"Reply-To: \xff\n");
-    assert!(!mailer.wp_mail(bad_reply_to, "test", true).await);
-    let no_reply_to = mail(b"a@example.test", b"Hi", b"Reply-To: not an address\n");
-    assert!(!mailer.wp_mail(no_reply_to, "test", true).await);
-    let why = "wp_mail_failed refused: an address the parser refuses";
-    assert_eq!(hooks.calls().last().unwrap(), why);
     let no_recipient = mail(b"", b"Hi", b"");
     assert!(!mailer.wp_mail(no_recipient, "test", true).await);
     assert_eq!(told.lock().unwrap().data, [] as [String; 0]);
@@ -1056,16 +1050,45 @@ async fn password_resets_are_limited() {
         mailer.retrieve_password(mail(b"a@example.test", b"Hi", b""), account, Some(address))
     };
     for _ in 0..3 {
+        // Asking whether a mail would be refused counts nothing.
+        assert!(!mailer.reset_refused(1, Some(address)));
+        assert!(!mailer.reset_refused(1, Some(address)));
         assert!(reset(1).await);
     }
+    assert!(mailer.reset_refused(1, None));
     assert!(!reset(1).await);
     for account in 2..9 {
         assert!(reset(account).await);
     }
+    assert!(mailer.reset_refused(9, Some(address)));
+    assert!(!mailer.reset_refused(9, None));
     assert!(!reset(9).await);
     let elsewhere = mailer.retrieve_password(mail(b"a@example.test", b"Hi", b""), 9, None);
     assert!(elsewhere.await);
     assert_eq!(hooks.sent.lock().unwrap().len(), 11);
+}
+
+/// A check counts nothing, and refuses what a mail would be refused.
+#[test]
+fn a_reset_check_counts_nothing() {
+    let mut resets = Resets::default();
+    let now = Instant::now();
+    let address: IpAddr = "192.0.2.1".parse().unwrap();
+    for account in 0..10 {
+        assert_eq!(resets.check(account, Some(address), now), Ok(()));
+        assert_eq!(resets.check(account, Some(address), now), Ok(()));
+        let sent = resets.addresses.get(&address).map_or(0, Vec::len);
+        assert_eq!(
+            (resets.accounts.len(), sent),
+            (account as usize, account as usize)
+        );
+        assert_eq!(resets.allow(account, Some(address), now), Ok(()));
+    }
+    let limit = "the client address's limit of 10 password resets an hour";
+    assert_eq!(resets.check(10, Some(address), now), Err(limit));
+    assert_eq!(resets.check(10, None, now), Ok(()));
+    assert_eq!(resets.addresses.get(&address).map(Vec::len), Some(10));
+    assert_eq!(resets.accounts.len(), 10);
 }
 
 #[test]
@@ -1390,4 +1413,27 @@ async fn the_hooks_run_in_place_or_off_the_workers() {
     });
     assert_eq!(single.join().unwrap(), 8);
     assert_eq!(super::blocking(|| 9), 9);
+}
+
+/// A `Reply-To` or recipient that is no address is left out and the message
+/// sent, as `wp_mail()` goes on past what PHPMailer refuses.
+#[tokio::test]
+async fn an_address_that_is_none_is_left_out() {
+    let (port, told) = sink(Sink::Plain, "250 ok\r\n").await;
+    let mailer = mailer(&plain(port), Arc::new(Recorder::default()));
+    let headers: [&[u8]; 3] = [
+        b"Reply-To: [your-email]\n",
+        b"Reply-To: \xff\n",
+        b"Reply-To: not an address, r@example.test\n",
+    ];
+    for headers in headers {
+        let message = mail(b"not an address, a@example.test, \xff", b"Hi", headers);
+        assert!(mailer.wp_mail(message, "test", true).await);
+    }
+    let told = told.lock().unwrap();
+    let replies: Vec<_> = told.data.iter().map(|d| header(d, "Reply-To")).collect();
+    assert_eq!(replies, [None, None, Some("r@example.test".into())]);
+    for data in &told.data {
+        assert_eq!(header(data, "To").unwrap(), "a@example.test");
+    }
 }

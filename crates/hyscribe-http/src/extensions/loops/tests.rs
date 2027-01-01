@@ -85,6 +85,7 @@ fn statuses_never_widen_what_is_seen() {
         user: 3,
         read: true,
         read_private: vec!["product".into()],
+        edit_others: Vec::new(),
         toolbar: false,
     };
     let own = of(r#"{"post_type":"post","post_status":"private"}"#, &user).unwrap();

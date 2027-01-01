@@ -493,7 +493,6 @@ async fn a_failed_read_is_the_database_error_page() {
     let writer = Writer::open(&fixture_database(), Mode::Primary).await;
     let dir = tempfile::tempdir().unwrap();
     let site = Arc::new(Site {
-        settings_return: Arc::default(),
         db,
         options: Arc::default(),
         home: String::new(),
@@ -508,6 +507,7 @@ async fn a_failed_read_is_the_database_error_page() {
         compiled: Arc::default(),
         salts: Vec::new(),
         salt_warning: Arc::default(),
+        settings_return: Arc::default(),
         sessions: Some(Arc::new(hyscribe_auth::sessions::Sessions::new(dir.path()))),
         writer: writer.unwrap().map(Arc::new),
         accounts: None,

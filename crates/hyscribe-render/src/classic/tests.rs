@@ -1315,6 +1315,68 @@ fn post_class_is_escaped_after_its_filter() {
     assert_eq!(printed.matches('"').count(), 2, "{printed}");
 }
 
+/// `post_class()` checks the password cookie within the request's cap, which
+/// the page's renderers share: past [`hyscribe_auth::postpass::MAX_CHECKS`]
+/// passwords, even the one the cookie holds asks for itself.
+#[test]
+fn post_class_checks_passwords_within_the_request_s_cap() {
+    let max = hyscribe_auth::postpass::MAX_CHECKS;
+    let locked = |id: usize, password: &str| Post {
+        password: password.into(),
+        ..post(id as u64 + 1, "post")
+    };
+    let mut posts: Vec<Post> = (0..max).map(|id| locked(id, &format!("pw{id}"))).collect();
+    posts.push(locked(max, "open"));
+    let classes = |posts: Vec<Post>| {
+        let request = Request {
+            posts,
+            postpass: Some(hyscribe_auth::postpass::hash_post_password_with(
+                b"open", [7; 6],
+            )),
+            ..Request::default()
+        };
+        let theme = crate::theme::load("twentytwentyfive", None);
+        let site = Fixture::default();
+        let scope = Scope {
+            theme: &theme,
+            site: &site,
+            request: &request,
+            supports: &|_| true,
+            menus: &[],
+            sidebars: &[],
+            global: None,
+            has_template: &|_| false,
+            custom_background: &|| Ok(false),
+            header: &|| None,
+            default_headers: &[],
+            mods: &|_, default| Ok(default),
+        };
+        let mut page = classic();
+        let mut asked = Vec::new();
+        while page.have_posts(&request) {
+            page.the_post();
+            let printed = page.print(&scope, ("post_class", &[])).unwrap();
+            asked.push(
+                String::from_utf8(printed)
+                    .unwrap()
+                    .contains("post-password-required"),
+            );
+            let renderer = page.renderer(&scope, &request.posts[0]);
+            assert!(std::sync::Arc::ptr_eq(
+                &renderer.context.cookie_checks,
+                &page.cookie_checks
+            ));
+        }
+        asked
+    };
+    assert_eq!(classes(posts.clone()), vec![true; max + 1]);
+    // The cookie's own password opens its post while under the cap.
+    posts.rotate_right(1);
+    let mut opened = vec![true; max + 1];
+    opened[0] = false;
+    assert_eq!(classes(posts), opened);
+}
+
 /// The core blocks' styles the content enqueued are kept once and in order;
 /// a theme's handle, and the other blocks', are not a classic page's.
 #[test]

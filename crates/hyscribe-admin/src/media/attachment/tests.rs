@@ -337,3 +337,16 @@ fn the_reordering_checkbox_follows_the_option() {
     let short = screen_options("", 2, "n", (true, false));
     assert!(short.contains("id=\"editor-expand-toggle\" />"));
 }
+
+/// The attachment's link holds the slug of a private parent for those who
+/// may read it only.
+#[test]
+fn a_private_parents_slug_is_its_readers() {
+    let parent = content::posts()
+        .into_iter()
+        .find(|post| post.id == 804)
+        .unwrap();
+    let link = |role| parent_link(&Role(role), &parent).unwrap_or_default();
+    assert!(link("j9pretty:administrator").contains("secret-plans"));
+    assert!(!link("j9pretty:author").contains("secret-plans"));
+}

@@ -396,9 +396,8 @@ fn parent_link(site: &dyn AttachmentSite, parent: &Post) -> Option<String> {
     if parent.post_type == "page" && on_front(site, parent.id) {
         return None;
     }
-    // A private parent of a shown attachment, which the user may read, has
-    // the link it would have published.
-    if parent.status == "private" {
+    // A private parent the user may read has the link it would have published.
+    if parent.status == "private" && site.can_post("read_post", parent) {
         let published = Post {
             status: "publish".into(),
             ..parent.clone()

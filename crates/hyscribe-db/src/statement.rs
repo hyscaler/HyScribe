@@ -215,7 +215,7 @@ pub(crate) fn limited(sql: String, limit: Option<f64>) -> String {
 
 /// The rows each of `selections`, HyScribe's own, answers on `conn`, all of
 /// them in `time`, through whose `pool` they are killed past it, and how long
-/// they ran.
+/// they ran. The session's own limit is left as it is.
 async fn selected(
     conn: &mut Connection,
     (pool, server): (&sqlx::Pool<Backend>, Server),
@@ -241,7 +241,8 @@ async fn selected(
 }
 
 /// Runs `statement` on `conn`, through which `pool` reaches the `server` to
-/// kill it: within `bounds`, the server error number with a failure.
+/// kill it: within `bounds`, the server error number with a failure. Its
+/// limit is the statement's own, so the session's stays as it is.
 async fn run(
     conn: &mut Connection,
     (pool, server): (&sqlx::Pool<Backend>, Server),

@@ -11,7 +11,9 @@
     clippy::string_slice
 )]
 
-use hyscribe_phpser::{Float, Key, Value, decode, encode};
+use hyscribe_phpser::{
+    Float, Key, MAX_INPUT_VARS, Value, decode, encode, parse_str, rawurlencode, register_pairs,
+};
 use proptest::prelude::*;
 use proptest::test_runner::RngSeed;
 
@@ -80,5 +82,25 @@ proptest! {
         let bytes = encode(&v);
         let cut = cut.index(bytes.len());
         prop_assert!(decode(&bytes[..cut]).is_err());
+    }
+
+    #[test]
+    fn registered_pairs_are_parse_str_s(
+        pairs in proptest::collection::vec(
+            ("([ab7 .=&%+\\[\\]\\x00]|\\[\\]|\\[b\\]){0,12}", "[a=&%+ \\[\\x00]{0,6}"),
+            0..24,
+        ),
+        times in prop_oneof![8 => Just(1usize), 1 => Just(100)],
+    ) {
+        let pairs = vec![pairs; times].concat();
+        let encoded: Vec<Vec<u8>> = pairs
+            .iter()
+            .map(|(name, value)| {
+                [rawurlencode(name.as_bytes()), rawurlencode(value.as_bytes())].join(&b'=')
+            })
+            .collect();
+        let raw = pairs.iter().take(MAX_INPUT_VARS);
+        let registered = register_pairs(raw.map(|(name, value)| (name, value.clone().into_bytes())));
+        prop_assert_eq!(registered, parse_str(&encoded.join(&b'&')));
     }
 }

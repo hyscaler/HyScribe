@@ -44,8 +44,8 @@ enum Sub {
     /// `parse_path_failed` or `rest_no_route`, answered without a route.
     Failed(RestError),
     Routed(Box<Routed>),
-    /// A request to an extension's route, which a write of its own makes at
-    /// once, so a dry walk leaves it out.
+    /// A request to an extension's route, whose write is made at once, so it
+    /// is answered only in its turn.
     Extension(Box<Batched>),
 }
 
@@ -75,14 +75,15 @@ pub(crate) struct Batch {
 /// A batch waiting on one of its requests' writes.
 pub(crate) type Suspended = (Routed, Batch);
 
-/// `serve_batch_request_v1()` of the checked parameters `params`.
-pub(crate) fn serve(context: &Context, params: &Params) -> Result<Response, Halt> {
-    let requests = params
-        .get("requests")
-        .and_then(Value::as_array)
-        .unwrap_or_default();
+/// `serve_batch_request_v1()` of the checked parameters `params`, which
+/// lose the requests.
+pub(crate) fn serve(context: &Context, params: &mut Params) -> Result<Response, Halt> {
+    let requests = match params.take("requests") {
+        Some(Value::Array(requests)) => requests,
+        _ => Vec::new(),
+    };
     let subs: Vec<Sub> = requests
-        .iter()
+        .into_iter()
         .map(|(_, request)| parsed(context, request))
         .collect::<Result<_, Halt>>()?;
     let all = params.get("validation") == Some(&text("require-all-validate"));
@@ -101,19 +102,33 @@ pub(crate) fn serve(context: &Context, params: &Params) -> Result<Response, Halt
         ]);
         return Ok(Response::new(data, 207));
     }
+    // A request not ported answers the batch 501 before anything is written.
+    for sub in &subs {
+        if let Sub::Routed(routed) = sub {
+            match answered(context, routed) {
+                Ok(_) | Err(Halt::Write(_)) => {}
+                Err(halt) => return Err(halt),
+            }
+        }
+    }
     let batch = Batch {
         outer: params.clone(),
         responses: Vec::new(),
         left: subs.into_iter().rev().collect(),
     };
-    // A request not ported answers the batch 501 before anything is written.
-    walk(context, batch.clone(), true)?;
-    walk(context, batch, false)
+    walk(context, batch)
 }
 
 /// The request `request` gives, parsed, matched and checked; what is not
 /// ported answers the batch 501.
-fn parsed(context: &Context, request: &Value) -> Result<Sub, Halt> {
+fn parsed(context: &Context, mut request: Value) -> Result<Sub, Halt> {
+    let body = match &mut request {
+        Value::Array(entries) => entries
+            .iter_mut()
+            .find(|(key, _)| *key == Key::String(b"body".to_vec()))
+            .map(|(_, body)| std::mem::take(body)),
+        _ => None,
+    };
     let method = request
         .get_str("method")
         .map_or(b"POST".to_vec(), Value::to_php_string);
@@ -139,7 +154,7 @@ fn parsed(context: &Context, request: &Value) -> Result<Sub, Halt> {
         .query
         .filter(|query| !Value::String(query.clone()).is_empty());
     let get = entries(query.map(|query| parse_str(&query)));
-    let post = entries(request.get_str("body").cloned());
+    let post = entries(body);
     let own = || crate::own_match(context, &method, &path);
     let Some(matched) = routes::match_request(&method, &path).or_else(own) else {
         let headers = entries(request.get_str("headers").cloned());
@@ -221,17 +236,14 @@ fn context_of<'a>(context: &Context<'a>, parameters: bool) -> Context<'a> {
 }
 
 /// The requests `batch` has left answered in turn, the first write
-/// suspending them; `dry`, every one answered on the site as it is, its
-/// writes passed over, to find what is not ported.
-fn walk(context: &Context, mut batch: Batch, dry: bool) -> Result<Response, Halt> {
+/// suspending them.
+fn walk(context: &Context, mut batch: Batch) -> Result<Response, Halt> {
     while let Some(sub) = batch.left.pop() {
         let response = match sub {
             Sub::Failed(error) => error.into_response(),
-            Sub::Extension(_) if dry => continue,
             Sub::Extension(batched) => plugins::batch_answer(context, &batched)?,
             Sub::Routed(routed) => match answered(context, &routed) {
                 Ok(response) => response,
-                Err(Halt::Write(_)) if dry => continue,
                 Err(Halt::Write(pending)) => {
                     let Pending { plan, finish, .. } = *pending;
                     let outer = batch.outer.clone();
@@ -302,7 +314,7 @@ pub(crate) fn resumed(
         finish(&sub, &mut params, plan, outcome).unwrap_or_else(RestError::into_response);
     let response = crate::finish(&sub, response, &routed.permissions, routed.methods, &params);
     batch.responses.push(envelope(response));
-    walk(context, batch, false)
+    walk(context, batch)
 }
 
 /// `envelope_response( $response, false )->get_data()`.

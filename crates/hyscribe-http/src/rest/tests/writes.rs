@@ -365,7 +365,26 @@ async fn the_navigation_fallback_read_writes_the_post_as_php() {
 async fn media_writes_match_php() {
     let golden = include_str!("../../../../hyscribe-rest/tests/golden/media-writes.tsv");
     let state = include_str!("../../../../../reference/rest/media-writes.sql");
-    assert_eq!(writes_match_php(golden, state, &[]).await, (6 * 86, 0));
+    // PHP saves a `post` the user may not edit, which
+    // `a_file_moves_to_a_post_the_user_may_edit` has refused: the
+    // administrator's and the editor's `{"post":99999}`, missing, the editor's
+    // `{"post":3}`, the privacy policy page only an administrator may edit,
+    // and the author's `{"post":1}` and `{"post":9306}`, others' posts.
+    let missing = "\t7b22706f7374223a39393939397d";
+    let policy = "\t7b22706f7374223a337d";
+    let others = ["\t7b22706f7374223a317d", "\t7b22706f7374223a393330367d"];
+    let refused = |line: &str| {
+        let (editor, author) = (line.starts_with("editor\t"), line.starts_with("author\t"));
+        line.contains("\t200\t")
+            && (line.ends_with(missing)
+                || editor && line.ends_with(policy)
+                || author && others.iter().any(|post| line.ends_with(post)))
+    };
+    let golden: Vec<&str> = golden.lines().filter(|line| !refused(line)).collect();
+    assert_eq!(
+        writes_match_php(&golden.join("\n"), state, &[]).await,
+        (6 * 86 - 5, 0)
+    );
 }
 
 /// PHP's answers with `MEDIA_TRASH` on (`reference/rest/media-trash.list`):
@@ -1420,6 +1439,11 @@ pub(super) async fn answers_from(
         }
         let status = response.status();
         assert_eq!(status.as_u16(), case.status, "{what}");
+        // A deliberate difference: a low role is shown less than PHP shows
+        // it (`RestCase::kept_private`), so only the status is PHP's.
+        if case.kept_private() {
+            continue;
+        }
         let mut php = case.headers.clone();
         php.sort();
         assert_eq!(kept(response.headers(), masks), php, "{what}");

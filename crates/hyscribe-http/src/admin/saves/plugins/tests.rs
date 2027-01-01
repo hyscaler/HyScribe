@@ -947,6 +947,21 @@ async fn a_view_keeps_the_plugins_php_has() {
     }
 }
 
+/// An entry is looked up as `plugin_basename()` writes it, so one of an
+/// invalid path stored with a slash at its end is not found.
+#[test]
+fn an_entry_is_looked_up_without_its_slashes() {
+    for (stored, name) in [
+        ("../x.php", "../x.php"),
+        ("../trail//", "../trail"),
+        (" /c:\\y.php/ ", "c:/y.php"),
+        ("c:/y.php", "C:/y.php"),
+        ("//", ""),
+    ] {
+        assert_eq!(basename(stored.as_bytes()), name.as_bytes(), "{stored}");
+    }
+}
+
 /// `reference/plugins/golden.sh`'s answers to the actions: a case, its
 /// status, its `Location`, its body in hexadecimal and the options after.
 const ACTIONS: &str = include_str!("../../../../tests/golden/plugin-actions.tsv");
@@ -1260,7 +1275,8 @@ async fn activation_and_deactivation_answer_as_php() {
 }
 
 /// An active plugin no installed extension stands in for is named by every
-/// view of the screen as one HyScribe does not run, and stays active.
+/// view of the screen as one HyScribe does not run, and stays active; one of
+/// an invalid path is deactivated by this screen's view and no other's.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plugin_without_an_extension_stays_active() {
     use crate::admin::tests::{page_of, send};
@@ -1277,7 +1293,7 @@ async fn a_plugin_without_an_extension_stays_active() {
         .unwrap()
         .unwrap();
     let mut write = writer.begin().await.unwrap();
-    let active = list(&["gone/gone.php", FILE]);
+    let active = list(&["gone/gone.php", "../x.php", FILE]);
     update_option(&mut write, "active_plugins", &active, None)
         .await
         .unwrap();
@@ -1286,14 +1302,25 @@ async fn a_plugin_without_an_extension_stays_active() {
     let (site, cookies, _plugins) =
         served(hyscribe_testkit::saves::name(), Some(writer), dir.path()).await;
     let notice = "HyScribe does not run these active plugins, as no installed extension stands in for them. They stay active for WordPress: <code>gone/gone.php</code></p>";
-    let stored = site.db.option("active_plugins").await.unwrap();
+    let option = async || {
+        let stored = site.db.option("active_plugins").await.unwrap();
+        String::from_utf8(stored.unwrap()).unwrap()
+    };
+    // Another screen whose view writes leaves the list alone.
+    let before = option().await;
+    let other = send(&site, "GET", "/hs-admin/options-permalink", &cookies, None).await;
+    assert_eq!(other.status(), 200);
+    assert_eq!(option().await, before);
+    let kept = before
+        .replace("a:3:", "a:2:")
+        .replace("i:1;s:8:\"../x.php\";", "");
+    assert_ne!(kept, before);
     for _ in 0..2 {
         let response = send(&site, "GET", "/hs-admin/plugins", &cookies, None).await;
         assert_eq!(response.status(), 200);
         let page = page_of(response).await;
         assert!(page.contains(notice));
-        assert!(!page.contains("deactivated due to an error"));
-        assert_eq!(site.db.option("active_plugins").await.unwrap(), stored);
+        assert_eq!(option().await, kept);
     }
 }
 

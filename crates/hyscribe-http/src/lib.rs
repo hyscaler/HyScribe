@@ -47,12 +47,13 @@ use hyscribe_render::template::render_template;
 use hyscribe_render::theme::{self, Theme};
 use hyscribe_render::{search_count, search_terms, sticky_posts};
 use tokio::net::TcpListener;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 mod admin;
 mod attachment_page;
 mod canonical;
 mod comment_post;
+mod connections;
 mod customize;
 mod customize_preview;
 mod extensions;
@@ -433,8 +434,34 @@ impl Site {
         let theme = self
             .styled_theme(theme::resolve(&String::from_utf8_lossy(stylesheet)))
             .await?;
-        let mut site = Site {
-            db: self.db.clone(),
+        let mut site = self.copied(self.db.clone(), options, home, theme);
+        site.build_rewriter();
+        site.keep_comment_types_private();
+        Ok(site)
+    }
+
+    /// The site as it is, its reads without the request's time limit: for
+    /// an export, whose file is read and sent after its request has ended.
+    pub(crate) fn with_long_reads(&self) -> Site {
+        let (options, home) = (Arc::clone(&self.options), self.home.clone());
+        let site = self.copied(self.db.unlimited(), options, home, Arc::clone(&self.theme));
+        Site {
+            rewriter: Arc::clone(&self.rewriter),
+            ..site
+        }
+    }
+
+    /// The site over `db`, `options`, `home` and `theme`, its rewrite rules
+    /// still to build, the rest shared with this one.
+    fn copied(
+        &self,
+        db: Db,
+        options: Arc<hyscribe_db::cache::Options>,
+        home: String,
+        theme: Arc<Theme>,
+    ) -> Site {
+        Site {
+            db,
             options,
             home,
             theme,
@@ -480,10 +507,7 @@ impl Site {
             switches: Arc::clone(&self.switches),
             #[cfg(test)]
             write_budget: Arc::clone(&self.write_budget),
-        };
-        site.build_rewriter();
-        site.keep_comment_types_private();
-        Ok(site)
+        }
     }
 
     /// Tells the database layer which comment types the active plugins keep
@@ -1214,6 +1238,20 @@ fn requests_at_once(cpus: usize) -> usize {
     cpus.saturating_mul(2).clamp(8, 64)
 }
 
+/// The most read connections one process opens for requests. Two processes
+/// on one database, each with these, its unlimited pool of 2, its writer's
+/// 8 and 3 for each extension's account (2 and its watchdog), take 108 with
+/// four accounts each, which leaves over a quarter of a server's default
+/// `max_connections` of 151 to PHP and other clients.
+const MAX_READ_CONNECTIONS: u32 = 32;
+
+/// The read connections of requests on `cpus`: one for each request
+/// answered at once, at most [`MAX_READ_CONNECTIONS`].
+pub fn read_connections(cpus: usize) -> u32 {
+    let at_once = u32::try_from(requests_at_once(cpus));
+    at_once.map_or(MAX_READ_CONNECTIONS, |n| n.min(MAX_READ_CONNECTIONS))
+}
+
 /// `routes` answering at most `limit` requests at once; the others wait
 /// within their time limit, first come first served. It goes inside
 /// [`cached`] and [`layered`], so that a cached page, a file or a body
@@ -1266,7 +1304,6 @@ fn layered(
     time_limit: Duration,
     statics: Arc<files::Statics>,
 ) -> Router {
-    let uploading = Arc::new(Semaphore::new(UPLOADS_AT_ONCE));
     router
         .layer(axum::extract::DefaultBodyLimit::disable())
         .layer(axum::middleware::from_fn_with_state(
@@ -1274,7 +1311,7 @@ fn layered(
             time_limited,
         ))
         .layer(axum::middleware::from_fn_with_state(
-            (upload_limit, uploading, time_limit),
+            (upload_limit, Turns::new(), time_limit),
             body_limit,
         ))
         .layer(axum::middleware::from_fn_with_state(statics, files::fast))
@@ -1351,35 +1388,145 @@ const BODY_LIMIT: usize = 2 << 20;
 /// take stays bounded.
 const UPLOADS_AT_ONCE: usize = 16;
 
+/// The KiB those bodies may come to together, by the length each names, or
+/// the longest it may be. A longer one takes them all.
+const UPLOAD_ROOM: u32 = 256 << 10;
+
+/// The bytes of JSON bodies answered at once, as their values take many
+/// times what they are written in; more wait. One of at most
+/// [`SMALL_JSON`] waits for none.
+const JSON_AT_ONCE: usize = 4 << 20;
+const SMALL_JSON: usize = 64 << 10;
+
+/// The turns bodies wait for.
+#[derive(Clone)]
+struct Turns {
+    /// Of [`UPLOADS_AT_ONCE`].
+    uploads: Arc<Semaphore>,
+    /// Of [`UPLOAD_ROOM`].
+    room: Arc<Semaphore>,
+    /// Of [`JSON_AT_ONCE`].
+    json: Arc<Semaphore>,
+}
+
+impl Turns {
+    /// The turn of an upload whose body takes `len` bytes, held until it is
+    /// answered.
+    async fn upload(self, len: usize) -> Option<[OwnedSemaphorePermit; 2]> {
+        let share = u32::try_from(len.div_ceil(1 << 10)).unwrap_or(u32::MAX);
+        let turn = self.uploads.acquire_owned().await.ok()?;
+        let room = self.room.acquire_many_owned(share.min(UPLOAD_ROOM));
+        Some([turn, room.await.ok()?])
+    }
+
+    fn new() -> Turns {
+        Turns {
+            uploads: Arc::new(Semaphore::new(UPLOADS_AT_ONCE)),
+            room: Arc::new(Semaphore::new(UPLOAD_ROOM as usize)),
+            json: Arc::new(Semaphore::new(JSON_AT_ONCE)),
+        }
+    }
+}
+
+/// Whether an upload's route reads a body of the type `kind` into values, not as a file.
+fn is_form(kind: Option<&[u8]>) -> bool {
+    let kind = kind.unwrap_or_default();
+    let media = kind.split(|&b| b == b';').next().unwrap_or_default();
+    let media = media.trim_ascii();
+    media.is_empty()
+        || media.eq_ignore_ascii_case(b"application/x-www-form-urlencoded")
+        || hyscribe_rest::is_json_media_type(kind)
+}
+
+/// Makes room in `whole`, of at most `limit` bytes, for a piece of `piece`.
+/// Past 1 MiB it is room for all the rest: a buffer that grows by doubling
+/// is held twice as it is moved.
+fn make_room(whole: &mut Vec<u8>, piece: usize, limit: usize) -> Option<()> {
+    let held = whole.len();
+    if whole.capacity() - held >= piece {
+        return Some(());
+    }
+    let rest = match held > 1 << 20 {
+        true => limit - held,
+        false => piece.max(held),
+    };
+    let all = whole.try_reserve_exact(rest);
+    all.or_else(|_| whole.try_reserve(piece)).ok()
+}
+
+/// `body` in one piece of at most `limit` bytes, `None` past them or when
+/// it fails. axum's `to_bytes` holds a body twice as it joins its pieces.
+async fn whole(body: axum::body::Body, limit: usize) -> Option<axum::body::Bytes> {
+    use axum::body::HttpBody as _;
+    use futures_util::StreamExt as _;
+    let sent = body.size_hint().exact().unwrap_or(0);
+    let sent = usize::try_from(sent).ok().filter(|&sent| sent <= limit)?;
+    // A length the client names, so memory it cannot have is no abort.
+    let mut whole = Vec::new();
+    whole.try_reserve_exact(sent).ok()?;
+    let mut pieces = body.into_data_stream();
+    while let Some(piece) = pieces.next().await {
+        let piece = piece.ok()?;
+        let refused = piece.len() > limit - whole.len()
+            || make_room(&mut whole, piece.len(), limit).is_none();
+        if refused {
+            return None;
+        }
+        whole.extend_from_slice(&piece);
+    }
+    Some(whole.into())
+}
+
 /// The body read before the route sees it, before its time limit starts:
 /// an upload's, or any `multipart/form-data` body's, up to `upload_limit`,
-/// one at a time of [`UPLOADS_AT_ONCE`] (waiting at most `time_limit` for
-/// its turn, else 503), any other's up to [`BODY_LIMIT`]. A longer body is
-/// refused with 413 as soon as it passes the limit, never buffered whole.
+/// one at a time of [`UPLOADS_AT_ONCE`] with room of [`UPLOAD_ROOM`]
+/// (waiting at most `time_limit` for its turn, else 503), any other's up to [`BODY_LIMIT`]. A form or JSON
+/// sent to an upload's route is held to PHP's default `post_max_size`. A longer
+/// body is refused with 413 as soon as it passes the limit, never buffered whole.
 async fn body_limit(
-    State((upload_limit, uploading, time_limit)): State<(usize, Arc<Semaphore>, Duration)>,
+    State((upload_limit, turns, time_limit)): State<(usize, Turns, Duration)>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
     let kind = request.headers().get(header::CONTENT_TYPE);
-    let multipart = kind.is_some_and(|kind| multipart::boundary(kind.as_bytes()).is_some());
+    let kind = kind.map(HeaderValue::as_bytes);
+    let multipart = kind.is_some_and(|kind| multipart::boundary(kind).is_some());
     let upload = uploads::takes_upload(request.uri()) || multipart;
+    let json = kind.is_some_and(hyscribe_rest::is_json_media_type);
+    let limit = match upload {
+        true if !multipart && is_form(kind) => upload_limit.min(multipart::MAX_FORM),
+        true => upload_limit,
+        false => BODY_LIMIT,
+    };
+    let (parts, body) = request.into_parts();
+    let named = axum::body::HttpBody::size_hint(&body).exact();
+    let len = named.map_or(limit, |len| usize::try_from(len).unwrap_or(usize::MAX));
+    if len > limit {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    }
     let _permit = match upload {
-        true => match tokio::time::timeout(time_limit, uploading.acquire_owned()).await {
-            Ok(permit) => permit.ok(),
+        true => match tokio::time::timeout(time_limit, turns.clone().upload(len)).await {
+            Ok(permit) => permit,
             Err(_) => return unavailable(),
         },
         false => None,
     };
-    let limit = if upload { upload_limit } else { BODY_LIMIT };
-    let (parts, body) = request.into_parts();
-    match axum::body::to_bytes(body, limit).await {
-        Ok(bytes) => {
-            let request = axum::extract::Request::from_parts(parts, bytes.into());
-            next.run(request).await
+    let Some(bytes) = whole(body, limit).await else {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    };
+    let _json = match json && bytes.len() > SMALL_JSON {
+        true => {
+            let share = u32::try_from(bytes.len().min(JSON_AT_ONCE)).unwrap_or(u32::MAX);
+            let turn = turns.json.acquire_many_owned(share);
+            match tokio::time::timeout(time_limit, turn).await {
+                Ok(permit) => permit.ok(),
+                Err(_) => return unavailable(),
+            }
         }
-        Err(_) => StatusCode::PAYLOAD_TOO_LARGE.into_response(),
-    }
+        false => None,
+    };
+    let request = axum::extract::Request::from_parts(parts, bytes.into());
+    next.run(request).await
 }
 
 /// [`page`] for the site as the database has it now.
@@ -1651,7 +1798,8 @@ pub async fn serve(
     site: Arc<Site>,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) {
-    serve_connections(listener, live(site), MAX_CONNECTIONS, shutdown).await;
+    let limits = Limits::of(site.proxies.clone());
+    serve_connections(listener, live(site), limits, shutdown).await;
 }
 
 /// Serves `app` as [`serve`] serves a site, with its own headers: setup
@@ -1661,21 +1809,56 @@ pub async fn serve_app(
     app: Router,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) {
-    serve_connections(listener, app, MAX_CONNECTIONS, shutdown).await;
+    serve_connections(listener, app, Limits::of(None), shutdown).await;
 }
 
-/// [`serve`] with at most `limit` connections open.
+/// The connections [`serve_connections`] holds open at once.
+pub(crate) struct Limits {
+    /// In all.
+    connections: usize,
+    /// From one address that is counted.
+    per_address: usize,
+    /// Whether an address is shared by many clients, and not counted.
+    shared: Box<dyn Fn(std::net::IpAddr) -> bool + Send + Sync>,
+}
+
+impl Limits {
+    /// [`MAX_CONNECTIONS`], [`connections::PER_ADDRESS`] of them from one
+    /// address but those a proxy, a container's port forwarding or one of
+    /// `proxies` (`TRUSTED_PROXIES` under `BEHIND_PROXY`) share.
+    fn of(proxies: Option<Arc<[hyscribe_config::proxies::Cidr]>>) -> Limits {
+        Limits {
+            connections: MAX_CONNECTIONS,
+            per_address: connections::PER_ADDRESS,
+            shared: Box::new(move |ip| connections::shared(ip, proxies.as_deref())),
+        }
+    }
+
+    /// `connections` in all, [`connections::PER_ADDRESS`] from one address.
+    #[cfg(test)]
+    fn total(connections: usize) -> Limits {
+        Limits {
+            connections,
+            ..Limits::of(None)
+        }
+    }
+}
+
+/// [`serve`] within `limits`; a connection past its address's share is
+/// closed at once, and one whose client takes nothing of its answer for
+/// [`connections::WRITE_TIMEOUT`] is closed then.
 async fn serve_connections(
     mut listener: TcpListener,
     app: Router,
-    limit: usize,
+    limits: Limits,
     shutdown: impl Future<Output = ()>,
 ) {
     let mut http = http1::Builder::new();
     http.timer(TokioTimer::new())
         .header_read_timeout(HEADER_READ_TIMEOUT);
     let app = app.layer(axum::middleware::from_fn(body_deadline));
-    let permits = Arc::new(Semaphore::new(limit));
+    let permits = Arc::new(Semaphore::new(limits.connections));
+    let addresses = Arc::new(connections::Addresses::default());
     let graceful = GracefulShutdown::new();
     let mut shutdown = std::pin::pin!(shutdown);
     loop {
@@ -1689,12 +1872,22 @@ async fn serve_connections(
             accepted = accepted => accepted,
             () = &mut shutdown => break,
         };
-        let service = app.clone().layer(axum::Extension(Peer(addr.ip())));
+        let ip = addr.ip();
+        let counted = match (limits.shared)(ip) {
+            true => None,
+            // Past its share it is dropped, closed before it is read.
+            false => match addresses.admit(ip, limits.per_address) {
+                Some(counted) => Some(counted),
+                None => continue,
+            },
+        };
+        let service = app.clone().layer(axum::Extension(Peer(ip)));
+        let stream = connections::Stalling::new(stream, connections::WRITE_TIMEOUT);
         let connection = graceful
             .watch(http.serve_connection(TokioIo::new(stream), TowerToHyperService::new(service)));
         tokio::spawn(async move {
             let _ = connection.await;
-            drop(permit);
+            drop((permit, counted));
         });
     }
     // New clients are refused at once while the open connections finish.
@@ -1872,13 +2065,12 @@ async fn page(
             (true, false, true) => extensions::form(&site, &headers, &body),
             _ => None,
         };
-        let (form, files) = match multipart {
-            Some((form, files)) => (Some(form), files),
-            None if held.is_some() => {
-                let form = held.as_ref().map(|(form, _, _)| form.clone());
-                (form, Vec::new())
+        let (form, files, held) = match (multipart, held) {
+            (Some((form, files)), _) => (Some(form), files, None),
+            (None, Some((form, files, uploads))) => {
+                (Some(form), Vec::new(), Some((files, uploads)))
             }
-            None => {
+            (None, None) => {
                 // `$_POST`, unless the body is one only PHP reads.
                 let form = if post {
                     trackback::form(&headers, &body)
@@ -1887,10 +2079,9 @@ async fn page(
                 };
                 let read =
                     !post || body.is_empty() || form.as_array().is_some_and(|f| !f.is_empty());
-                (read.then_some(form), Vec::new())
+                (read.then_some(form), Vec::new(), None)
             }
         };
-        let held = held.map(|(_, files, uploads)| (files, uploads));
         return admin::respond(&site, inner, headers, (post, peer), (form, files, held)).await;
     }
     // The request as made is `$_SERVER['REQUEST_URI']` and `$_GET`.
@@ -5428,6 +5619,7 @@ async fn narrowed(
                     ..StatusFilter::default()
                 }],
                 logged_in: viewer.is_some(),
+                protected: viewer.and_then(|viewer| viewer.seen.protected()),
                 // Conflicting dates already include nothing.
                 include: all.include.or(Some(vec![post.id])),
                 ..all

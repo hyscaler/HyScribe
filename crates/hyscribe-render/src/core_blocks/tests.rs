@@ -2014,3 +2014,47 @@ fn avatar_optimization_runs_without_avatar_callbacks() {
         );
     }
 }
+
+/// The previous link of an attachment page is empty when the visitor may
+/// not read the post the file is attached to.
+#[test]
+fn an_attachment_page_links_no_unreadable_parent() {
+    let theme = twentytwentyfive();
+    let link = |status: &str| {
+        let forced = Post {
+            id: 9001,
+            title: b"Secret".to_vec(),
+            status: status.into(),
+            post_type: "post".into(),
+            date: "2026-11-02 00:00:00".into(),
+            ..Post::default()
+        };
+        let site = WithPost {
+            base: crate::fixture::DefaultInstall {
+                home: b"http://127.0.0.1:8081".to_vec(),
+            },
+            post: Some(Post {
+                id: 9000,
+                parent: 9001,
+                status: "inherit".into(),
+                post_type: "attachment".into(),
+                ..Post::default()
+            }),
+            date_format: b"F j, Y".to_vec(),
+            forced: Some(forced),
+        };
+        let request = Request {
+            attachment: true,
+            ..Request::default()
+        };
+        let mut renderer = crate::template::Renderer::new(&theme, &site, &request);
+        renderer.context.post_id = Some(9000);
+        let context = &renderer.context;
+        let link = adjacent_post_link(context, b"%link", b"%title", true, (None, &[]));
+        String::from_utf8(link.unwrap()).unwrap()
+    };
+    assert!(link("publish").contains("Secret"));
+    for status in ["draft", "private", "request-pending"] {
+        assert_eq!(link(status), "", "{status}");
+    }
+}

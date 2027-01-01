@@ -117,21 +117,28 @@ impl Viewer {
     /// toolbar, as the REST API and the admin render for them.
     pub(crate) fn read(reads: &LoginReads<'_>, id: u64, token: Vec<u8>) -> Viewer {
         let caps = Capabilities::load(reads, reads.site.db.prefix(), id);
-        let own = hyscribe_model::hooks::post_types().into_iter();
-        let read_private = LISTED
+        let own = hyscribe_model::hooks::post_types();
+        let kinds: Vec<String> = LISTED
             .map(String::from)
             .into_iter()
-            .chain(own.map(|(name, _)| name))
-            .filter(|kind| {
-                let cap = caps.type_cap(kind, "read_private_posts");
-                caps.has_cap(reads, &cap.unwrap_or_default(), &[])
-            })
+            .chain(own.into_iter().map(|(name, _)| name))
             .collect();
+        let granted = |cap: &str| -> Vec<String> {
+            kinds
+                .iter()
+                .filter(|kind| {
+                    let cap = caps.type_cap(kind, cap);
+                    caps.has_cap(reads, &cap.unwrap_or_default(), &[])
+                })
+                .cloned()
+                .collect()
+        };
         Viewer {
             seen: hyscribe_model::Viewer {
                 user: id,
                 read: caps.has_cap(reads, "read", &[]),
-                read_private,
+                read_private: granted("read_private_posts"),
+                edit_others: granted("edit_others_posts"),
                 ..hyscribe_model::Viewer::default()
             },
             caps,
@@ -287,11 +294,12 @@ pub(crate) async fn previewed(
 }
 
 /// `query`, a list's, as `WP_Query` makes it for the user: their readable
-/// private posts in, and a search's password protected posts.
+/// private posts in, and a search's password protected posts they may edit.
 pub(crate) fn listing(mut query: PostQuery, viewer: Option<&Arc<Viewer>>) -> PostQuery {
     if let Some(viewer) = viewer {
         query.statuses = viewer.seen.statuses(&query.post_types);
         query.logged_in = true;
+        query.protected = viewer.seen.protected();
     }
     query
 }

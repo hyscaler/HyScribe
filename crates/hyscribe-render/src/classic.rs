@@ -142,6 +142,9 @@ pub struct Classic {
     random_header: OnceCell<Vec<(Key, Value)>>,
     /// The settings of each header video printed, for its script.
     header_videos: Vec<Value>,
+    /// The checks of the request's `wp-postpass_` cookie, which every tag
+    /// and renderer of the page shares.
+    cookie_checks: crate::core_blocks::CookieChecks,
 }
 
 /// What the block supports of a classic page's content leave for its footer.
@@ -177,6 +180,7 @@ impl Classic {
             duotone: Duotone::default(),
             random_header: OnceCell::new(),
             header_videos: Vec::new(),
+            cookie_checks: Default::default(),
         }
     }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use hyscribe_phpser::{Value, json_decode};
+use hyscribe_model::hooks;
+use hyscribe_phpser::{Key, Value, json_decode};
 use hyscribe_testkit::unhex;
 
 use super::*;
@@ -150,6 +151,10 @@ fn fonts_and_css_links_match_php() {
     assert_eq!(golden.lines().count(), 605);
 }
 
+/// The attachment `reference/site-icon/content.sql` adds as the Site Icon.
+const ICON: u64 = 951;
+const ICON_META: &str = r#"a:6:{s:5:"width";i:512;s:6:"height";i:512;s:4:"file";s:16:"2026/11/icon.png";s:8:"filesize";i:9000;s:5:"sizes";a:6:{s:6:"medium";a:4:{s:4:"file";s:16:"icon-300x300.png";s:5:"width";i:300;s:6:"height";i:300;s:9:"mime-type";s:9:"image/png";}s:9:"thumbnail";a:4:{s:4:"file";s:16:"icon-150x150.png";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:9:"image/png";}s:13:"site_icon-270";a:4:{s:4:"file";s:16:"icon-270x270.png";s:5:"width";i:270;s:6:"height";i:270;s:9:"mime-type";s:9:"image/png";}s:13:"site_icon-192";a:4:{s:4:"file";s:16:"icon-192x192.png";s:5:"width";i:192;s:6:"height";i:192;s:9:"mime-type";s:9:"image/png";}s:13:"site_icon-180";a:4:{s:4:"file";s:16:"icon-180x180.png";s:5:"width";i:180;s:6:"height";i:180;s:9:"mime-type";s:9:"image/png";}s:12:"site_icon-32";a:4:{s:4:"file";s:14:"icon-32x32.png";s:5:"width";i:32;s:6:"height";i:32;s:9:"mime-type";s:9:"image/png";}}s:10:"image_meta";a:0:{}}"#;
+
 /// The fixture with some options replaced and post 1's comments and pings
 /// closed when `closed` is set.
 struct Options {
@@ -169,6 +174,15 @@ impl Site for Options {
         self.base.home_url()
     }
     fn post(&self, id: u64) -> Option<hyscribe_model::Post> {
+        if id == ICON {
+            return Some(hyscribe_model::Post {
+                id,
+                post_type: "attachment".into(),
+                mime_type: "image/png".into(),
+                guid: b"http://127.0.0.1:8081/wp-content/uploads/2026/11/icon.png".to_vec(),
+                ..hyscribe_model::Post::default()
+            });
+        }
         self.base.post(id).map(|post| hyscribe_model::Post {
             comment_status: if self.closed {
                 "closed".into()
@@ -187,7 +201,11 @@ impl Site for Options {
         self.base.post_terms(id, taxonomy)
     }
     fn post_meta(&self, id: u64, key: &str) -> Option<Vec<u8>> {
-        self.base.post_meta(id, key)
+        match (id, key) {
+            (ICON, "_wp_attached_file") => Some(b"2026/11/icon.png".to_vec()),
+            (ICON, "_wp_attachment_metadata") => Some(ICON_META.as_bytes().to_vec()),
+            _ => self.base.post_meta(id, key),
+        }
     }
     fn query(&self, query: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
         self.base.query(query)
@@ -2425,5 +2443,104 @@ fn a_secure_site_uses_the_full_icon_then_four_squares() {
             square(180),
             square(270)
         ]
+    );
+}
+
+/// What `reference/site-icon/golden.sh` records of a head with the Site
+/// Icon, and of favicon.ico.
+#[test]
+fn the_site_icon_and_favicon_match_php() {
+    let golden = include_str!("../../../hyscribe-http/tests/golden/site-icon-front.tsv");
+    let mut checked = 0;
+    for line in golden.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let mut site = oracle_site();
+        site.options
+            .push(("site_icon", if f[1] == "951" { b"951" } else { b"0" }));
+        match f[0] {
+            "block" => {
+                let head = head_for(&site, &Request::default());
+                let tags: Vec<&str> = head
+                    .lines()
+                    .filter(|line| {
+                        line.starts_with("<link rel=\"icon\"")
+                            || line.starts_with("<link rel=\"apple-touch-icon\"")
+                            || line.starts_with("<meta name=\"msapplication-TileImage\"")
+                    })
+                    .collect();
+                assert_eq!(tags.join("|"), f[2], "{line}");
+            }
+            "favicon" => {
+                let url = favicon_url(&site);
+                let location = if f[1] == "951" {
+                    f[3]
+                } else {
+                    "http://127.0.0.1:8081/wp-includes/images/w-logo-gray-white-bg.png"
+                };
+                assert_eq!(String::from_utf8(url).unwrap(), location, "{line}");
+            }
+            _ => continue,
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 6);
+}
+
+/// A site whose Site Icon is attachment 951, of no stored file, with the
+/// `guid` of its first field and the metadata of its second.
+struct Icon(&'static str, &'static [u8]);
+
+impl Site for Icon {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        match name {
+            "site_icon" => Some(b"951".to_vec()),
+            "siteurl" => Some(b"http://127.0.0.1:8081".to_vec()),
+            _ => None,
+        }
+    }
+    fn home_url(&self) -> Vec<u8> {
+        b"http://127.0.0.1:8081".to_vec()
+    }
+    fn post(&self, id: u64) -> Option<hyscribe_model::Post> {
+        (id == ICON).then(|| hyscribe_model::Post {
+            id,
+            post_type: "attachment".into(),
+            guid: self.0.as_bytes().to_vec(),
+            ..hyscribe_model::Post::default()
+        })
+    }
+    fn post_terms(&self, _: u64, _: &str) -> Vec<hyscribe_model::Term> {
+        Vec::new()
+    }
+    fn post_meta(&self, id: u64, key: &str) -> Option<Vec<u8>> {
+        (id == ICON && key == "_wp_attachment_metadata").then(|| self.1.to_vec())
+    }
+    fn query(&self, _: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
+        Vec::new()
+    }
+}
+
+/// An icon that cannot be read or has no address leaves the grey logo; one
+/// on an HTTPS home is sent over HTTPS, though the uploads are under an
+/// HTTP address.
+#[test]
+fn an_unreadable_icon_is_the_logo_and_an_https_home_sends_the_icon_over_https() {
+    let logo = "http://127.0.0.1:8081/wp-includes/images/w-logo-gray-white-bg.png";
+    let mut site = oracle_site();
+    site.options.push(("site_icon", b"952"));
+    assert_eq!(favicon_url(&site), logo.as_bytes());
+    // The full size's file is `0`, which PHP counts as empty: so is the address.
+    let meta = br#"a:1:{s:5:"sizes";a:1:{s:4:"full";a:1:{s:4:"file";s:1:"0";}}}"#;
+    assert_eq!(favicon_url(&Icon("a.png", meta)), logo.as_bytes());
+    // The same attachment with a file of its own is the icon.
+    let meta = br#"a:1:{s:5:"sizes";a:1:{s:4:"full";a:1:{s:4:"file";s:5:"b.png";}}}"#;
+    let icon = favicon_url(&Icon("http://127.0.0.1:8081/a.png", meta));
+    assert_eq!(icon, b"http://127.0.0.1:8081/b.png");
+    let mut secure = oracle_site();
+    secure.base.home = b"https://127.0.0.1:8081".to_vec();
+    secure.options.push(("site_icon", b"951"));
+    assert_eq!(
+        favicon_url(&secure),
+        b"https://127.0.0.1:8081/wp-content/uploads/2026/11/icon-32x32.png"
     );
 }

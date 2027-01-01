@@ -59,6 +59,25 @@ impl Params {
         }
     }
 
+    /// [`Params::get`]'s value of `key`, taken out of every source: a copy of
+    /// a large one is large too.
+    pub(crate) fn take(&mut self, key: &str) -> Option<Value> {
+        let name = Key::String(key.as_bytes().to_vec());
+        let mut taken = None;
+        for source in [
+            &mut self.json,
+            &mut self.post,
+            &mut self.get,
+            &mut self.url,
+            &mut self.defaults,
+        ] {
+            for (_, value) in source.extract_if(.., |(known, _)| *known == name) {
+                taken = taken.or(Some(value).filter(|value| *value != Value::Null));
+            }
+        }
+        taken
+    }
+
     /// `get_param( $key )`: the first set.
     pub(crate) fn get(&self, key: &str) -> Option<&Value> {
         self.sources()
@@ -337,7 +356,15 @@ pub(crate) fn sanitize_params(
     args: &[Arg],
 ) -> Result<(), RestError> {
     let mut invalid = Invalid::default();
-    let given = params.clone();
+    // Few arguments are sanitized by the others.
+    let reads = |arg: &Arg| {
+        matches!(
+            arg.sanitize,
+            Sanitize::Params(_) | Sanitize::BlockAttributes
+        )
+    };
+    let given = args.iter().any(reads).then(|| params.clone());
+    let given = given.unwrap_or_default();
     for source in params.sources_mut() {
         for (key, value) in source.iter_mut() {
             let name = key.to_php_string();

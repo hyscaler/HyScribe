@@ -828,6 +828,51 @@ async fn keeps_a_password_reset_key() {
     .await;
 }
 
+/// A reset key set where nothing else of the user changes is written alone,
+/// a change that names nothing a page shows; another change of the row is
+/// the whole row's update.
+#[tokio::test]
+async fn a_reset_key_alone_names_nothing_a_page_shows() {
+    use hyscribe_db::cache::{Changes, Table, Tables};
+    let _saves = crate::tests::SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = std::sync::Arc::clone(&heard);
+    let reads = hyscribe_db::Db::connect(&db).await.unwrap();
+    reads.on_change(Box::new(move |changes: &Changes| {
+        if changes.tables.contains(Table::Users) {
+            kept.lock().unwrap().push(changes.unnamed);
+        }
+    }));
+    let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary);
+    let writer = writer.await.unwrap().unwrap();
+    let mut write = writer.begin().await.unwrap();
+    get_password_reset_key(&mut write, 1)
+        .await
+        .unwrap()
+        .unwrap();
+    write.commit().await.unwrap();
+    let mut write = writer.begin().await.unwrap();
+    let moved = UserData {
+        id: 1,
+        user_url: some("http://elsewhere.test"),
+        ..UserData::default()
+    };
+    wp_update_user(&mut write, &moved).await.unwrap();
+    write.commit().await.unwrap();
+    let heard = heard.lock().unwrap().clone();
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    assert_eq!(heard[0], Tables::NONE);
+    assert!(heard[1].contains(Table::Users), "{heard:?}");
+    drop(reads);
+}
+
 /// The lost password form keeps a key as PHP keeps it, whose hash the
 /// stored key holds, for a user found by their login and one found by
 /// their email with spaces around it, and none for a login no user has

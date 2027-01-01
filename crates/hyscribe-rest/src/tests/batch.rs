@@ -4,6 +4,8 @@
 //! the batches that write answered 501 by a site without a writer, and
 //! what answers a batch 501 before anything is written.
 
+use hyscribe_phpser::{Key, Value};
+
 use super::*;
 
 #[test]
@@ -117,6 +119,55 @@ fn a_write_not_ported_stops_the_batch_before_the_first_one() {
     assert_eq!(ask(&after), 501);
 }
 
+/// The batch of the checked parameter `requests`, as `serve` answers it:
+/// a status and data, `None` when it halts.
+fn served_requests(requests: Option<Value>) -> Option<(u16, Value)> {
+    let oracle = Oracle::over(content::default_install(), false);
+    let context = crate::Context {
+        catalog: Default::default(),
+        site: &oracle,
+        user: 1,
+        head: false,
+        uri: b"/",
+        parameters: false,
+        remote_addr: b"",
+        postpass: None,
+        postpass_checks: Default::default(),
+        user_agent: None,
+        host: b"",
+        now: 0,
+        given: (None, None),
+        endpoint_nonce: None,
+    };
+    let mut params = crate::request::Params::default();
+    if let Some(requests) = requests {
+        params.set("requests", requests);
+    }
+    let answered = crate::batch::serve(&context, &mut params).ok();
+    answered.map(|response| (response.status, response.data))
+}
+
+/// Parameters the route's arguments would have refused, requests that are no
+/// array or hold what is no request, are read as none and as a request that
+/// gives nothing.
+#[test]
+fn requests_that_are_no_array_are_read_as_none() {
+    let none = Some((
+        207,
+        crate::response::object([("responses", crate::response::list(Vec::new()))]),
+    ));
+    assert_eq!(served_requests(None), none);
+    for requests in [Value::Int(1), Value::String(b"x".to_vec())] {
+        assert_eq!(served_requests(Some(requests)), none);
+    }
+    let held = |request: Value| Value::Array(vec![(Key::Int(0), request)]);
+    let nothing = served_requests(Some(held(Value::Array(Vec::new()))));
+    assert_ne!(nothing, none);
+    for request in [Value::Null, Value::Int(1), Value::String(b"x".to_vec())] {
+        assert_eq!(served_requests(Some(held(request))), nothing);
+    }
+}
+
 /// A batch's writes are planned one at a time, each resumed with what the
 /// write before it came to, and the batch answered once the last is written.
 #[test]
@@ -206,4 +257,55 @@ fn a_filter_is_told_the_request_of_a_batch() {
         told.collect::<Vec<_>>(),
         [(text("POST"), route()), (text("PUT"), route())]
     );
+}
+
+/// A JSON body of more values than a 2 MiB one can hold is not read, on
+/// core's routes and on a batch; one of as many is.
+#[test]
+fn json_of_too_many_values_is_not_read() {
+    let sent = |target: &str, zeros: usize| {
+        let case = RestCase {
+            who: "visitor".into(),
+            method: "POST".into(),
+            target: format!("/?rest_route={target}"),
+            flags: "json".into(),
+            status: 0,
+            headers: Vec::new(),
+            body: Vec::new(),
+            sent: format!(r#"{{"x":[{}0]}}"#, "0,".repeat(zeros - 1)).into_bytes(),
+        };
+        serve_over(content::default_install(), &case).status
+    };
+    // The object and the list are values too.
+    let most = (1 << 20) - 2;
+    assert_eq!(sent("/wp/v2/posts/1", most), 401);
+    assert_eq!(sent("/wp/v2/posts/1", most + 1), 501);
+    assert_eq!(sent("/batch/v1", most), 400);
+    assert_eq!(sent("/batch/v1", most + 1), 501);
+}
+
+/// A parameter taken is the one read, and is left in no source.
+#[test]
+fn a_taken_parameter_is_left_in_no_source() {
+    let named = |name: &str, value: Value| (Key::String(name.into()), value);
+    let both = |value: Value| vec![named("requests", value), named("_fields", text("f"))];
+    let mut params = Params {
+        json: both(Value::Null),
+        post: both(text("post")),
+        get: both(text("get")),
+        url: both(text("url")),
+        defaults: both(text("defaults")),
+        ..Params::default()
+    };
+    assert_eq!(params.take("requests"), Some(text("post")));
+    assert_eq!(params.take("requests"), None);
+    for source in [
+        &params.json,
+        &params.post,
+        &params.get,
+        &params.url,
+        &params.defaults,
+    ] {
+        assert_eq!(source[..], [named("_fields", text("f"))]);
+    }
 }

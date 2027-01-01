@@ -417,6 +417,63 @@ async fn a_reset_mail_not_sent_is_php_s_error() {
     assert!(!key.is_empty());
 }
 
+/// A lost password request's key is a write no page shows, so it empties
+/// no page cache; once the reset limits would refuse its mail, a request
+/// writes no key at all and answers as a mail not sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_password_key_is_quiet_and_held_to_the_limits() {
+    use hyscribe_db::cache::{Changes, Table, Tables};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = loaded("").await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = site(&db, dir.path(), true).await;
+    let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = Arc::clone(&heard);
+    let users = Tables::NONE.with(Table::Users);
+    site.db.on_change(Box::new(move |changes: &Changes| {
+        if changes.tables == users {
+            kept.lock().unwrap().push(changes.clone());
+        }
+    }));
+    let lost = async || {
+        let (handle, shared) = (Handle::current(), Arc::clone(&site));
+        tokio::task::spawn_blocking(move || {
+            let mut reads = LoginReads::new(&shared, handle, crate::now());
+            reads.client = Ok(Some("192.0.2.3".parse().unwrap()));
+            let (query, form) = (parse_str(b""), parse_str(b"user_login=admin"));
+            let ((status, page), mails) = lost_password(
+                &reads,
+                &posted(&query, &form),
+                "lostpassword",
+                &mut Vec::new(),
+            );
+            (status, String::from_utf8(page).unwrap(), mails.len())
+        })
+        .await
+        .unwrap()
+    };
+    // The account's three mails of the hour, each with a new key.
+    let mut keys = Vec::new();
+    for _ in 0..3 {
+        let (status, _, mails) = lost().await;
+        assert_eq!((status, mails), (StatusCode::FOUND, 1));
+        keys.push(stored(&db, 1).await.1);
+    }
+    assert!(keys[0] != keys[1] && keys[1] != keys[2], "{keys:?}");
+    let heard_keys = heard.lock().unwrap().clone();
+    assert_eq!(heard_keys.len(), 3, "{heard_keys:?}");
+    for changes in &heard_keys {
+        assert_eq!((changes.unnamed, changes.loud), (Tables::NONE, false));
+        assert!(changes.options.is_empty() && changes.meta_keys.is_empty());
+    }
+    // The fourth: the page of a mail not sent, and the third key kept.
+    let (status, page, mails) = lost().await;
+    assert_eq!((status, mails), (StatusCode::OK, 0));
+    assert!(page.contains("The email could not be sent."), "{page}");
+    assert_eq!(stored(&db, 1).await.1, keys[2]);
+    assert_eq!(heard.lock().unwrap().len(), 3);
+}
+
 /// `site`, a site anyone may register on, or not.
 fn registering(site: Arc<Site>, open: bool) -> Arc<Site> {
     let mut site = Arc::try_unwrap(site).unwrap();

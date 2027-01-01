@@ -11,6 +11,9 @@ pub mod image_sizes;
 pub mod image_steps;
 pub mod post_lock;
 
+#[cfg(test)]
+mod tests;
+
 /// A row of `{prefix}posts`, with the columns rendering needs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Post {
@@ -212,6 +215,10 @@ pub struct PostQuery {
     pub filenames: bool,
     /// `is_user_logged_in()`: a search finds password protected posts too.
     pub logged_in: bool,
+    /// With `logged_in`, the password protected posts a search finds: the
+    /// user's own and those of the types whose others' posts they may edit.
+    /// None finds them all, as `WP_Query` does, which hs-admin's lists keep.
+    pub protected: Option<ProtectedPosts>,
     /// `wp_post_mime_type_where()`: `post_mime_type` is one of these, each
     /// a `LIKE` pattern when it holds a `%`; none means any.
     pub mime_types: Vec<String>,
@@ -275,6 +282,17 @@ pub struct PostQuery {
     pub tax: Option<Group<TermTest>>,
     /// A `date_query` of an extension.
     pub dates: Option<Group<DateTest>>,
+}
+
+/// The password protected posts a logged in user's search finds, a
+/// deliberate difference from `WP_Query`, which finds every one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProtectedPosts {
+    /// The user, whose own protected posts are found.
+    pub author: u64,
+    /// The post types whose protected posts are all found: those whose
+    /// others' posts the user may edit.
+    pub types: Vec<String>,
 }
 
 /// Clauses all of which a post meets, or with `any` one of them, nested as
@@ -511,11 +529,22 @@ pub struct Viewer {
     pub read: bool,
     /// The post types whose `read_private_posts` capability the user has.
     pub read_private: Vec<String>,
+    /// The post types whose `edit_others_posts` capability the user has.
+    pub edit_others: Vec<String>,
     /// `is_admin_bar_showing()` on the page.
     pub toolbar: bool,
 }
 
 impl Viewer {
+    /// The password protected posts the user's search finds; none for a
+    /// visitor, whose search finds none.
+    pub fn protected(&self) -> Option<ProtectedPosts> {
+        (self.user != 0).then(|| ProtectedPosts {
+            author: self.user,
+            types: self.edit_others.clone(),
+        })
+    }
+
     /// `WP_Query`'s status clause of a list of `post_types` that names no
     /// status: for a logged in user, each type's published posts and the
     /// private ones they may read, all or their own; none, which is the
@@ -761,6 +790,18 @@ pub struct CommentRow {
     pub note_status: Vec<u8>,
 }
 
+/// Who reads a [`CommentQuery`] without moderating comments: an approved
+/// comment on a published post without a password, or the user's own
+/// post, their own comments, and the comments on their own posts when
+/// they may edit those.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CommentReader {
+    /// The user, 0 for a visitor.
+    pub user: u64,
+    /// Whether they may edit their own posts (`edit_posts`).
+    pub edits_own: bool,
+}
+
 /// The SQL of a `WP_Comment_Query`: what its `WHERE`, `ORDER BY` and
 /// `LIMIT` clauses say.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -794,6 +835,10 @@ pub struct CommentQuery {
     pub author_email: Option<Vec<u8>>,
     /// The comments with this in their author, email, URL, IP or content.
     pub search: Option<String>,
+    /// A user who does not moderate comments: `search` looks in no
+    /// author's email or address, and only the comments they may read are
+    /// found and counted.
+    pub reader: Option<CommentReader>,
     /// `comment_date > %s`, local time.
     pub after: Option<String>,
     /// `comment_date < %s`, local time.
@@ -914,6 +959,3 @@ pub enum UserOrder {
     /// `FIELD( user_nicename, nicenames )`.
     Nicenames,
 }
-
-#[cfg(test)]
-mod tests;

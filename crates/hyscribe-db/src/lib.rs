@@ -452,6 +452,12 @@ pub struct Db {
     /// What the extensions leave out of the queries of comments made through
     /// this connection ([`Db::limited`]).
     limits: Option<Arc<CommentLimits>>,
+    /// The time the server gives each statement of `pool`, none for no
+    /// limit: what an extension's statement leaves the session at.
+    time_limit: Option<std::time::Duration>,
+    /// The pool of reads that rightly outlast a request, without a time
+    /// limit: `pool` itself when that has none.
+    long: sqlx::Pool<Backend>,
 }
 
 /// How many of the read pool's 8 connections requests hold between their
@@ -459,13 +465,39 @@ pub struct Db {
 const HOLDS: usize = 3;
 
 impl Db {
-    /// Connects with `config`, read only, as the read user if there is one.
+    /// Connects with `config`, read only, as the read user if there is one,
+    /// with no time limit: for the command line, the installer and tests.
     pub async fn connect(config: &Database) -> Result<Db, DbError> {
         let pool = Engine::connect(config, Access::Read)
             .await
             .map_err(db_error)?;
+        Ok(Db::over(pool, config))
+    }
+
+    /// Connects as [`Db::connect`] for requests: the server stops each read
+    /// at `time` (`REQUEST_TIME_LIMIT`), which then fails as any database
+    /// error does, and at most `connections` are open at once. Reads that
+    /// rightly take longer go through [`Db::unlimited`], whose pool of two
+    /// connects only once one is made.
+    pub async fn connect_timed(
+        config: &Database,
+        time: std::time::Duration,
+        connections: u32,
+    ) -> Result<Db, DbError> {
+        let access = Access::Timed { time, connections };
+        let pool = Engine::connect(config, access).await.map_err(db_error)?;
         Ok(Db {
+            time_limit: Some(time),
+            long: Engine::connect_lazy(config, Access::Long),
+            ..Db::over(pool, config)
+        })
+    }
+
+    /// The reads of `pool` for `config`, with no time limit.
+    fn over(pool: sqlx::Pool<Backend>, config: &Database) -> Db {
+        Db {
             killer: pool.clone(),
+            long: pool.clone(),
             pool,
             prefix: config.prefix.clone(),
             charset: config.charset.clone(),
@@ -475,7 +507,23 @@ impl Db {
             shared: false,
             holds: Arc::new(tokio::sync::Semaphore::new(HOLDS)),
             limits: None,
-        })
+            time_limit: None,
+        }
+    }
+
+    /// The same reads without a time limit, for those that rightly outlast
+    /// a request: an export's file, which is sent after its request ends.
+    pub fn unlimited(&self) -> Db {
+        Db {
+            pool: self.long.clone(),
+            time_limit: None,
+            ..self.clone()
+        }
+    }
+
+    /// The time the server gives each read, none for no limit.
+    pub fn time_limit(&self) -> Option<std::time::Duration> {
+        self.time_limit
     }
 
     /// The connection whose queries of comments leave out what `limits` do.
@@ -3278,6 +3326,21 @@ fn post_criteria(sql: &mut Sql, query: &PostQuery) {
     // A visitor's search leaves out protected posts.
     if !query.search.is_empty() && !query.logged_in {
         sql.push(" AND post_password = ''");
+    }
+    // A user's search leaves out the protected posts they may not edit:
+    // others' posts of a type whose others' posts they may not edit.
+    if let Some(protected) = query
+        .protected
+        .as_ref()
+        .filter(|_| !query.search.is_empty())
+    {
+        sql.push(" AND (post_password = '' OR post_author = ? OR post_type IN (''");
+        sql.bind(Bind::Int(protected.author));
+        for kind in &protected.types {
+            sql.push(", ?");
+            sql.bind(Bind::Text(kind.clone()));
+        }
+        sql.push("))");
     }
     date_parts(sql, (query.year, query.month, query.day), "post_date");
     for condition in &query.time {

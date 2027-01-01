@@ -138,6 +138,7 @@ async fn private_views_match_php() {
     // PHP's pages, when recorded here, to show where ours differ.
     let raw = std::fs::read_to_string("../../target/pages/private-views.tsv").unwrap_or_default();
     let mut failures = Vec::new();
+    let mut unedited = 0;
     for (at, line) in golden.lines().enumerate() {
         let fields: Vec<&str> = line.split('\t').collect();
         let (options, user) = match fields[0].split_once("_user=") {
@@ -175,6 +176,14 @@ async fn private_views_match_php() {
             header_of(&reply.headers, header::EXPIRES),
         ];
         let page = as_wordpress(reply.body);
+        if protected_search(user, &path) {
+            // A deliberate difference (docs/COMPATIBILITY.md): PHP's
+            // search finds the administrator's password protected post
+            // for any logged in user; ours only for who may edit it.
+            assert!(!in_results(&page), "{user} {path}");
+            unedited += 1;
+            continue;
+        }
         let body = sha256(&page);
         // A visitor's cache headers are as before: PHP also sends
         // `nocache_headers()` for a 404 and a protected post, not ported.
@@ -188,6 +197,53 @@ async fn private_views_match_php() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert_eq!(golden.lines().count(), 646);
+    // Four searches as each of the three roles that may not edit it.
+    assert_eq!(unedited, 12);
+}
+
+/// Whether `path` as `user` is a search PHP answers with the
+/// administrator's password protected post (907, "Admin locked words")
+/// for a user who may not edit it, which ours leaves out.
+fn protected_search(user: &str, path: &str) -> bool {
+    let searched = path.contains("s=words") || path.contains("s=locked");
+    matches!(user, "author" | "contributor" | "subscriber")
+        && searched
+        && !path.contains("name=admin-private")
+}
+
+/// Whether the administrator's password protected post (907) is among a
+/// page's search results: those before Twenty Twenty-Five's "More posts",
+/// which lists the latest posts whatever was searched, as PHP does.
+pub(crate) fn in_results(page: &str) -> bool {
+    let results = page.split(">More posts</h2>").next().unwrap_or_default();
+    results.contains("Admin locked")
+}
+
+/// A search finds a password protected post for its author and for who may
+/// edit others' posts, as PHP does, and leaves it out for other users.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_protected_post_is_searched_by_its_editors() {
+    let _saves = SAVES.lock().await;
+    let db = database().await;
+    let dir = tempfile::tempdir().unwrap();
+    let served = site(&db, dir.path(), "").await;
+    let searched = async |cookie: &str| {
+        let reply = answer_with(router(Arc::clone(&served)), "GET", "/?s=locked", cookie).await;
+        assert_eq!(reply.status, StatusCode::OK);
+        in_results(&as_wordpress(reply.body))
+    };
+    let mut found = Vec::new();
+    for login in ["editor", "author"] {
+        let cookie = logged_in(&served, login).await;
+        found.push((login, searched(&cookie).await));
+    }
+    assert_eq!(found, [("editor", true), ("author", false)]);
+    // The author's own protected post is found.
+    let author = "(SELECT ID FROM wp_users WHERE user_login = 'author')";
+    let owned = format!("UPDATE wp_posts SET post_author = {author} WHERE ID = 907");
+    execute(&db, &owned).await;
+    let cookie = logged_in(&served, "author").await;
+    assert!(searched(&cookie).await);
 }
 
 /// A cookie that does not verify leaves the request a visitor's, byte for

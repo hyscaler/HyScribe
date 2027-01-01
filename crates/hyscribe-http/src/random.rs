@@ -226,6 +226,9 @@ const POOL: u32 = 1000;
 /// The most pools kept, one per archive asked for.
 const POOLS: usize = 1000;
 
+/// The most lookups of pools held at once, as many as the pools kept.
+const LOCKS: usize = POOLS;
+
 /// A pool of post IDs of an archive, as `wp_random_content_posts_pre_query()`
 /// keeps it in its object cache group.
 #[derive(Clone, Debug)]
@@ -270,12 +273,21 @@ impl Pools {
 
     /// `wp_cache_add()` of the lock: whether it is this request's.
     pub(crate) fn lock(&self, key: &str, now: Instant) -> bool {
+        self.lock_within(key, now, LOCKS)
+    }
+
+    /// [`Pools::lock`] with at most `most` locks held at once: past them a
+    /// lookup goes on without one, and the locks held and the pools kept
+    /// stay as they are.
+    pub(crate) fn lock_within(&self, key: &str, now: Instant, most: usize) -> bool {
         let mut locks = self.locks.lock().unwrap_or_else(PoisonError::into_inner);
         locks.retain(|_, taken| now < *taken + POOL_LOCK);
         // `wp_cache_add()` leaves a lock that is held as it was.
-        let free = !locks.contains_key(key);
-        locks.entry(key.to_string()).or_insert(now);
-        free
+        if locks.contains_key(key) || locks.len() >= most {
+            return false;
+        }
+        locks.insert(key.to_string(), now);
+        true
     }
 
     /// The archives with a pool, for the tests.

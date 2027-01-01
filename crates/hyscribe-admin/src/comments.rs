@@ -1149,16 +1149,36 @@ struct ListedPost {
     /// `wp_admin_bar_edit_menu()`'s View link, for a post the user may read:
     /// its label, its link and, for a draft, its ID, which previews it.
     bar_view: Option<(&'static str, String, Option<u64>)>,
+    /// The post is one the user may not read, or protected and not theirs
+    /// to edit: the list is headed as every post's, with no count.
+    hidden: bool,
 }
 
 impl ListedPost {
     /// The post `post_id` names, 0 for every post.
+    ///
+    /// A post the user may not read (and, with a password, edit) is not
+    /// named, linked or counted, where PHP names it to anyone who may list
+    /// comments.
     fn new(site: &dyn CommentsSite, post_id: u64) -> Self {
         let post = if post_id == 0 {
             None
         } else {
             site.post(post_id)
         };
+        let readable = |post: &hyscribe_model::Post| {
+            site.can_post("read_post", post)
+                && (post.password.is_empty() || site.can_post("edit_post", post))
+        };
+        if post.as_ref().is_some_and(|post| !readable(post)) {
+            return ListedPost {
+                name: None,
+                heading: "Comments".into(),
+                view_link: String::new(),
+                bar_view: None,
+                hidden: true,
+            };
+        }
         // `_draft_or_post_title()` and its editor's link.
         let listed = (post_id > 0).then(|| {
             let title = post.as_ref().map(|post| esc_html(&admin_title(post)));
@@ -1185,21 +1205,20 @@ impl ListedPost {
             .map_or_else(String::new, |(_, label, href)| {
                 format!("<a href=\"{href}\" class=\"comments-view-item-link\">{label}</a>")
             });
-        let bar_view = viewed
-            .filter(|(post, ..)| site.can_post("read_post", post))
-            .map(|(post, label, href)| match post.status.as_str() {
-                "draft" => {
-                    let preview = preview_link(site, post, &href, &[]);
-                    let preview = String::from_utf8_lossy(&preview).into_owned();
-                    (label, preview, Some(post.id))
-                }
-                _ => (label, href, None),
-            });
+        let bar_view = viewed.map(|(post, label, href)| match post.status.as_str() {
+            "draft" => {
+                let preview = preview_link(site, post, &href, &[]);
+                let preview = String::from_utf8_lossy(&preview).into_owned();
+                (label, preview, Some(post.id))
+            }
+            _ => (label, href, None),
+        });
         ListedPost {
             name: listed.map(|(_, name)| name),
             heading,
             view_link,
             bar_view,
+            hidden: false,
         }
     }
 }
@@ -1346,7 +1365,8 @@ pub fn edit_comments(
         &view_mode_fields(&mode),
         site.nonce("screen-options-nonce"),
     );
-    let title = screen_title(listed.name.as_deref(), counts.moderated);
+    let moderated = if listed.hidden { 0 } else { counts.moderated };
+    let title = screen_title(listed.name.as_deref(), moderated);
     let view = listed
         .bar_view
         .as_ref()

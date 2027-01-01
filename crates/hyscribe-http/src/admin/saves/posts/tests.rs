@@ -1610,6 +1610,8 @@ async fn quick_edit_edges() {
     let (answer, statuses) = quick_edit(1, &[], &post(private)).await;
     assert_eq!(answer, Ok(Answer::Page(String::new())));
     assert_eq!(statuses[0], "private hello-world ");
+    // `inherit` is dropped by `edit_post()`, as PHP drops it: the post keeps
+    // its status.
     let (answer, statuses) =
         quick_edit(1, &[], &post("_status=inherit&tax_input[category][]=1")).await;
     assert_eq!(answer, Ok(Answer::Page(String::new())));
@@ -1857,6 +1859,63 @@ async fn bulk_edit_edges() {
     assert_eq!(rows[3], "950 draft 0 open");
 }
 
+/// Quick Edit and Bulk Edit give the Trash as a status only to who may
+/// delete the post, and no internal status to anyone, a deliberate
+/// difference (docs/COMPATIBILITY.md); an administrator trashes as
+/// WordPress does.
+#[tokio::test]
+async fn list_statuses_need_their_capabilities() {
+    let _turn = turn().await;
+    let read = "SELECT CONCAT(ID, ' ', post_status) FROM wp_posts WHERE ID = 950";
+    let [editor, caps] = user(903, "a:1:{s:17:\"edit_others_posts\";b:1;}");
+    let draft = post_row(950, (1, "draft", "post"), ("Draft", "Text."), 0);
+    let sql = [editor, caps, draft.clone()];
+    let quick_edit = async |user: u64, sql: &[String], status: &str| {
+        let body = quick(
+            950,
+            &format!("screen=edit-post&post_type=post&_status={status}"),
+        );
+        tried(user, sql, ("admin-ajax", "", &body), read).await
+    };
+    let trash = "Sorry, you are not allowed to move this item to the Trash.";
+    let (answer, rows) = quick_edit(903, &sql, "trash").await;
+    assert_eq!(answer, Ok(Answer::Page(trash.into())));
+    assert_eq!(rows, ["950 draft"]);
+    for status in ["request-pending", "request-failed", "request-confirmed"] {
+        let (answer, rows) = quick_edit(1, std::slice::from_ref(&draft), status).await;
+        let refused = Ok(Answer::Page("Invalid post status.".into()));
+        assert_eq!(answer, refused, "{status}");
+        assert_eq!(rows, ["950 draft"], "{status}");
+    }
+    let (answer, rows) = quick_edit(1, std::slice::from_ref(&draft), "trash").await;
+    assert_eq!(answer, Ok(Answer::Page(String::new())));
+    assert_eq!(rows, ["950 trash"]);
+    let base = "action=edit&bulk_edit=Update&post_type=post&post[]=950";
+    let bulk_edit = async |user: u64, sql: &[String], status: &str| {
+        let query = format!("{base}&_status={status}");
+        tried(user, sql, ("edit", &query, ""), read).await
+    };
+    let counted = |answer: &Result<Answer, String>, counts: &str| matches!(answer, Ok(Answer::Redirect(to)) if to.ends_with(counts));
+    let (answer, rows) = bulk_edit(903, &sql, "trash").await;
+    assert!(
+        counted(&answer, "&updated=0&skipped=1&locked=0"),
+        "{answer:?}"
+    );
+    assert_eq!(rows, ["950 draft"]);
+    let (answer, rows) = bulk_edit(1, std::slice::from_ref(&draft), "request-completed").await;
+    assert!(
+        counted(&answer, "&updated=0&skipped=1&locked=0"),
+        "{answer:?}"
+    );
+    assert_eq!(rows, ["950 draft"]);
+    let (answer, rows) = bulk_edit(1, &[draft], "trash").await;
+    assert!(
+        counted(&answer, "&updated=1&skipped=0&locked=0"),
+        "{answer:?}"
+    );
+    assert_eq!(rows, ["950 trash"]);
+}
+
 /// An administrator posts unfiltered HTML only on a site whose constants
 /// allow it; a visitor never does.
 #[tokio::test]
@@ -1883,8 +1942,12 @@ async fn edits_of_odd_fields() {
                 WHERE ID = 1";
     let quick_edit = async |body: String| tried(1, &[], ("admin-ajax", "", &body), read).await;
     let post = |more: &str| quick(1, &format!("screen=edit-post&post_type=post&{more}"));
+    // An internal status is refused, a deliberate difference
+    // (docs/COMPATIBILITY.md); PHP saves an auto-draft as a draft.
+    let (answer, statuses) = quick_edit(post("_status=auto-draft")).await;
+    assert_eq!(answer, Ok(Answer::Page("Invalid post status.".into())));
+    assert_eq!(statuses, ["publish 1 "]);
     for (more, status) in [
-        ("_status=auto-draft", "draft 1 "),
         ("_status=bogus", "publish 1 "),
         ("post_password=secret", "publish 1 secret"),
         ("post_format=standard", "publish 1 "),
@@ -2345,4 +2408,64 @@ async fn bulk_actions_handle_attachments_as_php_does() {
             .unwrap();
         assert_eq!(rows, ["1 publish", "2 publish", "950 inherit"], "{query}");
     }
+}
+
+/// Quick Edit and Bulk Edit put a post under one its user may read, or
+/// leave it where it is; a missing one is refused alike.
+#[tokio::test]
+async fn a_new_parent_is_one_the_user_may_read() {
+    let _turn = turn().await;
+    let [author, caps] = user(900, AUTHOR);
+    let own = |parent| post_row(950, (900, "draft", "post"), ("Own", "Text."), parent);
+    let others = [
+        post_row(951, (1, "draft", "post"), ("Draft", ""), 0),
+        post_row(952, (1, "private", "post"), ("Private", ""), 0),
+        post_row(
+            953,
+            (0, "request-pending", "user_request"),
+            ("a@b.test", ""),
+            0,
+        ),
+        post_row(954, (1, "inherit", "attachment"), ("File", ""), 951),
+        post_row(955, (900, "draft", "post"), ("Own too", ""), 0),
+    ];
+    let sql = |parent| {
+        let mut sql = vec![author.clone(), caps.clone(), own(parent)];
+        sql.extend(others.clone());
+        sql
+    };
+    let read = "SELECT CAST(post_parent AS CHAR) FROM wp_posts WHERE ID = 950";
+    let quickly = async |stored: u64, parent: u64| {
+        let more = format!(
+            "post_title=Own&post_name=own&screen=edit-post&post_type=post&post_parent={parent}"
+        );
+        let fields = quick(950, &more).replace("post_author=1", "post_author=900");
+        tried(900, &sql(stored), ("admin-ajax", "", &fields), read).await
+    };
+    let at_once = async |stored: u64, parent: u64| {
+        let query =
+            format!("action=edit&bulk_edit=Update&post_type=page&post_parent={parent}&post[]=950");
+        tried(900, &sql(stored), ("edit", &query, ""), read).await
+    };
+    for parent in [951, 952, 953, 954, 999] {
+        let (answer, rows) = quickly(0, parent).await;
+        assert_eq!(rows, ["0"], "{parent}: {answer:?}");
+        let (answer, rows) = at_once(0, parent).await;
+        assert_eq!(rows, ["0"], "{parent}");
+        let skipped =
+            matches!(&answer, Ok(Answer::Redirect(to)) if to.contains("updated=0&skipped=1"));
+        assert!(skipped, "{parent}: {answer:?}");
+    }
+    for parent in [1, 2, 955] {
+        let to = [parent.to_string()];
+        let (answer, rows) = quickly(0, parent).await;
+        assert_eq!(rows, to, "{answer:?}");
+        let (answer, rows) = at_once(0, parent).await;
+        assert_eq!(rows, to, "{answer:?}");
+    }
+    let (answer, rows) = quickly(951, 951).await;
+    assert_eq!(rows, ["951"]);
+    assert!(answer.is_ok(), "{answer:?}");
+    let (answer, _) = at_once(951, 951).await;
+    assert!(matches!(&answer, Ok(Answer::Redirect(to)) if to.contains("updated=1&skipped=0")));
 }

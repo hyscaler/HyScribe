@@ -30,9 +30,9 @@ mod embed;
 pub(crate) mod footer;
 pub mod hints;
 mod icon;
-pub use icon::{favicon_url, site_icon_tags};
 mod preview;
 pub use footer::A11Y_REGIONS;
+pub use icon::{favicon_url, site_icon_tags};
 mod title;
 
 use block_styles::{BLOCK_STYLES, THEME_STYLES};

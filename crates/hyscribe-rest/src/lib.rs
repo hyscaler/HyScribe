@@ -1047,8 +1047,13 @@ fn header_values(response: &Response) -> Value {
 type Entries = Vec<(Key, Value)>;
 
 /// The JSON body's parameters, or why there are none: JSON PHP refuses
-/// with its error, `None` for a multipart form, which only PHP reads.
+/// with its error, `None` for what only PHP reads: a multipart form, and
+/// JSON of more than [`MAX_JSON_VALUES`].
 type Json = Result<Entries, Option<JsonError>>;
+
+/// The most values a JSON body is read with, all a body of the 2 MiB most
+/// routes take can hold; past them it is not ported.
+const MAX_JSON_VALUES: usize = 1 << 20;
 
 /// The request's body as `get_parameter_order()` reads it: the JSON body's
 /// parameters, and a form body's, which a method other than POST reads itself.
@@ -1066,9 +1071,8 @@ fn body_params(request: &Request, method: &str) -> (Json, Entries) {
     let json = match &kind {
         _ if multipart => Err(None),
         Some(kind) if request::is_json_media_type(kind) && !empty => {
-            hyscribe_phpser::json_decode_checked(request.body)
-                .map(entries)
-                .map_err(Some)
+            hyscribe_phpser::json_decode_bounded(request.body, MAX_JSON_VALUES)
+                .map_or(Err(None), |json| json.map(entries).map_err(Some))
         }
         _ => Ok(Vec::new()),
     };
@@ -1149,8 +1153,12 @@ fn run(site: &dyn Site, request: &Request, resumed: Option<(Pending, Outcome)>) 
     let format = json.as_ref().ok().and_then(|json| lookup(json, "format"));
     let format = format.or_else(|| get("format"));
     let xml = method == "GET" && route == oembed::EMBED.as_bytes() && format == Some(&text("xml"));
+    let (json, refused) = match json {
+        Ok(json) => (json, None),
+        Err(error) => (Vec::new(), Some(error)),
+    };
     let params = Params {
-        json: json.clone().unwrap_or_default(),
+        json,
         post: if body_method(&method) {
             post
         } else {
@@ -1198,8 +1206,8 @@ fn run(site: &dyn Site, request: &Request, resumed: Option<(Pending, Outcome)>) 
                 served.send("X-WP-Nonce", site.create_nonce());
             }
             let dispatched = match hooks::admitted(&context) {
-                Ok(()) => dispatch(&context, (&method, route), (params, json.err()), resumed),
-                Err(refused) => Ok(refused.into_response()),
+                Ok(()) => dispatch(&context, (&method, route), (params, refused), resumed),
+                Err(error) => Ok(error.into_response()),
             };
             match dispatched {
                 Ok(response) => response,
@@ -1530,9 +1538,9 @@ fn dispatch(
                 return Err(Halt::NotPorted);
             }
             if matched.regex == batch::ROUTE {
-                let (params, _, passed) = checked;
+                let (mut params, _, passed) = checked;
                 let answered = match passed {
-                    Ok(()) => Ok(batch::serve(context, &params)?),
+                    Ok(()) => Ok(batch::serve(context, &mut params)?),
                     Err(error) => Err(error),
                 };
                 (answered, params)

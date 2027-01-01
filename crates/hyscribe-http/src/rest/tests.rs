@@ -377,7 +377,9 @@ async fn people_match_php() {
     let golden = fixture_users(include_str!(
         "../../../hyscribe-rest/tests/golden/people.tsv"
     ));
-    assert_eq!(replay(&sites, &golden, false).await, (232, 0));
+    // Three visitor comment searches of each golden are left to
+    // `hyscribe_rest`'s replay, which checks their deliberate difference.
+    assert_eq!(replay(&sites, &golden, false).await, (229, 0));
     let sites = (
         ttd_site(false, dir.path()).await,
         ttd_site(true, dir.path()).await,
@@ -385,7 +387,7 @@ async fn people_match_php() {
     let golden = fixture_users(include_str!(
         "../../../hyscribe-rest/tests/golden/people-ttd.tsv"
     ));
-    assert_eq!(replay(&sites, &golden, true).await, (246, 0));
+    assert_eq!(replay(&sites, &golden, true).await, (243, 0));
 }
 
 /// The media, revisions and autosaves routes over both fixtures, but for
@@ -469,7 +471,12 @@ async fn replay(sites: &(Arc<Site>, Arc<Site>), golden: &str, hashed: bool) -> (
         let fields: Vec<&str> = line.split('\t').collect();
         let text = |i: usize| String::from_utf8(unhex(fields[i])).unwrap();
         let (who, method, target, flags) = (fields[0], fields[1], text(2), fields[3]);
-        if who != "visitor" && who != "administrator" {
+        // A visitor's comment search, which matches less than PHP's, is
+        // checked by `hyscribe_rest`'s own replay (`RestCase::kept_private`).
+        let held_back = hyscribe_testkit::rest_cases(line)
+            .iter()
+            .any(|case| case.kept_private());
+        if who != "visitor" && who != "administrator" || held_back {
             continue;
         }
         let flag = |name: &str| flags.split(',').any(|flag| flag == name);
@@ -735,6 +742,33 @@ async fn write_bodies_are_read() {
         let response = send(&site, post(multipart), body).await;
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
+}
+
+/// A form's fields reach a route that takes no upload, a file reaches the one
+/// that takes it, and a GET has no form, as `$_POST` and `$_FILES` have it.
+#[tokio::test(flavor = "multi_thread")]
+async fn forms_and_files_reach_the_routes_that_read_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = site(false, dir.path()).await;
+    let request = |method: &str, route: &str, kind: &'static str| {
+        axum::http::Request::builder()
+            .method(method)
+            .uri(format!("/?rest_route=/wp/v2/{route}"))
+            .header(header::CONTENT_TYPE, kind)
+    };
+    let multipart = "multipart/form-data; boundary=x";
+    let part = |name: &str| {
+        format!("--x\r\nContent-Disposition: form-data; name={name}\r\n\r\nx\r\n--x--")
+    };
+    let nonce = part("_wpnonce");
+    let response = send(&site, request("POST", "posts/1", multipart), &nonce).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let file = part("file; filename=a.jpg");
+    let response = send(&site, request("POST", "media", multipart), &file).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let form = "application/x-www-form-urlencoded";
+    let response = send(&site, request("GET", "posts", form), "_wpnonce=x").await;
+    assert_eq!(response.status(), StatusCode::OK);
 }
 
 /// The block editor's preloads for a post and a page as the administrator

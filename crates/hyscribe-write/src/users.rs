@@ -418,7 +418,14 @@ async fn insert(
             if old_email.as_deref() != Some(&email[..]) || fields.pass != old.pass {
                 fields.activation_key.clear();
             }
-            if stored_whole(&fields) {
+            let key = UserFields {
+                activation_key: old.activation_key.clone(),
+                ..fields.clone()
+            };
+            if key == *old {
+                // Only the reset key differs, a column no page shows.
+                step!(steps, set_activation_key(data.id, &fields.activation_key));
+            } else if stored_whole(&fields) {
                 step!(steps, update_user(data.id, &fields));
             }
             data.id
@@ -812,6 +819,21 @@ pub async fn retrieve_password(
     write: &mut Write<'_>,
     login: &[u8],
 ) -> Result<Result<Option<ResetKey>, Refusal>, Error> {
+    match lost_password_user(write, login).await? {
+        Ok(Some(id)) => get_password_reset_key(write, id).await.map(|r| r.map(Some)),
+        Ok(None) => Ok(Ok(None)),
+        Err(refusal) => Ok(Err(refusal)),
+    }
+}
+
+/// `retrieve_password( $user_login )` up to `get_password_reset_key()`,
+/// with its filters and actions: the user it gives a key (`None` when
+/// `send_retrieve_password_email` returns false), else its error, with
+/// nothing written.
+pub async fn lost_password_user(
+    write: &mut Write<'_>,
+    login: &[u8],
+) -> Result<Result<Option<u64>, Refusal>, Error> {
     let login = stripslashes(login);
     let login = php_trim(&login);
     let (mut user, mut errors) = (None, None);
@@ -874,10 +896,7 @@ pub async fn retrieve_password(
         Value::Bool(true),
         &[&login.to_vec(), &wp_user(id, &row_login, &row)],
     );
-    if send.is_empty() {
-        return Ok(Ok(None));
-    }
-    get_password_reset_key(write, id).await.map(|r| r.map(Some))
+    Ok(Ok((!send.is_empty()).then_some(id)))
 }
 
 /// The `WP_Error` of `retrieve_password()` as the hooks are handed it.

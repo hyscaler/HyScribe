@@ -30,7 +30,7 @@ hs-admin's upload forms and the REST media route take every type in WordPress's 
 
 - Uploaded files are never run. They are served as static files with `nosniff`; anything but an image, audio, video, PDF, text, CSS, JavaScript, JSON or CSV file is sent as a download, so an uploaded HTML or SVG page cannot run script on the site
 - A file is written under a temporary name inside `uploads/` and then given its name, never outside the folder; `.php`, `.html` and other types WordPress refuses are refused
-- A request body over `UPLOAD_MAX_SIZE` (and a 1 MiB allowance for its form) is refused with 413 before more of it is read; at most 16 uploads are read at once
+- A request body over `UPLOAD_MAX_SIZE` (and a 1 MiB allowance for its form) is refused with 413 before more of it is read; at most 16 uploads, or 256 MiB of them, are held at once and more wait for up to `REQUEST_TIME_LIMIT`, then answer 503. The fields of a form, its files left out, may come to 8 MiB, PHP's default `post_max_size`, whatever `UPLOAD_MAX_SIZE` is
 - Images are decoded only by memory safe Rust code on a pool of workers, with limits checked from the header before decoding: by default 32,000 pixels a side, 256,000,000 pixels, 1 GiB of working memory and no file over 64 MiB (`IMAGE_MAX_*`, see [configuration.md](configuration.md)). An image over a limit is kept without resized copies
 
 ## Login limits

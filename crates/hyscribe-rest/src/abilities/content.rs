@@ -14,7 +14,7 @@ use hyscribe_render::rest::{Passwords, Rendering};
 
 use super::core::{entries, included, invalid_filter_of, key, member, strings};
 use crate::Context;
-use crate::posts::{link, render_request};
+use crate::posts::{Kind, link, own_only, render_request};
 use crate::response::{RestError, int, list, object, text};
 
 const MAX_PER_PAGE: i64 = 100;
@@ -210,12 +210,18 @@ pub(super) fn query(context: &Context, input: &Value) -> Result<Value, RestError
             .collect()
     };
     // `perm => readable`: private posts of the user's own, without
-    // `read_private_posts`.
+    // `read_private_posts`; and, a deliberate difference
+    // (docs/COMPATIBILITY.md), the user's own posts of another status that
+    // is not public without `edit_others_posts`, so the total counts only
+    // what they are shown.
     let reads_private = context.can(&capability(&post_type, "read_private_posts"));
+    let others = context.can(&capability(&post_type, "edit_others_posts"));
+    // No status asked for here is an attachment's `inherit`.
+    let own = |status: &str| own_only(Kind::Post, status, (others, reads_private));
     query.statuses = statuses
         .into_iter()
         .map(|status| StatusFilter {
-            author: (status == "private" && !reads_private).then_some(context.user),
+            author: own(&status).then_some(context.user),
             status,
             post_type: None,
         })

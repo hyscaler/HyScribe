@@ -34,35 +34,43 @@ fn requested(params: &Params) -> Vec<Vec<u8>> {
     })
 }
 
+/// The deepest level of a dotted `_fields` path that is read: a part below
+/// it names nothing, as a field the response does not have.
+const MAX_DEPTH: usize = 64;
+
 /// The fields asked for, nested: a name with nothing under it is wanted
 /// whole.
 #[derive(Debug, Default)]
 struct Tree(Vec<(Vec<u8>, Option<Tree>)>);
 
 impl Tree {
-    /// Adds `name` and the parts under it; false under a field wanted whole.
-    fn add(&mut self, name: &[u8], rest: &[&[u8]]) -> bool {
+    /// Adds `name`, at `depth`, and the parts under it; false under a field
+    /// wanted whole.
+    fn add(&mut self, name: &[u8], rest: &[&[u8]], depth: usize) -> bool {
         for (known, child) in &mut self.0 {
             if known == name {
-                return fill(child, rest);
+                return fill(child, rest, depth);
             }
         }
         let mut child = Some(Tree::default());
-        let added = fill(&mut child, rest);
+        let added = fill(&mut child, rest, depth);
         self.0.push((name.to_vec(), child));
         added
     }
 }
 
-/// Adds `parts` under `node`; with none left, the node is wanted whole.
-fn fill(node: &mut Option<Tree>, parts: &[&[u8]]) -> bool {
+/// Adds `parts` under `node`, which is at `depth`; with none left, the node
+/// is wanted whole. Parts under [`MAX_DEPTH`] add nothing, so the node keeps
+/// only what else is asked of it, as a field not there leaves it.
+fn fill(node: &mut Option<Tree>, parts: &[&[u8]], depth: usize) -> bool {
     match (parts.split_first(), node) {
         (None, node) => {
             *node = None;
             true
         }
         (Some(_), None) => false,
-        (Some((name, rest)), Some(tree)) => tree.add(name, rest),
+        (Some(_), Some(_)) if depth >= MAX_DEPTH => true,
+        (Some((name, rest)), Some(tree)) => tree.add(name, rest, depth + 1),
     }
 }
 
@@ -71,8 +79,8 @@ fn fill(node: &mut Option<Tree>, parts: &[&[u8]]) -> bool {
 fn tree(fields: &[Vec<u8>]) -> Tree {
     let mut root = Some(Tree::default());
     for field in fields {
-        let parts: Vec<&[u8]> = field.split(|&b| b == b'.').collect();
-        if !fill(&mut root, &parts) {
+        let parts: Vec<&[u8]> = field.split(|&b| b == b'.').take(MAX_DEPTH + 1).collect();
+        if !fill(&mut root, &parts, 0) {
             break;
         }
     }
@@ -249,6 +257,48 @@ mod tests {
             assert_eq!(json_encode(&ours).unwrap(), kept, "{case}");
         }
         assert_eq!(golden.lines().count(), 17);
+    }
+
+    /// A dotted path is read [`MAX_DEPTH`] levels deep: a part below names
+    /// nothing, as a key the data does not have, however long the path.
+    #[test]
+    fn deep_paths_are_read_to_their_bound() {
+        let key = |name: &str| Key::String(name.as_bytes().to_vec());
+        let mut data = Value::Int(1);
+        for _ in 0..MAX_DEPTH + 6 {
+            data = Value::Array(vec![(key("k"), data), (key("o"), Value::Int(2))]);
+        }
+        let kept = |path: String| {
+            let params = Params {
+                get: vec![(key("_fields"), Value::String(path.into_bytes()))],
+                ..Params::default()
+            };
+            filter_fields(data.clone(), &params)
+        };
+        let under = |levels: usize, mut inner: Value| {
+            for _ in 0..levels {
+                inner = Value::Array(vec![(key("k"), inner)]);
+            }
+            inner
+        };
+        let path = |parts: usize| vec!["k"; parts].join(".");
+        // The deepest level read is kept whole.
+        let mut whole = Value::Int(1);
+        for _ in 0..6 {
+            whole = Value::Array(vec![(key("k"), whole), (key("o"), Value::Int(2))]);
+        }
+        assert_eq!(kept(path(MAX_DEPTH)), under(MAX_DEPTH, whole));
+        // A part below it is a key not there.
+        let none = under(MAX_DEPTH, Value::Array(Vec::new()));
+        assert_eq!(kept(path(MAX_DEPTH + 1)), none);
+        assert_eq!(kept(path(100_000)), none);
+        // Beside what else is asked of the level above, it takes nothing.
+        let beside = format!("{}.o,{}", path(MAX_DEPTH - 1), path(MAX_DEPTH + 1));
+        let level = vec![
+            (key("k"), Value::Array(Vec::new())),
+            (key("o"), Value::Int(2)),
+        ];
+        assert_eq!(kept(beside), under(MAX_DEPTH - 1, Value::Array(level)));
     }
 
     /// A named property that is an array becomes a `stdClass`; one that is

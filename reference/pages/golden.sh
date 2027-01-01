@@ -41,6 +41,10 @@
 #   of reference/pages/custom-css.sql, which it adds: the Additional CSS of a
 #   block theme, which goes into its global styles (the options name the
 #   theme mod custom_css_post_id)
+#   autoload-off: reference/default-install/php.sh up, over the pages, posts
+#   and options of reference/pages/autoload-off.sql, which it adds: options
+#   of several areas stored with autoload off, no and auto-off, which
+#   get_option() reads by name
 #   rendered: reference/default-install/php.sh up, over the posts of
 #   reference/rest/rendered.sql, which it adds: players, playlists and embeds
 # A hashed run also writes the day it ran as pages-<list>.clock (noon UTC,

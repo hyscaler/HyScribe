@@ -706,6 +706,9 @@ fn map_meta_cap(data: &dyn CapabilityData, user: &User, cap: &str, args: &[Value
             } else {
                 post
             };
+            if post.post_type == "user_request" {
+                return one("manage_options");
+            }
             let Some(post_type) = user.post_type(&post.post_type) else {
                 return one("edit_others_posts");
             };
@@ -957,6 +960,11 @@ fn post_caps(data: &dyn CapabilityData, user: &User, cap: &str, args: &[Value]) 
     if delete
         && (option_int(data, "page_for_posts") == id || option_int(data, "page_on_front") == id)
     {
+        return vec!["manage_options".into()];
+    }
+    // Its title is a person's email address: PHP asks for an editor's
+    // capabilities, HyScribe for those of its screens.
+    if post.post_type == "user_request" {
         return vec!["manage_options".into()];
     }
     let Some(post_type) = user.post_type(&post.post_type) else {

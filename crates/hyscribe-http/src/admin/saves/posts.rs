@@ -570,6 +570,30 @@ pub(super) struct Edit {
     pub(super) autosave: bool,
 }
 
+/// Whether `data` leaves the post under its `current` parent, or under one
+/// the user may read, which PHP does not check: the lists name the parent.
+async fn parent_allowed(
+    write: &mut Write<'_>,
+    (user, constants): (u64, Constants),
+    current: u64,
+    data: &Data,
+) -> Result<bool, Error> {
+    let parent = data.get("post_parent").map_or(0, Value::to_int);
+    // A negative parent is saved as none.
+    let parent = u64::try_from(parent).unwrap_or_default();
+    if parent == 0 || parent == current {
+        return Ok(true);
+    }
+    let found = write.post(parent).await?;
+    // An attachment's status, which reading it goes by, may be its parent's.
+    let cap = match found {
+        Some(found) if found.post_type == "attachment" => "edit_post",
+        _ => "read_post",
+    };
+    let caps = Caps::load(write, user, Some(parent), constants).await?;
+    Ok(caps.can(cap, &[Value::Int(parent.cast_signed())]))
+}
+
 /// The date's parts, `aa` to `ss`: integers as PHP reads them, or none;
 /// a part that is not a whole number is not ported.
 fn units(data: &Data) -> Result<[Option<i64>; 6], Error> {
@@ -583,6 +607,29 @@ fn units(data: &Data) -> Result<[Option<i64>; 6], Error> {
         return Err(Error::Unported("a date part that is not a whole number"));
     }
     Ok(parts.map(|part| part.map(|part| Value::String(part).to_int())))
+}
+
+/// The statuses a list's save never gives a post: PHP saves them as asked
+/// (`auto-draft` as a draft). `inherit`, an attachment's own, is dropped by
+/// `edit_post()` before this, as in PHP.
+const INTERNAL: [&str; 5] = [
+    "auto-draft",
+    "request-pending",
+    "request-confirmed",
+    "request-failed",
+    "request-completed",
+];
+
+/// Why the post `id` may not be given the status `key`, a deliberate
+/// difference from PHP (docs/COMPATIBILITY.md): the Trash needs
+/// `delete_post`, and an internal status is never given; none when it may.
+pub(super) fn status_refusal(caps: &Caps, id: u64, key: &str) -> Option<&'static str> {
+    if INTERNAL.contains(&key) {
+        return Some("Invalid post status.");
+    }
+    let deletes = || caps.can("delete_post", &[Value::Int(id.cast_signed())]);
+    let refused = "Sorry, you are not allowed to move this item to the Trash.";
+    (key == "trash" && !deletes()).then_some(refused)
 }
 
 /// `_wp_translate_postdata( true, $data )`: the data, or its error message.
@@ -626,6 +673,9 @@ pub(super) fn translate(
     let mut status = data.text("post_status");
     if data.filled("post_status") {
         let key = hyscribe_kses::sanitize_key(&status.take().unwrap_or_default());
+        if let Some(refused) = status_refusal(caps, saved.id, &key) {
+            return Ok(Err(refused));
+        }
         let key = if key == "auto-draft" {
             "draft".into()
         } else {
@@ -922,6 +972,10 @@ pub(super) async fn edit_post(
         Ok(data) => data,
         Err(message) => return Ok(Some(message)),
     };
+    let acting = (asked.user, site.constants());
+    if !parent_allowed(write, acting, post.parent, &data).await? {
+        return Ok(Some("Invalid post parent ID."));
+    }
     if let Some(format) = data.get("post_format") {
         set_post_format(write, id, &format.to_php_string()).await?;
     }
@@ -1614,6 +1668,11 @@ async fn bulk_edit_posts(
             skipped += 1;
             continue;
         };
+        let acting = (asked.user, site.constants());
+        if !parent_allowed(write, acting, post.parent, &data).await? {
+            skipped += 1;
+            continue;
+        }
         if let Some(format) = shared.get("post_format") {
             set_post_format(write, id, &format.to_php_string()).await?;
         }

@@ -13,7 +13,8 @@ use hyscribe_mail::{Action as PrivacyAction, Mail, User};
 use hyscribe_phpser::{Value, addslashes, is_empty_string};
 use hyscribe_write::privacy::{admin_notified, user_request_action_confirmed};
 use hyscribe_write::users::{
-    ResetKey, register_new_user, registration_failed, reset_password, retrieve_password,
+    ResetKey, get_password_reset_key, lost_password_user, register_new_user, registration_failed,
+    reset_password,
 };
 
 use super::{LoginReads, Names, redirected};
@@ -80,7 +81,9 @@ fn reset_mail(reads: &LoginReads, key: &ResetKey) -> Mail {
 
 /// A posted lost password form: `retrieve_password()` of
 /// `$_POST['user_login']`, then the check your email screen, or
-/// `redirect_to` kept on the site; else the form with PHP's error.
+/// `redirect_to` kept on the site; else the form with PHP's error. A
+/// request whose mail the reset limits would refuse writes no new key and
+/// answers as a mail not sent.
 pub(super) fn lost_password(
     reads: &LoginReads,
     request: &Request,
@@ -99,16 +102,36 @@ pub(super) fn lost_password(
     // `wp_safe_redirect()` of an array (never empty from a form) is PHP's fatal
     // error, after the write.
     let fatal = matches!(redirect_to, Some(Value::Array(_)));
+    let client = reads.client.as_ref().ok().copied().flatten();
+    let mailer = &reads.site.mailer;
     let retrieved = reads.reads.block_on(async {
         let mut write = writer.begin().await?;
-        let retrieved = retrieve_password(&mut write, &login).await?;
+        let id = match lost_password_user(&mut write, &login).await? {
+            Ok(id) => id,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        // A mail the reset limits refuse leaves the stored key as it was.
+        if id.is_some_and(|id| mailer.reset_refused(id, client)) {
+            return Ok(Ok(None));
+        }
+        let retrieved = match id {
+            Some(id) => get_password_reset_key(&mut write, id).await?.map(Some),
+            None => Ok(None),
+        };
         // A refusal wrote nothing, so committing it changes nothing.
         let committed = if fatal { Ok(()) } else { write.commit().await };
-        committed.map(|()| retrieved).map_err(Into::into)
+        let committed = committed.map_err(hyscribe_write::Error::from);
+        committed.map(|()| retrieved.map(Some))
     });
     let key = match retrieved {
         Ok(Ok(_)) if fatal => return ((StatusCode::NOT_IMPLEMENTED, Vec::new()), Vec::new()),
-        Ok(Ok(key)) => key,
+        Ok(Ok(None)) => {
+            // The page of a mail not sent, as the limits refuse it below.
+            let refused = Some(("retrieve_password_email_failure", EMAIL_FAILURE));
+            let page = lost_password_page(reads, request, action, refused);
+            return ((StatusCode::OK, page), Vec::new());
+        }
+        Ok(Ok(Some(key))) => key,
         Ok(Err(refusal)) => {
             let refused = Some((refusal.code, refusal.message.as_str()));
             let page = lost_password_page(reads, request, action, refused);
@@ -126,12 +149,9 @@ pub(super) fn lost_password(
         return (redirected(headers, location), Vec::new());
     };
     let mail = reset_mail(reads, &key);
-    let mailer = &reads.site.mailer;
-    let sent = reads.reads.block_on(mailer.retrieve_password(
-        mail.clone(),
-        key.id,
-        reads.client.as_ref().ok().copied().flatten(),
-    ));
+    let sent = reads
+        .reads
+        .block_on(mailer.retrieve_password(mail.clone(), key.id, client));
     if !sent {
         // The key is kept, as PHP keeps it when its mail fails.
         let refused = Some(("retrieve_password_email_failure", EMAIL_FAILURE));

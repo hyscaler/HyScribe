@@ -2993,7 +2993,8 @@ async fn a_users_posts_go_with_it_as_in_php() {
 /// A picture in the uploads' folder of this month, which the goldens mask.
 async fn picture(w: &mut Write<'_>, ctx: &Context) -> Result<String> {
     let now = super::current_time(w, ctx.now).await?;
-    let (year, month) = (&now[..4], &now[5..7]);
+    let mut date = now.split('-');
+    let (year, month) = (date.next().unwrap(), date.next().unwrap());
     Ok(format!("{year}/{month}/picture.jpg"))
 }
 

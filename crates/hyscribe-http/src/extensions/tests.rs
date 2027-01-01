@@ -5530,6 +5530,104 @@ async fn a_copy_is_read_for_the_person_of_a_page_alone() {
     asked.await.unwrap();
 }
 
+/// `get_the_excerpt()` in a REST route: a published post for anyone, the
+/// draft page of the install for who may read it alone, and no post of a
+/// type the extension may not read, nor one that is not there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_route_reads_the_excerpt_of_posts_the_person_may_read() {
+    let site = crate::tests::classic::site_on(&fixture_database(), "").await;
+    let person = |user: u64| {
+        let viewer = Viewer::default();
+        viewer.set(user, Arc::new(|_: &str, _: &[Value]| false));
+        viewer
+    };
+    // Nobody, a user the site does not have and the administrator.
+    let visitor = reading(person(0), None, None).await;
+    let stranger = reading(person(999_999), None, None).await;
+    let admin = reading(person(1), None, None).await;
+    for live in [&visitor, &stranger, &admin] {
+        live.2.read_from(&site);
+    }
+    let asked = tokio::task::spawn_blocking(move || {
+        let excerpt = |live: &Live, id: i64, may: bool| {
+            let name = "get_the_excerpt".to_string();
+            let call = hyscribe_ext::ContextCall::Get(name, vec![Value::Int(id)]);
+            live.context(&call, &|_| may)
+        };
+        for live in [&visitor, &stranger, &admin] {
+            let Ok(Value::String(text)) = excerpt(live, 1, true) else {
+                panic!("a published post has an excerpt");
+            };
+            let text = String::from_utf8(text).unwrap();
+            assert!(text.contains("Welcome to WordPress"), "{text}");
+            assert_eq!(excerpt(live, 1, false), Err(UNSERVED.into()));
+            assert_eq!(excerpt(live, 999_999, true), Err(UNSERVED.into()));
+            assert_eq!(excerpt(live, 0, true), Err(UNSERVED.into()));
+        }
+        // The privacy policy page is a draft.
+        assert_eq!(excerpt(&visitor, 3, true), Err(UNSERVED.into()));
+        assert_eq!(excerpt(&stranger, 3, true), Err(UNSERVED.into()));
+        assert!(excerpt(&admin, 3, true).is_ok());
+        let text = context_get(&admin, "get_the_excerpt", &[text("1")]);
+        assert_eq!(text, Err(UNSERVED.into()));
+    });
+    asked.await.unwrap();
+}
+
+/// Only a REST route reads an excerpt this way: with no REST user, as on a
+/// screen or a front end page that is not being rendered, it is not served
+/// even for a published post.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_excerpt_is_not_read_outside_a_route() {
+    let site = crate::tests::classic::site_on(&fixture_database(), "").await;
+    let viewer = Viewer::default();
+    viewer.log_in(1, true);
+    let signed_in = reading(viewer, None, None).await;
+    let visitor = reading(Viewer::default(), None, None).await;
+    for live in [&signed_in, &visitor] {
+        live.2.read_from(&site);
+    }
+    let asked = tokio::task::spawn_blocking(move || {
+        for live in [&signed_in, &visitor] {
+            let name = "get_the_excerpt".to_string();
+            let call = hyscribe_ext::ContextCall::Get(name, vec![Value::Int(1)]);
+            assert!(live.context(&call, &|_| true).is_err());
+        }
+    });
+    asked.await.unwrap();
+}
+
+/// A post with a password answers `get_the_excerpt()` in a route as
+/// WordPress does without the cookie, to everyone, the administrator too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_route_reads_a_protected_post_s_excerpt_as_php_does() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = reads_content().await;
+    let lock = "UPDATE wp_posts SET post_password = 'secret' WHERE ID = 831";
+    crate::tests::private_views::execute(&db, lock).await;
+    let site = crate::tests::classic::site_on(&db, "").await;
+    let person = |user: u64| {
+        let viewer = Viewer::default();
+        viewer.set(user, Arc::new(|_: &str, _: &[Value]| false));
+        viewer
+    };
+    let visitor = reading(person(0), None, None).await;
+    let admin = reading(person(1), None, None).await;
+    for live in [&visitor, &admin] {
+        live.2.read_from(&site);
+    }
+    let asked = tokio::task::spawn_blocking(move || {
+        let name = "get_the_excerpt".to_string();
+        for live in [&visitor, &admin] {
+            let call = hyscribe_ext::ContextCall::Get(name.clone(), vec![Value::Int(831)]);
+            let got = live.context(&call, &|_| true);
+            let said = b"There is no excerpt because this is a protected post.";
+            assert_eq!(got, Ok(Value::String(said.to_vec())));
+        }
+    });
+    asked.await.unwrap();
+}
+
 /// A page an extension inserts is one whatever its fields leave out.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_is_inserted_as_a_page() {

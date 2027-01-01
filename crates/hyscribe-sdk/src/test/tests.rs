@@ -2434,6 +2434,14 @@ fn basics_are_the_host_s() {
             r#"wp_get_global_styles[Json("[\"color\"]"), Json("{\"block_name\":\"core/code\",\"transforms\":[\"resolve-variables\"]}")]"#,
             Value::Int(2),
         ),
+        (
+            r#"wp_get_global_stylesheet[Json("[\"variables\",\"presets\"]")]"#,
+            text(":root{--a:1}"),
+        ),
+        (
+            r#"wp_get_global_stylesheet[Json("[]")]"#,
+            text(":root{--a:1}body{b:c}"),
+        ),
     ];
     host.state(|state| {
         let values = values.map(|(name, value)| (name.to_string(), value));
@@ -2453,6 +2461,9 @@ fn basics_are_the_host_s() {
     let resolved = site::wp_get_global_styles_resolved;
     assert_eq!(resolved(&[], None), Ok(Value::Int(1)));
     assert_eq!(resolved(&["color"], Some("core/code")), Ok(Value::Int(2)));
+    let sheet = site::wp_get_global_stylesheet;
+    assert_eq!(sheet(&["variables", "presets"]), Ok(":root{--a:1}".into()));
+    assert_eq!(sheet(&[]), Ok(":root{--a:1}body{b:c}".into()));
     host.state(|state| state.fails.insert("context.get"));
     assert_eq!(site::wp_max_upload_size(), Err(failed("context.get")));
 }

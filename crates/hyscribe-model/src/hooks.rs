@@ -186,6 +186,11 @@ pub trait Dispatch: Send + Sync {
     fn taxonomies(&self) -> Vec<RegisteredTaxonomy> {
         Vec::new()
     }
+    /// The rules, post types and taxonomies extensions registered, in the
+    /// order registered.
+    fn rewritten(&self) -> Vec<RewriteItem> {
+        Vec::new()
+    }
     /// `get_registered_settings()` of the extensions: each option and the
     /// arguments of its last registration.
     fn settings(&self) -> Vec<(String, Value)> {
@@ -412,6 +417,34 @@ pub struct RegisteredTaxonomy {
 /// The taxonomies the extensions of this thread's request registered.
 pub fn taxonomies() -> Vec<RegisteredTaxonomy> {
     current().map_or_else(Vec::new, |dispatch| dispatch.taxonomies())
+}
+
+/// What an extension registered that makes rewrite rules, in the order
+/// `init` registered it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RewriteItem {
+    /// `add_rewrite_rule()`: the regex, the query, and whether `$after` is `top`.
+    Rule(String, String, bool),
+    /// `register_post_type()`: its name and arguments.
+    PostType(String, Value),
+    /// `register_taxonomy()`.
+    Taxonomy(RegisteredTaxonomy),
+    /// `add_rewrite_endpoint()`: the name, the `EP_*` bits and the query var.
+    Endpoint(String, u32, Option<String>),
+    /// `add_rewrite_tag()`: the tag, its regex and its query.
+    Tag(String, String, String),
+}
+
+/// The rules, post types and taxonomies the extensions of this thread's
+/// request registered, as `WP_Rewrite` generates its rules from them.
+pub fn rewritten() -> Vec<RewriteItem> {
+    current().map_or_else(Vec::new, |dispatch| dispatch.rewritten())
+}
+
+/// Whether extensions answer the hooks of this thread: a request they serve,
+/// not the command line.
+pub fn in_scope() -> bool {
+    current().is_some()
 }
 
 /// The settings the extensions of this thread's request registered.

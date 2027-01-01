@@ -8867,6 +8867,46 @@ fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
     assert_eq!(scripts.is(true, "head", "enqueued"), Some(false));
 }
 
+/// `wp_add_inline_style()` called more than once for a handle on an hs-admin
+/// screen keeps every text, in the order added, as `WP_Styles` does; code
+/// that is empty or `0` is taken by none, and its `style` tags go.
+#[test]
+fn admin_inline_styles_of_one_handle_are_all_kept_in_order() {
+    struct Plain;
+    impl hyscribe_admin::assets::Urls for Plain {
+        fn site_url(&self) -> String {
+            "http://wp.test".into()
+        }
+        fn admin_url(&self, path: &str) -> String {
+            format!("http://wp.test/hs-admin/{path}")
+        }
+        fn fill(&self, text: &str) -> String {
+            text.into()
+        }
+    }
+    let theme = Theme::new(true);
+    let style = Asset {
+        kind: AssetKind::Style,
+        handle: "plain".into(),
+        src: "p.css".into(),
+        deps: Vec::new(),
+        version: Some("1.0".into()),
+        placement: "all".into(),
+    };
+    theme.register_asset("plug", &style).unwrap();
+    theme.enqueue(AssetKind::Style, "plain").unwrap();
+    for css in ["<style>x{}</style>", "", "0", "y{}", ".z{color:red}"] {
+        theme
+            .add_inline(AssetKind::Style, "plain", (css, false))
+            .unwrap();
+    }
+    let mut assets = Assets::new();
+    theme.admin_assets(&mut assets, true);
+    let printed = String::from_utf8(assets.print_admin_styles(&Plain)).unwrap();
+    let expected = "<style id=\"plain-inline-css\">\nx{}\ny{}\n.z{color:red}\n/*# sourceURL=plain-inline-css */\n</style>";
+    assert!(printed.contains(expected), "{printed}");
+}
+
 /// A script's data other than its `module_dependencies` is kept on the
 /// admin's screen as `add_data()` keeps it: a deferred script prints
 /// `defer`.

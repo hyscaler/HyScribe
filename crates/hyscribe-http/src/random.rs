@@ -140,51 +140,7 @@ pub(crate) fn post_types(
         .collect()
 }
 
-/// Whether a post type registered with `args` is publicly queryable and
-/// randomable, as `WP_Post_Type::set_props()` decides: `publicly_queryable`
-/// is by default `public`, and `randomable` is by default `publicly_queryable`
-/// with a `has_archive`.
-pub(crate) fn kind_of(args: &Value) -> (bool, bool) {
-    let entries = args.as_array().unwrap_or_default();
-    let given = |key| lookup(entries, key).filter(|value| **value != Value::Null);
-    let truthy = |value: &Value| !value.is_empty();
-    let public = given("public").is_some_and(truthy);
-    let queryable = given("publicly_queryable").map_or(public, truthy);
-    let randomable = given("randomable").map_or(
-        queryable && given("has_archive").is_some_and(truthy),
-        truthy,
-    );
-    (queryable, randomable)
-}
-
-/// The randomable post types an extension registered, each with the slug of
-/// its rule under the random base (`WP_Rewrite::random_rewrite_rules()`):
-/// `has_archive` when it is a string, else the rewrite slug, which is the
-/// type's name unless given; none for a type with `rewrite` off.
-pub(crate) fn rule_types(registered: Vec<(String, Value)>) -> Vec<(String, String)> {
-    let mut types = Vec::new();
-    for (name, args) in registered {
-        if !kind_of(&args).1 {
-            continue;
-        }
-        let entries = args.as_array().unwrap_or_default();
-        let text = |value: Option<&Value>| match value {
-            Some(Value::String(text)) => Some(String::from_utf8_lossy(text).into_owned()),
-            _ => None,
-        };
-        let rewrite = lookup(entries, "rewrite");
-        let slug = match rewrite {
-            Some(Value::Bool(false)) => continue,
-            Some(Value::Array(given)) => text(lookup(given, "slug")),
-            _ => None,
-        };
-        let slug = text(lookup(entries, "has_archive"))
-            .or(slug)
-            .unwrap_or_else(|| name.clone());
-        types.push((name, slug));
-    }
-    types
-}
+pub(crate) use hyscribe_write::rewrite::{kind_of, rule_types};
 
 /// A request for random content of post types that cannot be: a 404 when
 /// a rewrite rule asked for it, as `/random/` does, else the archive as it

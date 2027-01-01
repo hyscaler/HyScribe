@@ -1587,6 +1587,40 @@ async fn own_meta_is_written_as_php_s() {
     assert_eq!(answered, (6 * 58, 0));
 }
 
+/// The user meta the test extension registers in its `ext_user_meta` state is
+/// what the users' routes are given, and none of it reaches the posts'.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_users_routes_are_given_the_user_meta_extensions_registered() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = r#"a:1:{i:0;s:31:"hyscribe-test/hyscribe-test.php";}"#;
+    fresh_with(&format!(
+        "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_user_meta', '1', 'on');\n\
+         UPDATE wp_options SET option_value = '{active}' WHERE option_name = 'active_plugins';"
+    ))
+    .await;
+    let plugins = crate::admin::saves::plugins::tests::approved();
+    let (dir, uploads) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let site = Arc::into_inner(uploading(dir.path(), uploads.path()).await).unwrap();
+    let runtime = hyscribe_ext::Runtime::new(plugins.path(), plugins.path());
+    let mut site = site.with_runtime(runtime);
+    site.running = crate::extensions::request(&site, "/");
+    assert!(site.running.is_some());
+    let site = Arc::new(site);
+    let handle = Handle::current();
+    let kept = tokio::task::spawn_blocking(move || {
+        let rest = Rest::new(LoginReads::new(&site, handle, now()), &site, 0, None);
+        let rest: &dyn hyscribe_rest::Site = &rest;
+        (rest.registered_user_meta(), rest.registered_meta())
+    })
+    .await
+    .unwrap();
+    let (users, posts) = kept;
+    let keys: Vec<_> = users.iter().map(|meta| meta.key.as_str()).collect();
+    assert_eq!(keys, ["_ext_bio"]);
+    assert_eq!(users[0].subtype, "");
+    assert!(posts.iter().all(|meta| meta.key != "_ext_bio"));
+}
+
 /// Core's meta whose value is NULL, read and written over
 /// (`reference/rest/null-meta.list`).
 #[tokio::test(flavor = "multi_thread")]

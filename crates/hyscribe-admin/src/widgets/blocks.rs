@@ -11,7 +11,7 @@ use crate::admin_bar::BarSite;
 use crate::assets::Assets;
 use crate::editor::form::block_scripts;
 use crate::editor::page::{block_editor_data, editor_assets};
-use crate::editor::settings::{Editor, Settings, get_block_editor_settings};
+use crate::editor::settings::{Editor, Settings, block_categories_for, get_block_editor_settings};
 use crate::list_table::NONCE;
 use crate::media::{MEDIA_SCRIPTS, MEDIA_STYLES, enqueue_media};
 use crate::menu::Screen;
@@ -80,7 +80,9 @@ pub(crate) fn customize_widgets(site: &dyn PostsSite, assets: &mut Assets) {
         json(&settings)
     );
     assets.add_inline_script("wp-customize-widgets", "after", &editor);
-    let [categories, definitions, bindings] = block_scripts(site).into_owned();
+    // `get_block_categories( $block_editor_context )`, asked again here.
+    let given = block_categories_for(Editor::CustomizeWidgets);
+    let [categories, definitions, bindings] = block_scripts(site, &given).into_owned();
     for script in [&definitions, &bindings, &categories] {
         assets.add_inline_script("wp-blocks", "after", script);
     }
@@ -133,7 +135,8 @@ pub fn block_widgets(site: &dyn WidgetsSite, preloads: &Value, request: &Request
         "wp.domReady( function() {{\n\t\t\twp.editWidgets.initialize( \"widgets-editor\", {} );\n\t\t}} );",
         json(&settings(site))
     );
-    let [categories, definitions, bindings] = block_scripts(site).into_owned();
+    let given = block_categories_for(Editor::Widgets);
+    let [categories, definitions, bindings] = block_scripts(site, &given).into_owned();
     let more = |assets: &mut Assets| {
         editor_assets(site, assets, preloads);
         for script in [&definitions, &bindings, &categories] {

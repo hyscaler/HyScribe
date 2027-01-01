@@ -203,6 +203,56 @@ async fn the_global_settings_and_styles_are_php_s() {
     let classic = crate::rest::tests::packages::serving(dir.path(), "hs-json", "").await;
     let golden = include_str!("../../../tests/golden/global-data-hs-json.tsv");
     global_data(&classic, golden);
+    // The stylesheet follows the same choice: a classic package's own global
+    // styles, not the embedded theme's.
+    let name = "wp_get_global_stylesheet";
+    let on_block = asked(&block, name, &[]).unwrap();
+    let on_classic = asked(&classic, name, &[]).unwrap();
+    assert_ne!(on_classic, Value::String(Vec::new()));
+    assert_ne!(on_block, on_classic);
+}
+
+/// `wp_get_global_stylesheet( $types )` is the global styles' stylesheet of
+/// the types asked for, the three of a default when there are none, `null`
+/// or an empty list; what is no list of text is not served.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_global_stylesheet_is_asked_by_type() {
+    let site = site(&[]).await;
+    let global = site.theme.global_styles();
+    let sheet = |css: String| Value::String(css.into_bytes());
+    let list = |names: &[&str]| {
+        let names = names.iter().zip(0..);
+        Value::Array(names.map(|(name, at)| (Key::Int(at), text(name))).collect())
+    };
+    let name = "wp_get_global_stylesheet";
+    let whole = asked(&site, name, &[]).unwrap();
+    assert_eq!(whole, sheet(global.stylesheet()));
+    assert_eq!(asked(&site, name, &[Value::Null]).unwrap(), whole);
+    assert_eq!(asked(&site, name, &[list(&[])]).unwrap(), whole);
+    let variables = asked(&site, name, &[list(&["variables"])]).unwrap();
+    assert_eq!(variables, sheet(global.stylesheet_of("variables")));
+    assert_ne!(variables, whole);
+    let several = asked(&site, name, &[list(&["presets", "variables"])]).unwrap();
+    let both = format!(
+        "{}{}",
+        global.stylesheet_of("variables"),
+        global.stylesheet_of("presets")
+    );
+    assert_eq!(several, sheet(both));
+    // A name that is no type makes nothing.
+    assert_eq!(
+        asked(&site, name, &[list(&["x"])]),
+        Ok(sheet(String::new()))
+    );
+    for refused in [text("variables"), Value::Int(1)] {
+        assert_eq!(asked(&site, name, &[refused]), Err(UNSERVED));
+    }
+    let numbered = Value::Array(vec![(Key::Int(0), Value::Int(3))]);
+    assert_eq!(asked(&site, name, &[numbered]), Err(UNSERVED));
+    assert_eq!(
+        asked(&site, name, &[Value::Null, Value::Null]),
+        Err(UNSERVED)
+    );
 }
 
 /// The theme's own origin is refused rather than answered as something else,

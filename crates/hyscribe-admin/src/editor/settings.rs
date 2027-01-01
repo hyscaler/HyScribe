@@ -443,6 +443,56 @@ pub enum Editor<'p> {
 /// and the nonces that lock and save it.
 const WITHHELD: [&str; 2] = ["postLock", "postLockUtils"];
 
+/// The `WP_Block_Editor_Context` the filters of the editor are handed: its
+/// `name` and the ID of its post.
+fn context(editor: Editor) -> Value {
+    let (name, post) = match editor {
+        Editor::Post(post) => ("core/edit-post", Some(post)),
+        Editor::Site(post) => ("core/edit-site", post),
+        Editor::Widgets => ("core/edit-widgets", None),
+        Editor::CustomizeWidgets => ("core/customize-widgets", None),
+    };
+    let post = post.map_or(Value::Null, |post| Value::Int(post.id.cast_signed()));
+    object(vec![("name", text(name)), ("post", post)])
+}
+
+/// Whether a block category an extension's filter answers has the shape the
+/// editor reads: a `slug` and a `title` that are text, and an `icon` that is
+/// text or `null` when it has one.
+fn category_shaped(category: &Value) -> bool {
+    let named = |key| match category.get_str(key) {
+        Some(Value::String(text)) => !text.is_empty(),
+        _ => false,
+    };
+    let icon = matches!(
+        category.get_str("icon"),
+        None | Some(Value::Null | Value::String(_))
+    );
+    matches!(category, Value::Array(_)) && named("slug") && named("title") && icon
+}
+
+/// `get_block_categories( $context )` for `editor`: the default categories
+/// through `block_categories_all`, handed the context. An answer that is no
+/// array leaves the categories as they were; of an array, the categories
+/// the editor cannot read are dropped, and the rest are listed in order.
+pub fn block_categories_for(editor: Editor) -> Value {
+    let hook = "block_categories_all";
+    let default = block_categories();
+    if !has_filter(hook) {
+        return default;
+    }
+    let args = || vec![context(editor)];
+    let answer = apply_filters_among_with(hook, default.clone(), args, Vec::new());
+    match answer {
+        Value::Array(categories) => {
+            let kept = categories.into_iter().map(|(_, each)| each);
+            let kept = kept.filter(category_shaped).zip(0..);
+            Value::Array(kept.map(|(each, n)| (Key::Int(n), each)).collect())
+        }
+        _ => default,
+    }
+}
+
 /// `block_editor_settings_all`, handed the context's `name` and the ID of
 /// its post. What is no array is no settings, and leaves them as they were.
 fn filtered(mut settings: Settings, editor: Editor) -> Settings {
@@ -455,14 +505,7 @@ fn filtered(mut settings: Settings, editor: Editor) -> Settings {
         let held = settings.0.iter_mut().find(|(k, _)| *k == key);
         held.map(|(_, value)| (name, std::mem::take(value)))
     });
-    let (name, post) = match editor {
-        Editor::Post(post) => ("core/edit-post", Some(post)),
-        Editor::Site(post) => ("core/edit-site", post),
-        Editor::Widgets => ("core/edit-widgets", None),
-        Editor::CustomizeWidgets => ("core/customize-widgets", None),
-    };
-    let post = post.map_or(Value::Null, |post| Value::Int(post.id.cast_signed()));
-    let context = object(vec![("name", text(name)), ("post", post)]);
+    let context = context(editor);
     let given = Value::Array(settings.0);
     let args = || vec![context];
     let answer = apply_filters_among_with(hook, given.clone(), args, Vec::new());
@@ -479,6 +522,8 @@ fn filtered(mut settings: Settings, editor: Editor) -> Settings {
 /// options give.
 pub fn get_block_editor_settings(site: &dyn PostsSite, custom: Settings, editor: Editor) -> Value {
     let mut settings = defaults(site);
+    // `get_block_editor_settings()` has the filtered categories, under `custom`.
+    settings.set("blockCategories", block_categories_for(editor));
     for (key, value) in custom.0 {
         settings.set(&String::from_utf8_lossy(&key.to_php_string()), value);
     }

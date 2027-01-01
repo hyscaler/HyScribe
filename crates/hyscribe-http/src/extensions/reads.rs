@@ -127,7 +127,12 @@ pub(super) fn answer(
             let post = post(reads, id, readable)?;
             let value = match &field[..] {
                 b"comment_status" => post.map(|post| post.comment_status.into_bytes()),
+                b"ping_status" => post.map(|post| post.ping_status.into_bytes()),
                 b"comment_count" => post.map(|post| post.comment_count.to_string().into_bytes()),
+                // The addresses to ping and already pinged are text of the post
+                // as its content is: of a post a visitor sees.
+                b"to_ping" => pings(site, reads, post)?.map(|pings| pings.0),
+                b"pinged" => pings(site, reads, post)?.map(|pings| pings.1),
                 field => shown(reads, post)?
                     .map(|post| match field {
                         b"post_title" => Ok(post.title),
@@ -524,6 +529,21 @@ fn shown(reads: &Reads<'_>, post: Option<Post>) -> Result<Option<Post>, &'static
         Some(post) if post_status(reads, &post) != "publish" => Err(HIDDEN),
         post => Ok(post),
     }
+}
+
+/// The `to_ping` and `pinged` columns of a post.
+type PingColumns = (Vec<u8>, Vec<u8>);
+
+/// `to_ping` and `pinged` of a post a visitor sees.
+fn pings(
+    site: &Site,
+    reads: &Reads<'_>,
+    post: Option<Post>,
+) -> Result<Option<PingColumns>, &'static str> {
+    let Some(post) = shown(reads, post)? else {
+        return Ok(None);
+    };
+    Ok(reads.wait(site.db.post_pings(post.id)))
 }
 
 /// The capabilities of a post that take its ID, which `user_can()` answers

@@ -1086,6 +1086,43 @@ fn endpoints_and_tags_follow_the_rules_in_order() {
     let tail = rewritten.len().checked_sub(added.len()).unwrap();
     assert_eq!(rewritten[tail..], added);
     assert!(matches!(rewritten[tail - 1], crate::Rewritten::Rule(_)));
+    // The dispatcher hands the same list to the writes that store the rules.
+    use hyscribe_model::hooks::{Dispatch, RewriteItem};
+    let items = Dispatch::rewritten(&request);
+    assert_eq!(items.len(), rewritten.len());
+    let mut seen = [false; 5];
+    for (item, own) in items.iter().zip(&rewritten) {
+        match (item, own) {
+            (RewriteItem::Rule(regex, query, top), crate::Rewritten::Rule(rule)) => {
+                assert_eq!((regex, query, *top), (&rule.regex, &rule.query, rule.top));
+                seen[0] = true;
+            }
+            (RewriteItem::PostType(name, args), crate::Rewritten::PostType(own, given)) => {
+                assert_eq!((name, args), (own, given));
+                seen[1] = true;
+            }
+            (RewriteItem::Taxonomy(item), crate::Rewritten::Taxonomy(own)) => {
+                assert_eq!(item.name, own.name);
+                assert_eq!(item.object_types, own.object_types);
+                seen[2] = true;
+            }
+            (RewriteItem::Endpoint(name, places, var), crate::Rewritten::Endpoint(own)) => {
+                assert_eq!(
+                    (name, *places, var),
+                    (&own.name, own.places, &own.query_var)
+                );
+                seen[3] = true;
+            }
+            (RewriteItem::Tag(tag, regex, query), crate::Rewritten::Tag(own)) => {
+                assert_eq!((tag, regex, query), (&own.tag, &own.regex, &own.query));
+                seen[4] = true;
+            }
+            _ => panic!("{item:?} is not {own:?}"),
+        }
+    }
+    // Rules, endpoints and tags are there; types and taxonomies need another
+    // state, which `Request::rewritten` and its mapping do alike.
+    assert!(seen[0] && seen[3] && seen[4]);
     let vars = request.query_vars();
     let vars: Vec<&str> = vars.iter().map(String::as_str).skip(9).collect();
     let own = ["ext-api", "ext/file/x", "ext-orders", "ext_pay", "ext-year"];

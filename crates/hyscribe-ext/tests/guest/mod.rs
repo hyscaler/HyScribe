@@ -659,7 +659,7 @@ pub fn grants() -> Grants {
         ),
         shortcodes: names("ext ext_gone"),
         options: names(
-            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life ext_template ext_probe ext_part ext_templates ext_form_note ext_inside ext_unchecked ext_parts ext_shop_page ext_init ext_vars ext_admin ext_permalinks ext_endpoints ext_clients ext_term_screens ext_screens ext_mail_log ext_boxes ext_classic ext_loop ext_media ext_shown ext_layout ext_unshown",
+            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life ext_template ext_probe ext_part ext_templates ext_form_note ext_inside ext_unchecked ext_parts ext_shop_page ext_init ext_vars ext_admin ext_permalinks ext_endpoints ext_clients ext_term_screens ext_screens ext_mail_log ext_boxes ext_classic ext_loop ext_media ext_user_meta ext_shown ext_layout ext_unshown",
         ),
         meta: names("_ext _ext_* ext_priority ext_labels ext_count ext_unshown"),
         read_meta: names("_ext _thumbnail_id"),

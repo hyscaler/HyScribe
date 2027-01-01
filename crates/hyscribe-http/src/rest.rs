@@ -239,6 +239,18 @@ impl hyscribe_rest::Plugins for Routes<'_> {
     }
 }
 
+/// The meta keys of an extension's `register_meta()` calls as the REST API
+/// reads them.
+fn registered_keys(keys: Vec<hyscribe_ext::MetaKey>) -> Vec<hyscribe_rest::RegisteredMeta> {
+    keys.into_iter()
+        .map(|key| hyscribe_rest::RegisteredMeta {
+            subtype: key.subtype,
+            key: key.key,
+            args: key.args,
+        })
+        .collect()
+}
+
 impl hyscribe_rest::Site for Rest<'_> {
     fn plugins(&self) -> Option<&dyn hyscribe_rest::Plugins> {
         let plugins = self.plugins.as_ref();
@@ -253,14 +265,14 @@ impl hyscribe_rest::Site for Rest<'_> {
         let Some(running) = &self.site.running else {
             return Vec::new();
         };
-        let keys = running.request.post_meta_keys();
-        keys.into_iter()
-            .map(|key| hyscribe_rest::RegisteredMeta {
-                subtype: key.subtype,
-                key: key.key,
-                args: key.args,
-            })
-            .collect()
+        registered_keys(running.request.post_meta_keys())
+    }
+
+    fn registered_user_meta(&self) -> Vec<hyscribe_rest::RegisteredMeta> {
+        let Some(running) = &self.site.running else {
+            return Vec::new();
+        };
+        registered_keys(running.request.user_meta_keys())
     }
 
     fn extension_block_styles(&self) -> (bool, Vec<(String, Value)>) {

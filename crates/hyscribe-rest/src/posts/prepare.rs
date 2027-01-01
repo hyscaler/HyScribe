@@ -631,9 +631,17 @@ pub(super) fn shown_meta<'a>(
     context: &'a Context,
     post_type: &str,
 ) -> Vec<(&'a crate::RegisteredMeta, MetaType)> {
+    shown_among(&context.catalog().metas, post_type)
+}
+
+/// [`shown_meta`] over the keys `metas` registered, of whatever object.
+pub(crate) fn shown_among<'a>(
+    metas: &'a [crate::RegisteredMeta],
+    subtype_of: &str,
+) -> Vec<(&'a crate::RegisteredMeta, MetaType)> {
     let mut registered: Vec<&crate::RegisteredMeta> = Vec::new();
-    for subtype in ["", post_type] {
-        for meta in &context.catalog().metas {
+    for subtype in ["", subtype_of] {
+        for meta in metas {
             if meta.subtype != subtype {
                 continue;
             }
@@ -661,7 +669,7 @@ pub(super) fn shown_meta<'a>(
 
 /// The type of a registered meta's value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum MetaType {
+pub(crate) enum MetaType {
     Integer,
     Boolean,
     String,
@@ -719,22 +727,29 @@ fn registered_meta(context: &Context, post_type: &str, id: u64) -> Vec<(String, 
     let shown = shown_meta(context, post_type).into_iter();
     shown
         .map(|(meta, kind)| {
-            let schema = meta_schema(meta, kind);
             let rows = context.site.post_meta_all(id, &meta.key);
-            let rows = rows.into_iter().map(stored);
-            // `get_metadata()` gives a key with no row its default.
-            let mut values: Vec<Value> = rows.collect();
-            if values.is_empty() {
-                values.extend(meta.args.get_str("default").cloned());
-            }
-            let shown = |value: &Value| kind.shown(value, &schema);
-            let value = match single(meta) {
-                true => values.first().map_or_else(|| kind.empty(), shown),
-                false => list(values.iter().map(shown).collect()),
-            };
-            (meta.key.clone(), value)
+            (meta.key.clone(), meta_value_of((meta, kind), rows))
         })
         .collect()
+}
+
+/// One registered meta's value as `WP_REST_Meta_Fields::get_value()` shows
+/// it, from the `rows` the object holds.
+pub(crate) fn meta_value_of(
+    (meta, kind): (&crate::RegisteredMeta, MetaType),
+    rows: Vec<Option<Vec<u8>>>,
+) -> Value {
+    let schema = meta_schema(meta, kind);
+    // `get_metadata()` gives a key with no row its default.
+    let mut values: Vec<Value> = rows.into_iter().map(stored).collect();
+    if values.is_empty() {
+        values.extend(meta.args.get_str("default").cloned());
+    }
+    let shown = |value: &Value| kind.shown(value, &schema);
+    match single(meta) {
+        true => values.first().map_or_else(|| kind.empty(), shown),
+        false => list(values.iter().map(shown).collect()),
+    }
 }
 
 /// The schema of one value of the meta, with what `show_in_rest` adds.

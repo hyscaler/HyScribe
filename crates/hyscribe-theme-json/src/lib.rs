@@ -375,18 +375,47 @@ impl GlobalStyles {
     /// `wp_get_global_stylesheet( array( $kind ) )` in the admin, block
     /// styles included: `variables`, `styles`, `presets` or `custom-css`.
     pub fn stylesheet_of(&self, kind: &str) -> String {
-        let types = Types {
-            variables: kind == "variables",
-            styles: kind == "styles",
-            presets: kind == "presets",
-            custom_css: kind == "custom-css",
+        self.stylesheet_for(&[kind])
+    }
+
+    /// `wp_get_global_stylesheet( $types )`, block styles included: the
+    /// variables first when `variables` is among `types`, then the rest of
+    /// the types in one stylesheet; none given is `variables`, `styles` and
+    /// `presets`. A name that is none of the types makes nothing.
+    pub fn stylesheet_for(&self, types: &[&str]) -> String {
+        let default = ["variables", "styles", "presets"];
+        let types = if types.is_empty() {
+            &default[..]
+        } else {
+            types
         };
+        let has = |kind: &str| types.contains(&kind);
         let options = Options {
             blocks: true,
             base_layout: self.base_layout,
             ..Options::default()
         };
-        self.tree().stylesheet(types, &STYLESHEET_ORIGINS, options)
+        let tree = self.tree();
+        let mut css = String::new();
+        if has("variables") {
+            let only = Types {
+                variables: true,
+                styles: false,
+                presets: false,
+                custom_css: false,
+            };
+            css = tree.stylesheet(only, &STYLESHEET_ORIGINS, options);
+        }
+        let rest = Types {
+            variables: false,
+            styles: has("styles"),
+            presets: has("presets"),
+            custom_css: has("custom-css"),
+        };
+        if rest.styles || rest.presets || rest.custom_css {
+            css.push_str(&tree.stylesheet(rest, &STYLESHEET_ORIGINS, options));
+        }
+        css
     }
 
     fn main_stylesheet(&self, blocks: bool) -> String {

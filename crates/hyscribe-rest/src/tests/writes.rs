@@ -2681,6 +2681,53 @@ fn a_new_user_s_preferences_are_planned() {
     assert_eq!(served.status, 201);
 }
 
+/// A write that names a key an extension registered for users is answered
+/// 501 before anything is written, as is any write PHP does that is not
+/// ported; the preferences and keys not registered or not shown in REST are
+/// planned as before.
+#[test]
+fn a_registered_user_meta_is_not_written() {
+    let meta = |key: &str, args: &str| RegisteredMeta {
+        subtype: String::new(),
+        key: key.into(),
+        args: hyscribe_phpser::json_decode(args.as_bytes()).unwrap(),
+    };
+    let site = super::Oracle {
+        user_metas: vec![
+            meta(
+                "ext_nick",
+                r#"{"type":"string","single":true,"show_in_rest":true}"#,
+            ),
+            meta("ext_quiet", r#"{"type":"string","single":true}"#),
+        ],
+        ..super::Oracle::over(super::content::default_install(), false)
+    };
+    let planned = |method: &'static str, target: &str, body: &str| {
+        let asked = Asked::new("administrator", method, target, body);
+        let (plan, served) = on(&site, &asked, Outcome::Written(1));
+        (plan.is_some(), served.status)
+    };
+    let new = r#"{"username":"nick","email":"nick@example.test","password":"pw","meta":"#;
+    assert_eq!(
+        planned("PUT", "/wp/v2/users/1", r#"{"meta":{"ext_nick":"Ada"}}"#),
+        (false, 501)
+    );
+    assert_eq!(
+        planned(
+            "POST",
+            "/wp/v2/users",
+            &format!(r#"{new}{{"ext_nick":"Ada"}}}}"#)
+        ),
+        (false, 501)
+    );
+    assert_eq!(
+        planned("PUT", "/wp/v2/users/1", r#"{"meta":{"ext_quiet":"Ada"}}"#),
+        (true, 200)
+    );
+    let preferences = r#"{"meta":{"persisted_preferences":{"a":1}}}"#;
+    assert_eq!(planned("PUT", "/wp/v2/users/1", preferences), (true, 200));
+}
+
 /// A comment of `kind` the tests add: on post 2 unless said, as the user
 /// `user`, approved `approved`.
 fn added(id: u64, kind: &str, parent: u64, user: u64, approved: &str) -> CommentRow {

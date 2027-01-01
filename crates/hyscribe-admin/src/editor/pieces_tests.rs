@@ -858,15 +858,22 @@ impl hooks::Dispatch for Cards {
 fn each_editor_gets_only_this_request_s_blocks_with_script_tags_escaped() {
     let site = Role("default:administrator");
     // A site with no extension block shares the theme's cached scripts.
+    let default = blocks::block_categories();
     assert!(matches!(
-        form::block_scripts(&site),
+        form::block_scripts(&site, &default),
         std::borrow::Cow::Borrowed(_)
     ));
-    let plain = form::block_scripts(&site).into_owned();
+    let plain = form::block_scripts(&site, &default).into_owned();
+    // Other categories than the default's make their own script.
+    let other = Value::Array(Vec::new());
+    let changed = form::block_scripts(&site, &other);
+    assert!(matches!(changed, std::borrow::Cow::Owned(_)));
+    assert_eq!(changed[0], "wp.blocks.setCategories( [] );");
+    assert_eq!(changed[1..], plain[1..]);
     let dispatch: std::sync::Arc<dyn hooks::Dispatch> = std::sync::Arc::new(Cards);
     hooks::scoped(&dispatch, || {
         assert!(matches!(
-            form::block_scripts(&site),
+            form::block_scripts(&site, &default),
             std::borrow::Cow::Owned(_)
         ));
         let fields = blocks::server_block_settings(site.active_theme(), None);
@@ -931,6 +938,6 @@ fn each_editor_gets_only_this_request_s_blocks_with_script_tags_escaped() {
             assert!(!definitions.contains("</script>"));
         }
     });
-    assert_eq!(form::block_scripts(&site).as_ref(), &plain);
+    assert_eq!(form::block_scripts(&site, &default).as_ref(), &plain);
     assert!(!plain[1].contains("ext/card"));
 }

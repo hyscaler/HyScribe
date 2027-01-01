@@ -6,7 +6,8 @@
 //! `wp_insert_user()` or `wp_update_user()` and `WP_User::add_role()`, or
 //! `wp_delete_user()`. A new password of one's own, which logs one in
 //! again, is not ported; the mails PHP sends are not sent yet. `meta` is
-//! the persisted preferences only, as core registers it.
+//! the persisted preferences, as core registers it; a key an extension
+//! registered for users is read, and a write naming one is not ported.
 
 use hyscribe_model::UserQuery;
 use hyscribe_model::hooks::editable_role;
@@ -16,6 +17,7 @@ use hyscribe_render::formatting::{illegal_user_login, insert_error_message, sani
 use super::{ITEM, ME, PREFERENCES, ROUTE, as_me, get_user, prepare};
 use crate::Context;
 use crate::hooks::pre_insert;
+use crate::posts::prepare::shown_among;
 use crate::posts::write::{Outcome, Plan, Write, Writing, invalid};
 use crate::request::{Arg, Params, Sanitize, arg, force_arg, slug, typed};
 use crate::response::{Response, RestError, list, object, text};
@@ -324,6 +326,23 @@ fn prepared(params: &Params, id: u64) -> UserSave {
     }
 }
 
+/// A `meta` that names a key an extension registered for users is not ported:
+/// PHP writes it with the user, so it is answered 501 before anything is
+/// written, as its other writes are.
+fn registered_meta_given(context: &Context, params: &Params) -> Result<(), RestError> {
+    let Some(given) = params.get("meta").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    let own = context.site.registered_user_meta();
+    let named = shown_among(&own, "")
+        .into_iter()
+        .any(|(meta, _)| lookup(given, &meta.key).is_some());
+    if named {
+        return Err(RestError::not_ported());
+    }
+    Ok(())
+}
+
 /// `create_item()` up to `wp_insert_user()`.
 fn plan_create(context: &Context, params: &Params) -> Result<Plan, RestError> {
     if params.get("id").is_some_and(|id| !id.is_empty()) {
@@ -331,6 +350,7 @@ fn plan_create(context: &Context, params: &Params) -> Result<Plan, RestError> {
     }
     let roles = roles(params).unwrap_or_default();
     check_roles(context, None, &roles)?;
+    registered_meta_given(context, params)?;
     let mut save = prepared(params, 0);
     (save.preferences, save.meta_error) = meta_update(context, params, None);
     let save = pre_insert(context, "user", save, params)?;
@@ -409,6 +429,7 @@ fn plan_update(context: &Context, params: &Params) -> Result<Plan, RestError> {
     if user.id == context.user && params.get("password").is_some() {
         return Err(RestError::not_ported());
     }
+    registered_meta_given(context, params)?;
     let mut save = prepared(params, user.id);
     (save.preferences, save.meta_error) = meta_update(context, params, Some(user.id));
     let save = pre_insert(context, "user", save, params)?;

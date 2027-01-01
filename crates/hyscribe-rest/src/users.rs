@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! `WP_REST_Users_Controller`: `/wp/v2/users`, `/wp/v2/users/me` and
-//! `/wp/v2/users/<id>`, read only. The owner can turn the public users
+//! `/wp/v2/users/<id>`. The owner can turn the public users
 //! endpoint off: a visitor then sees no user as having published
 //! posts.
 
@@ -12,6 +12,7 @@ use hyscribe_render::user_avatar_url;
 
 use crate::fields::{Properties, fields_for_response, item_response, links_wanted};
 use crate::filters::entry;
+use crate::posts::prepare::{meta_value_of, shown_among};
 use crate::request::{Arg, Params, Sanitize, collection_args, typed};
 use crate::response::{Response, RestError, int, list, object, paginate_at, text};
 use crate::schema::{parse_list, prepare_value};
@@ -623,19 +624,29 @@ fn as_object(value: Value) -> Value {
 }
 
 /// `WP_REST_Meta_Fields::get_value()`: the persisted preferences, in the
-/// edit context only.
+/// edit context only, then the keys extensions registered for users with
+/// `show_in_rest`, in each context.
 fn meta(context: &Context, params: &Params, user: u64) -> Value {
-    if params.context() != b"edit" {
-        return Value::Array(Vec::new());
+    let mut fields: Vec<(Key, Value)> = Vec::new();
+    let named = |name: &str| Key::String(name.as_bytes().to_vec());
+    if params.context() == b"edit" {
+        let key = format!("{}persisted_preferences", context.site.table_prefix());
+        let stored = context.site.user_meta_all(user, &key);
+        let value = match stored.first() {
+            None => Value::Array(Vec::new()),
+            Some(stored) => stored.as_deref().map_or(Value::Null, crate::unserialized),
+        };
+        let schema = hyscribe_phpser::json_decode(PREFERENCES.as_bytes()).unwrap_or_default();
+        let prefs = prepare_value(&value, &schema, "");
+        fields.push((named("persisted_preferences"), prefs));
     }
-    let key = format!("{}persisted_preferences", context.site.table_prefix());
-    let stored = context.site.user_meta_all(user, &key);
-    let value = match stored.first() {
-        None => Value::Array(Vec::new()),
-        Some(stored) => stored.as_deref().map_or(Value::Null, crate::unserialized),
-    };
-    let schema = hyscribe_phpser::json_decode(PREFERENCES.as_bytes()).unwrap_or_default();
-    object([("persisted_preferences", prepare_value(&value, &schema, ""))])
+    let own = context.site.registered_user_meta();
+    for (registered, kind) in shown_among(&own, "") {
+        let rows = context.site.user_meta_all(user, &registered.key);
+        let shown = meta_value_of((registered, kind), rows);
+        fields.push((named(&registered.key), shown));
+    }
+    Value::Array(fields)
 }
 
 /// The roles of a user: those of its capabilities meta the site defines.

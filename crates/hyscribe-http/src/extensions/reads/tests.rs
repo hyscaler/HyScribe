@@ -252,6 +252,9 @@ async fn posts_are_read_of_readable_types_only() {
     for (name, args) in [
         ("get_permalink", "[831]"),
         ("get_post_field", "[\"comment_count\", 831]"),
+        ("get_post_field", "[\"ping_status\", 831]"),
+        ("get_post_field", "[\"to_ping\", 831]"),
+        ("get_post_field", "[\"pinged\", 831]"),
         ("the_title_attribute", "[831]"),
         ("get_the_terms", "[831, \"category\"]"),
         ("count_user_posts", "[801, [\"post\", \"secret\"], true]"),
@@ -976,6 +979,48 @@ async fn post_dates_are_field_reads() {
         said("post_modified_gmt"),
         Ok("\"2026-11-05 12:12:12\"".into())
     );
+}
+
+/// `get_post_field()` of `ping_status`, `to_ping` and `pinged` reads the
+/// columns of that name: the status as `comment_status` is read, of any
+/// post of a readable type, the addresses as the content is, of a post a
+/// visitor sees; none for a post that is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn ping_fields_are_field_reads() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = crate::extensions::tests::reads_content().await;
+    let update = "UPDATE wp_posts SET ping_status = 'closed', \
+         to_ping = 'http://a.test/x\nhttp://b.test/y', pinged = 'http://c.test/z' WHERE ID = 831";
+    crate::tests::private_views::execute(&db, update).await;
+    let theme_of = async |db: &hyscribe_config::Database| {
+        let site = Arc::try_unwrap(site_on(db, "").await).ok().unwrap();
+        let site = Arc::new(site);
+        let theme = Theme::default();
+        theme.read_from(&site);
+        (theme, site)
+    };
+    let (theme, _site) = theme_of(&db).await;
+    let said =
+        |field: &str, id: u64| told(&theme, "get_post_field", &format!("[\"{field}\", {id}]"));
+    assert_eq!(said("ping_status", 831), Ok("\"closed\"".into()));
+    assert_eq!(
+        said("to_ping", 831),
+        Ok("\"http:\\/\\/a.test\\/x\\nhttp:\\/\\/b.test\\/y\"".into())
+    );
+    assert_eq!(said("pinged", 831), Ok("\"http:\\/\\/c.test\\/z\"".into()));
+    // A post that is gone has none, as for the other fields.
+    for field in ["ping_status", "to_ping", "pinged"] {
+        assert_eq!(said(field, 999_999), Ok("\"\"".into()), "{field}");
+    }
+    // A draft shows its status, but not the addresses.
+    let draft = "UPDATE wp_posts SET post_status = 'draft' WHERE ID = 831";
+    crate::tests::private_views::execute(&db, draft).await;
+    let (theme, _site) = theme_of(&db).await;
+    let said = |field: &str| told(&theme, "get_post_field", &format!("[\"{field}\", 831]"));
+    assert_eq!(said("ping_status"), Ok("\"closed\"".into()));
+    for field in ["to_ping", "pinged"] {
+        assert_eq!(said(field), Err(HIDDEN.to_string()), "{field}");
+    }
 }
 
 /// A search that is no text and an argument `get_terms()` is not served

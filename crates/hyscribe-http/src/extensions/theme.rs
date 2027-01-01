@@ -3635,9 +3635,7 @@ fn replay(state: &State, assets: &mut Assets, styles: bool, from: usize) {
                 assets.add_inline_script(handle, position, data);
             }
             AdminAsset::Inline(AssetKind::Style, handle, data, _) => {
-                let css = Value::String(without_tags(data, "style").into_bytes());
-                let after = Value::Array(vec![(Key::Int(0), css)]);
-                assets.set_style_data(handle, "after", after);
+                assets.add_inline_style(handle, data);
             }
             AdminAsset::Data(handle, key, value) if key == "module_dependencies" => {
                 let list = hyscribe_phpser::json_decode(value.as_bytes());

@@ -307,6 +307,12 @@ pub trait Site {
     fn registered_meta(&self) -> Vec<RegisteredMeta> {
         vec![]
     }
+    /// The user meta keys the active extensions registered with
+    /// `register_meta( 'user', ... )`, in the order registered: only keys the
+    /// extension holds under its `[users] meta` and none core keeps secret.
+    fn registered_user_meta(&self) -> Vec<RegisteredMeta> {
+        vec![]
+    }
 }
 
 /// `register_meta( 'post', $key, $args )`, as an extension made it.

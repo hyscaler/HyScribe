@@ -1899,6 +1899,46 @@ impl Live {
         })
     }
 
+    /// `get_the_excerpt( $id )` in a REST route, of a post of a type the
+    /// extension may read that the person asking may read: a published post
+    /// for anyone, any other where `read_post` allows it. A protected post
+    /// answers as WordPress does without its cookie. Any other post answers
+    /// as none does.
+    fn rest_excerpt(
+        &self,
+        id: &Value,
+        readable: &(dyn Fn(&str) -> bool + Sync),
+    ) -> Result<Value, String> {
+        let (Value::Int(id), Some(site)) = (id, self.2.site()) else {
+            return Err(UNSERVED.into());
+        };
+        if *id <= 0 {
+            return Err(UNSERVED.into());
+        }
+        let user = self.current();
+        let id = id.cast_unsigned();
+        let found = tokio::task::block_in_place(|| {
+            let handle = Handle::current();
+            let reads = crate::reads::Reads::new(&site, handle.clone());
+            let post = reads.wait(site.db.post(id));
+            let post = post.filter(|post| readable(&post.post_type));
+            let may = post.as_ref().is_some_and(|post| {
+                let ask = [Value::Int(id.cast_signed())];
+                hyscribe_render::attachment::post_status(&reads, post) == "publish"
+                    || user_can((&site, handle, crate::now()), user, ("read_post", &ask))
+            });
+            let excerpt = post.filter(|_| may).map(|post| {
+                let theme = crate::active_theme(&site, &reads);
+                hyscribe_render::global::kept(|| hyscribe_render::the_excerpt(theme, &reads, &post))
+            });
+            reads.finish().map(|()| excerpt)
+        });
+        found
+            .map_err(failed)?
+            .map(Value::String)
+            .ok_or_else(|| UNSERVED.to_string())
+    }
+
     /// `determine_locale()`, its filters not fired: in an action, in Ajax, on
     /// hs-admin and for a request asking so the user's `locale`, else the
     /// site's. Not served before the user of hs-admin or such a request is
@@ -2700,6 +2740,10 @@ impl hyscribe_ext::Site for Live {
             Get(name, args) => match (name.as_str(), args.as_slice()) {
                 ("get_post", [id]) => self.post_to_copy(id, readable, false),
                 ("get_post_custom_keys", [id]) => self.post_to_copy(id, readable, true),
+                // A page answers it over its own post and viewer.
+                ("get_the_excerpt", [id]) if !self.2.paged() && self.4.rest_reader().is_some() => {
+                    self.rest_excerpt(id, readable)
+                }
                 ("determine_locale", []) => self.determine_locale().map(Value::String),
                 ("switch_to_locale", [Value::String(locale)]) => self.switch_to_locale(locale),
                 // No switch is served, so there is none to go back from.
@@ -2713,12 +2757,11 @@ impl hyscribe_ext::Site for Live {
         }
     }
 
-    /// For the REST route's user or the hs-admin screen's, when they may list
-    /// users; the front end lists no users to anyone. A cron event, an
-    /// activation, an upgrade and an uninstall have no such person, whoever
-    /// started them, and list none.
     /// Any user for a person who may list users, under `[users] queries`;
-    /// else the users `[users] served` shows them.
+    /// else the users `[users] served` shows them. The person is the REST
+    /// route's user or the hs-admin screen's; the front end lists no users to
+    /// anyone. A cron event, an activation, an upgrade and an uninstall have
+    /// no such person, whoever started them, and list none.
     fn list_users(&self, list: &UserList, grants: &Grants) -> Result<Option<Value>, String> {
         let reader = self.4.rest_reader();
         let (_, lists_users) = reader.unwrap_or_else(|| self.4.logged_in());

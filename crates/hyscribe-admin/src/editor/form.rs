@@ -14,7 +14,7 @@ use hyscribe_render::theme::Theme;
 use hyscribe_render::user_avatar_url;
 
 use super::boxes::{Placed, available_script, sortables};
-use super::settings::Settings;
+use super::settings::{Editor, Settings, block_categories_for};
 use super::variations::{Variations, own_variations};
 use crate::admin_bar::{BarSite, Browser};
 use crate::list_table::wp_referer_field;
@@ -203,22 +203,26 @@ pub const SCRIPTS: [&str; 15] = [
 /// The editors' inline scripts of `wp-blocks`: the block categories, the
 /// server's block definitions and the bindings sources. They are kept with
 /// the theme unless an extension's types add to them.
-pub(crate) fn block_scripts(site: &dyn PostsSite) -> Cow<'_, [String; 3]> {
+///
+/// `categories` are the ones the editor is given: where an extension's
+/// `block_categories_all` changed them, the scripts are made for them.
+pub(crate) fn block_scripts<'a>(
+    site: &'a dyn PostsSite,
+    categories: &Value,
+) -> Cow<'a, [String; 3]> {
     let theme = site.active_theme();
+    let unchanged = *categories == super::blocks::block_categories();
     match own_variations(site) {
-        None if hyscribe_model::hooks::block_names().is_empty() => {
-            Cow::Borrowed(theme.block_scripts(|| built_scripts(theme, None)))
+        None if unchanged && hyscribe_model::hooks::block_names().is_empty() => {
+            Cow::Borrowed(theme.block_scripts(|| built_scripts(theme, None, categories)))
         }
-        own => Cow::Owned(built_scripts(theme, own.as_ref())),
+        own => Cow::Owned(built_scripts(theme, own.as_ref(), categories)),
     }
 }
 
-fn built_scripts(theme: &Theme, own: Option<&Variations>) -> [String; 3] {
+fn built_scripts(theme: &Theme, own: Option<&Variations>, categories: &Value) -> [String; 3] {
     [
-        format!(
-            "wp.blocks.setCategories( {} );",
-            json(&super::blocks::block_categories())
-        ),
+        format!("wp.blocks.setCategories( {} );", json(categories)),
         format!(
             "wp.blocks.unstable__bootstrapServerSideBlockDefinitions({});",
             json(&super::blocks::server_block_settings(theme, own))
@@ -237,8 +241,10 @@ pub fn scripts_after(
     post: &Post,
     placed: &[Placed],
 ) -> Vec<(&'static str, String)> {
+    // `get_block_categories( $post )`, asked again for the script.
+    let categories = block_categories_for(Editor::Post(post));
     vec![
-        ("wp-blocks", block_scripts(site).join("\n")),
+        ("wp-blocks", block_scripts(site, &categories).join("\n")),
         (
             "heartbeat",
             "jQuery( function() {\n\t\twp.heartbeat.interval( 10 );\n\t} );".into(),

@@ -6196,6 +6196,7 @@ const UNGRANTED: &[&str] = &[
     "wp_max_upload_size",
     "wp_get_global_settings",
     "wp_get_global_styles",
+    "wp_get_global_stylesheet",
     "sanitize_text_field",
     "sanitize_email",
     "sanitize_title",

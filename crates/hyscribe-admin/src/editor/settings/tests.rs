@@ -167,6 +167,88 @@ fn asked(answers: &[(&str, Value)], editor: Editor) -> (Value, hyscribe_testkit:
     (settings, given.unwrap())
 }
 
+/// `block_categories_all` is handed the default categories and the context,
+/// and an answer is kept as far as it has the shape the editor reads: no
+/// array leaves the defaults, of an array the categories without text for a
+/// slug and a title, or with an icon that is neither text nor null, go.
+#[test]
+fn block_categories_go_through_their_filter() {
+    let post = Post {
+        id: 7,
+        ..Post::default()
+    };
+    let hook = "block_categories_all";
+    let default = block_categories();
+    let (plain, fired) =
+        hyscribe_testkit::hooks::recorded(&[], || block_categories_for(Editor::Post(&post)));
+    assert_eq!(plain, default);
+    assert!(fired.iter().any(|(name, ..)| name == hook));
+
+    let category = |slug: &str, title: &str, icon: Value| {
+        object(vec![
+            ("slug", text(slug)),
+            ("title", text(title)),
+            ("icon", icon),
+        ])
+    };
+    let shop = category("shop", "Shop", Value::Null);
+    let dash = category("dash", "Dash", text("admin-post"));
+    let answer = Value::Array(vec![
+        (Key::String(b"first".to_vec()), shop.clone()),
+        (Key::Int(5), object(vec![("slug", text("untitled"))])),
+        (Key::Int(6), category("blank", "", Value::Null)),
+        (Key::Int(7), category("odd", "Odd", Value::Int(1))),
+        (Key::Int(8), text("shop")),
+        (Key::Int(9), Value::Array(Vec::new())),
+        (Key::Int(10), dash.clone()),
+        (
+            Key::Int(11),
+            object(vec![("slug", text("bare")), ("title", text("Bare"))]),
+        ),
+    ]);
+    let kept = Value::Array(vec![
+        (Key::Int(0), shop),
+        (Key::Int(1), dash),
+        (
+            Key::Int(2),
+            object(vec![("slug", text("bare")), ("title", text("Bare"))]),
+        ),
+    ]);
+    let ask = || block_categories_for(Editor::Post(&post));
+    let (got, fired) = hyscribe_testkit::hooks::recorded(&[(hook, answer.clone())], ask);
+    assert_eq!(got, kept);
+    let (name, given, args) = fired.into_iter().next().unwrap();
+    assert_eq!(name, hook);
+    assert_eq!(given, default);
+    let context = object(vec![
+        ("name", text("core/edit-post")),
+        ("post", Value::Int(7)),
+    ]);
+    assert_eq!(args[..], [context]);
+    let (got, _) = hyscribe_testkit::hooks::recorded(&[(hook, text("none"))], ask);
+    assert_eq!(got, default);
+    // An empty list is an answer too.
+    let none = Value::Array(Vec::new());
+    let (got, _) = hyscribe_testkit::hooks::recorded(&[(hook, none.clone())], ask);
+    assert_eq!(got, none);
+
+    // The editor's settings carry them, under what its caller sets.
+    let site = crate::tests::Role("default:administrator");
+    let settings = |custom: Settings| {
+        let answers = [(hook, answer.clone())];
+        let ask = || get_block_editor_settings(&site, custom, Editor::Site(None));
+        hyscribe_testkit::hooks::recorded(&answers, ask).0
+    };
+    let settings_value = settings(Settings(Vec::new()));
+    assert_eq!(settings_value.get_str("blockCategories"), Some(&kept));
+    let mut custom = Settings(Vec::new());
+    custom.set("blockCategories", text("mine"));
+    assert_eq!(
+        settings(custom).get_str("blockCategories"),
+        Some(&text("mine"))
+    );
+}
+
 /// The filter is handed the settings, null for who holds the post and its
 /// nonces, and the context with the post's ID; those come back to what it
 /// answers, `canEditCSS` after it. An answer that is no array changes

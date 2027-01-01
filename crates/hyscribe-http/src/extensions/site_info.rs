@@ -24,6 +24,7 @@ pub(super) const NAMES: &[&str] = &[
     "wp_max_upload_size",
     "wp_get_global_settings",
     "wp_get_global_styles",
+    "wp_get_global_stylesheet",
 ];
 
 /// The version of WordPress HyScribe answers as, `$wp_version`.
@@ -90,8 +91,34 @@ pub(super) fn answer(
             // `_wp_array_get()` answers all of them for a path with nothing.
             found.unwrap_or(all).clone()
         }
+        // `$types` is a list of type names; the stylesheet is the site's own
+        // global styles over the theme's, as for the settings and styles.
+        ("wp_get_global_stylesheet", [] | [_]) => {
+            let types = stylesheet_types(args.first())?;
+            let running = site.running.as_ref();
+            let running = running.filter(|running| running.request.templates().is_some());
+            let classic = running.map(|own| crate::classic_global_styles(site, reads, own));
+            let global = classic.as_deref().unwrap_or(site.theme.global_styles());
+            let types: Vec<&str> = types.iter().map(String::as_str).collect();
+            Value::String(global.stylesheet_for(&types).into_bytes())
+        }
         _ => return Err(UNSERVED),
     })
+}
+
+/// The type names of `$types`: a list of text, none for `null` or the empty
+/// list; anything else is not served.
+fn stylesheet_types(given: Option<&Value>) -> Result<Vec<String>, &'static str> {
+    let list = match given {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(value) => value.as_array().ok_or(UNSERVED)?,
+    };
+    list.iter()
+        .map(|(_, name)| match name {
+            Value::String(name) => Ok(String::from_utf8_lossy(name).into_owned()),
+            _ => Err(UNSERVED),
+        })
+        .collect()
 }
 
 /// The path `$path` and `$context` name, `block_name` before it, and whether
@@ -111,9 +138,9 @@ fn global_path(args: &[Value]) -> Result<(Vec<Key>, bool), &'static str> {
             }
             b"origin" if value.to_php_string() == b"base" => return Err(UNSERVED),
             b"transforms" => {
-                let transforms = value.as_array().unwrap_or_default().iter();
+                let transforms = value.as_array().unwrap_or_default();
                 resolved = transforms
-                    .into_iter()
+                    .iter()
                     .any(|(_, name)| name.as_bytes() == Some(b"resolve-variables"));
             }
             _ => {}
@@ -163,9 +190,6 @@ fn bloginfo(
     })
 }
 
-#[cfg(test)]
-mod tests;
-
 /// The `style.css` of the installed classic theme `slug`, none for a name
 /// that is not a plain folder name or a theme that is not installed.
 fn installed_style(site: &Site, slug: &str) -> Option<Vec<u8>> {
@@ -206,3 +230,6 @@ fn theme_headers(header: &dyn Fn(&str) -> Vec<u8>, stylesheet: &str, template: V
     let entries = entries.map(|(key, value)| (Key::String(key.into()), Value::String(value)));
     Value::Array(entries.to_vec())
 }
+
+#[cfg(test)]
+mod tests;

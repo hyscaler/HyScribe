@@ -441,6 +441,23 @@ fn stylesheets_by_type() {
     assert!(parts.iter().all(|part| !part.is_empty()));
     assert_eq!(parts.concat(), styles.stylesheet());
     assert_eq!(styles.stylesheet_of("custom-css"), "");
+    // `wp_get_global_stylesheet( $types )`: none is the three, the variables
+    // come first whatever the order, several of the rest make one sheet, and
+    // a name that is no type makes nothing.
+    assert_eq!(styles.stylesheet_for(&[]), styles.stylesheet());
+    let [variables, rules, presets] = parts;
+    assert_eq!(
+        styles.stylesheet_for(&["presets", "variables"]),
+        format!("{variables}{presets}")
+    );
+    let both = styles.stylesheet_for(&["styles", "presets"]);
+    assert_eq!(both, format!("{rules}{presets}"));
+    assert_eq!(
+        styles.stylesheet_for(&["variables", "variables"]),
+        variables
+    );
+    assert_eq!(styles.stylesheet_for(&["nothing"]), "");
+    assert_eq!(styles.stylesheet_for(&["nothing", "variables"]), variables);
     let user =
         br#"{"version":3,"isGlobalStylesUserThemeJSON":true,"styles":{"css":"p{color:red}"}}"#;
     let sources = Sources {

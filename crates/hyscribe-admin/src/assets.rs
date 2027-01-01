@@ -516,6 +516,25 @@ impl Assets {
         self.scripts.queue.push(handle.to_string());
     }
 
+    /// `wp_add_inline_style( $handle, $css )`: the code, without its `style`
+    /// tags, after what the handle has been given before, in order; nothing
+    /// for no code (`WP_Styles::add_inline_style()` takes none). An
+    /// unregistered handle becomes an alias, as for [`Assets::set_style_data`].
+    pub fn add_inline_style(&mut self, handle: &str, css: &str) {
+        let css = without_tags(css, "style");
+        if matches!(css.as_str(), "" | "0") {
+            return;
+        }
+        let mut list = self
+            .styles
+            .data(handle, "after")
+            .and_then(Value::as_array)
+            .unwrap_or_default()
+            .to_vec();
+        list.push((Key::Int(list.len() as i64), Value::String(css.into_bytes())));
+        self.set_style_data(handle, "after", Value::Array(list));
+    }
+
     /// `add_data()` on a style, over what was registered; an unregistered
     /// handle becomes an alias, as `wp_register_style( $handle, false )`.
     pub fn set_style_data(&mut self, handle: &str, key: &str, value: Value) {

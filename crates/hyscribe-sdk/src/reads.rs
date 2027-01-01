@@ -73,8 +73,10 @@ pub fn comment_count(post: u64) -> Result<Option<u64>, SdkError> {
 }
 
 /// `get_post_field( $field, $post )` of `post_title`, `post_excerpt`,
-/// `post_content`, `post_name` or `post_mime_type` of a post a visitor
-/// sees, as stored: empty for no such post.
+/// `post_content`, `post_name`, `post_mime_type`, the four dates, `to_ping`
+/// or `pinged` of a post a visitor sees, as stored: empty for no such post.
+/// `ping_status` is read as `comment_status` is, of any post of a type the
+/// manifest reads.
 pub fn get_post_field(field: &str, post: u64) -> Result<String, SdkError> {
     text(context::get("get_post_field", &[field.into(), id(post)]))
 }

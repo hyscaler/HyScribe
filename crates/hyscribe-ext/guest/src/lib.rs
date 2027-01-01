@@ -9193,6 +9193,12 @@ fn media_meta() -> Result<(), SdkError> {
     Ok(())
 }
 
+/// A user's meta in REST: a string key under `[users] meta`.
+fn user_meta() -> Result<(), SdkError> {
+    let args = r#"{"type":"string","single":true,"show_in_rest":true}"#;
+    meta::register(ObjectKind::User, "", "_ext_bio", args)
+}
+
 /// Types and taxonomies registered twice, with features changed in between,
 /// and the filters of what they are registered with and of their routes.
 fn again_types() -> Result<(), SdkError> {
@@ -14010,6 +14016,9 @@ impl Plugin for Guest {
         }
         if matches!(options::get("ext_media"), Ok(Some(_))) {
             media_meta().map_err(why)?;
+        }
+        if matches!(options::get("ext_user_meta"), Ok(Some(_))) {
+            user_meta().map_err(why)?;
         }
         // Before the types whose arguments they filter.
         for (hook, _) in classic_spec() {

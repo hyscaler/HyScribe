@@ -789,6 +789,7 @@ fn a_dispatcher_runs_no_blocks_by_default() {
             .is_none()
     );
     assert!(bare.post_types().is_empty() && bare.taxonomies().is_empty());
+    assert!(bare.rewritten().is_empty());
     assert!(!bare.theme_supports("custom-logo"));
     assert!(
         bare.render_widget("ext_widget", [Value::Null, Value::Null])
@@ -853,6 +854,14 @@ impl Dispatch for Blocks {
         vec![kind()]
     }
 
+    fn rewritten(&self) -> Vec<RewriteItem> {
+        vec![RewriteItem::Rule(
+            "a/?$".into(),
+            "index.php?a=1".into(),
+            true,
+        )]
+    }
+
     fn theme_supports(&self, feature: &str) -> bool {
         feature == "custom-logo"
     }
@@ -898,10 +907,20 @@ fn the_block_functions_ask_the_dispatcher_of_the_thread() {
     assert!(widget_form("w", "2", &Value::Null).is_none());
     assert!(update_widget("w", [Value::Null, Value::Null]).is_none());
     assert!(post_types().is_empty() && taxonomies().is_empty());
+    assert!(rewritten().is_empty() && !in_scope());
     assert!(!theme_supports("custom-logo"));
     assert!(render_widget("ext_widget", [Value::Null, Value::Null]).is_none());
     let dispatch: Arc<dyn Dispatch> = Arc::new(Blocks);
     scoped(&dispatch, || {
+        assert!(in_scope());
+        assert_eq!(
+            rewritten(),
+            [RewriteItem::Rule(
+                "a/?$".into(),
+                "index.php?a=1".into(),
+                true
+            )]
+        );
         assert!(has_dispatch() && has_block_hooks() && has_filter("maybe_null"));
         assert!(!has_filter("other"));
         assert_eq!(

@@ -709,6 +709,58 @@ fn user_actions_tell_what_the_grants_read() {
     assert_eq!(other, None);
 }
 
+/// The user meta keys a request lists are the user keys the extension holds a
+/// `[users] meta` grant for: no post key, no key outside the grant, and never
+/// one core keeps secret.
+#[test]
+fn the_users_meta_keys_are_those_granted() {
+    use crate::{MetaKey, ObjectKind};
+    let host = crate::Host::new().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let grants = crate::Grants {
+        user_meta: BTreeSet::from(["ext_title".to_string(), "ext_note_*".to_string()]),
+        ..crate::tests::grants()
+    };
+    let mut extension = host
+        .load(crate::Package {
+            kind: crate::manifest::Kind::Plugin,
+            sdk: "0.10",
+            slug: "ext",
+            wasm: crate::tests::component(),
+            grants,
+            limits: Limits::default(),
+            folder: folder.path(),
+        })
+        .unwrap();
+    let key = |kind, name: &str| MetaKey {
+        kind,
+        subtype: String::new(),
+        key: name.into(),
+        args: Value::Null,
+    };
+    let granted = [
+        key(ObjectKind::User, "ext_title"),
+        key(ObjectKind::User, "ext_note_a"),
+    ];
+    extension.registered.meta = vec![
+        granted[0].clone(),
+        key(ObjectKind::User, "other"),
+        key(ObjectKind::Post, "ext_title"),
+        key(ObjectKind::User, "session_tokens"),
+        granted[1].clone(),
+    ];
+    let extensions = Arc::new(crate::Extensions::new(vec![Arc::new(extension)]));
+    let request = Request::new(&host, &extensions, TestSite::new());
+    assert_eq!(request.user_meta_keys(), granted);
+    // The post key stays with the posts.
+    assert_eq!(
+        request.post_meta_keys(),
+        [key(ObjectKind::Post, "ext_title")]
+    );
+    extensions.list[0].disabled.store(true, Ordering::Relaxed);
+    assert!(request.user_meta_keys().is_empty());
+}
+
 /// A cron event's request gives an extension granted `[hooks] background`
 /// 30 seconds, less what it spent; one without the grant, and any request
 /// that is not a cron event's, keeps the limits of a page.

@@ -3734,8 +3734,29 @@ fn the_request_lists_what_the_running_extensions_registered() -> Result<(), Faul
         })
         .collect();
     assert_eq!(Dispatch::taxonomies(&request), named);
+    // The rewrite list the writes read has them too, types and taxonomies.
+    use hyscribe_model::hooks::RewriteItem;
+    let items = Dispatch::rewritten(&request);
+    let taxonomies: Vec<_> = items
+        .iter()
+        .filter_map(|item| match item {
+            RewriteItem::Taxonomy(own) => Some(own.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(taxonomies, named);
+    let types: Vec<_> = items
+        .iter()
+        .filter_map(|item| match item {
+            RewriteItem::PostType(name, args) => Some((name.clone(), args.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(types, request.post_types());
     assert_eq!(request.post_meta_keys().len(), 1);
     assert_eq!(request.post_meta_keys(), extension.meta());
+    // Its one key is a post's: no user meta is registered.
+    assert!(request.user_meta_keys().is_empty());
     let upper = request.callback("ext", callback("Upper"), "sanitize", &[text("abc")]);
     assert_eq!(upper, Some(text("ABC")));
     let valid = request.callback("ext", callback("Valid"), "validate", &[text("ok")]);
@@ -3747,7 +3768,9 @@ fn the_request_lists_what_the_running_extensions_registered() -> Result<(), Faul
     extension.disabled.store(true, Ordering::Relaxed);
     assert!(request.taxonomies().is_empty());
     assert!(Dispatch::taxonomies(&request).is_empty());
+    assert!(Dispatch::rewritten(&request).is_empty());
     assert!(request.post_meta_keys().is_empty());
+    assert!(request.user_meta_keys().is_empty());
     Ok(())
 }
 

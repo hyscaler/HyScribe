@@ -863,6 +863,24 @@ impl Request {
             .collect()
     }
 
+    /// The user meta keys the request's extensions registered, but a
+    /// disabled one's, in load order. A key the extension holds no
+    /// `[users] meta` grant for, which includes every key core keeps secret,
+    /// is left out.
+    pub fn user_meta_keys(&self) -> Vec<crate::MetaKey> {
+        let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
+        running
+            .flat_map(|e| {
+                let users = e
+                    .meta()
+                    .iter()
+                    .filter(|key| key.kind == crate::ObjectKind::User);
+                let granted = users.filter(|key| e.grants.user_meta(&key.key).is_ok());
+                granted.cloned().collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
     /// The image sizes the request's extensions added, but a disabled
     /// one's, in load order.
     pub fn image_sizes(&self) -> Vec<AddedSize> {
@@ -1576,6 +1594,25 @@ impl hyscribe_model::hooks::Dispatch for Request {
             args: own.args,
         });
         own.collect()
+    }
+
+    fn rewritten(&self) -> Vec<hyscribe_model::hooks::RewriteItem> {
+        use hyscribe_model::hooks::RewriteItem;
+        let items = Request::rewritten(self).into_iter();
+        let items = items.map(|item| match item {
+            crate::Rewritten::Rule(rule) => RewriteItem::Rule(rule.regex, rule.query, rule.top),
+            crate::Rewritten::PostType(name, args) => RewriteItem::PostType(name, args),
+            crate::Rewritten::Taxonomy(own) => RewriteItem::Taxonomy(RegisteredTaxonomy {
+                name: own.name,
+                object_types: own.object_types,
+                args: own.args,
+            }),
+            crate::Rewritten::Endpoint(own) => {
+                RewriteItem::Endpoint(own.name, own.places, own.query_var)
+            }
+            crate::Rewritten::Tag(own) => RewriteItem::Tag(own.tag, own.regex, own.query),
+        });
+        items.collect()
     }
 
     fn settings(&self) -> Vec<(String, Value)> {

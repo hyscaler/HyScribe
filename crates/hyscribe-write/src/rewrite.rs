@@ -6,15 +6,17 @@
 
 use hyscribe_db::PostFields;
 use hyscribe_db::Write;
-use hyscribe_phpser::{Key, Value};
+use hyscribe_model::hooks::{self, RewriteItem};
+use hyscribe_phpser::{Key, Value, lookup};
 use hyscribe_render::permalinks::{Permalinks, home_path};
 use hyscribe_render::rewrite_rules::{
-    self, Settings, page_by_path, page_by_path_of, page_path, random_base, rules, shares_base,
-    taxonomy_base,
+    self, AddedRule, Endpoint, Registered, Settings, Tag, page_by_path, page_by_path_of, page_path,
+    random_base, rules, shares_base, taxonomy_base,
 };
+use hyscribe_render::types::{PostType, Taxonomy};
 
 use crate::Error;
-use crate::options::{get_option, update_option};
+use crate::options::{delete_option, get_option, update_option};
 
 /// `wp_is_random_content_redirect_enabled()`: random content redirects are
 /// on, as the `wp_enable_random_content_redirect` filter leaves them.
@@ -28,9 +30,100 @@ async fn text(write: &mut Write<'_>, name: &str) -> Result<String, Error> {
     Ok(String::from_utf8_lossy(&value.to_php_string()).into_owned())
 }
 
-/// `flush_rewrite_rules()`'s `rewrite_rules` option. The `.htaccess` it
-/// also writes on Apache is not written.
+/// What the extensions registered as the rules' generator takes it.
+fn registered(items: &[RewriteItem]) -> Vec<Registered> {
+    items
+        .iter()
+        .map(|item| match item {
+            RewriteItem::Rule(regex, query, top) => Registered::Rule(AddedRule {
+                regex: regex.clone(),
+                query: query.clone(),
+                top: *top,
+            }),
+            RewriteItem::PostType(name, args) => {
+                Registered::PostType(PostType::registered(name, args))
+            }
+            RewriteItem::Taxonomy(own) => Registered::Taxonomy(Taxonomy::registered(
+                &own.name,
+                &own.object_types,
+                &own.args,
+            )),
+            RewriteItem::Endpoint(name, places, query_var) => Registered::Endpoint(Endpoint {
+                name: name.clone(),
+                places: i64::from(*places),
+                query_var: query_var.clone(),
+            }),
+            RewriteItem::Tag(tag, regex, query) => Registered::Tag(Tag {
+                tag: tag.clone(),
+                regex: regex.clone(),
+                query: query.clone(),
+            }),
+        })
+        .collect()
+}
+
+/// Whether a post type registered with `args` is publicly queryable and
+/// randomable, as `WP_Post_Type::set_props()` decides: `publicly_queryable`
+/// is by default `public`, and `randomable` is by default `publicly_queryable`
+/// with a `has_archive`.
+pub fn kind_of(args: &Value) -> (bool, bool) {
+    let entries = args.as_array().unwrap_or_default();
+    let given = |key| lookup(entries, key).filter(|value| **value != Value::Null);
+    let truthy = |value: &Value| !value.is_empty();
+    let public = given("public").is_some_and(truthy);
+    let queryable = given("publicly_queryable").map_or(public, truthy);
+    let randomable = given("randomable").map_or(
+        queryable && given("has_archive").is_some_and(truthy),
+        truthy,
+    );
+    (queryable, randomable)
+}
+
+/// The randomable post types an extension registered, each with the slug of
+/// its rule under the random base (`WP_Rewrite::random_rewrite_rules()`):
+/// `has_archive` when it is a string, else the rewrite slug, which is the
+/// type's name unless given; none for a type with `rewrite` off.
+pub fn rule_types(registered: Vec<(String, Value)>) -> Vec<(String, String)> {
+    let mut types = Vec::new();
+    for (name, args) in registered {
+        if !kind_of(&args).1 {
+            continue;
+        }
+        let entries = args.as_array().unwrap_or_default();
+        let text = |value: Option<&Value>| match value {
+            Some(Value::String(text)) => Some(String::from_utf8_lossy(text).into_owned()),
+            _ => None,
+        };
+        let rewrite = lookup(entries, "rewrite");
+        let slug = match rewrite {
+            Some(Value::Bool(false)) => continue,
+            Some(Value::Array(given)) => text(lookup(given, "slug")),
+            _ => None,
+        };
+        let slug = text(lookup(entries, "has_archive"))
+            .or(slug)
+            .unwrap_or_else(|| name.clone());
+        types.push((name, slug));
+    }
+    types
+}
+
+/// `flush_rewrite_rules()`'s `rewrite_rules` option, with the rules, types
+/// and taxonomies the request's extensions registered, as PHP stores them
+/// with its plugins loaded. The `.htaccess` it also writes on Apache is not
+/// written.
+///
+/// Where no extension answers (the command line, cron) and a plugin is
+/// active, its rules are unknown: the option is deleted, not stored without
+/// them, and PHP's next load makes the whole list and stores it
+/// (`WP_Rewrite::wp_rewrite_rules()` does when the option is empty).
 pub async fn flush_rewrite_rules(write: &mut Write<'_>) -> Result<(), Error> {
+    if !hooks::in_scope() && !get_option(write, "active_plugins").await?.is_empty() {
+        delete_option(write, "rewrite_rules").await?;
+        return Ok(());
+    }
+    let items = registered(&hooks::rewritten());
+    let types = rule_types(hooks::post_types());
     let structure = text(write, "permalink_structure").await?;
     // `get_option()` runs `_wp_filter_taxonomy_base()` on both.
     let category_base = taxonomy_base(text(write, "category_base").await?.as_bytes());
@@ -45,9 +138,9 @@ pub async fn flush_rewrite_rules(write: &mut Write<'_>) -> Result<(), Error> {
         tag_base: &tag_base,
         page_on_front: &page_on_front,
         home_path: home_path(&home),
-        registered: &[],
+        registered: &items,
         random_base: random,
-        random_types: &[],
+        random_types: &types,
     };
     let mut rules = rules(&settings);
     // A page or post at the base has the request, so it has no rule.

@@ -59,6 +59,8 @@ pub(crate) struct Oracle {
     registered: Vec<Registered>,
     /// The post meta keys they registered.
     metas: Vec<crate::RegisteredMeta>,
+    /// The user meta keys they registered.
+    user_metas: Vec<crate::RegisteredMeta>,
     /// Their block styles, and whether those replace the theme's.
     block_styles: (bool, Vec<(String, Value)>),
     /// The theme package it serves, if any.
@@ -90,6 +92,7 @@ impl Oracle {
             plugins: None,
             registered: Vec::new(),
             metas: Vec::new(),
+            user_metas: Vec::new(),
             block_styles: Default::default(),
             package: None,
             embedded_child: false,
@@ -234,6 +237,9 @@ impl Site for Oracle {
     }
     fn registered_meta(&self) -> Vec<crate::RegisteredMeta> {
         self.metas.clone()
+    }
+    fn registered_user_meta(&self) -> Vec<crate::RegisteredMeta> {
+        self.user_metas.clone()
     }
     fn extension_block_styles(&self) -> (bool, Vec<(String, Value)>) {
         self.block_styles.clone()

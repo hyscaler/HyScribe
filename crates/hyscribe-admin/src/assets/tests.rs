@@ -117,6 +117,28 @@ fn runtime_aliases_are_styles() {
     assert!(assets.scripts.item("script").is_none());
 }
 
+/// `wp_add_inline_style()` adds to what the handle has, in order, without
+/// its `style` tags and taking no empty code.
+#[test]
+fn inline_styles_add_up_in_order() {
+    let mut assets = Assets::new();
+    assets.add_inline_style("one", "<style>a{}</style>");
+    assets.add_inline_style("one", "");
+    assets.add_inline_style("one", "0");
+    assets.add_inline_style("one", "b{}");
+    let after = assets.styles.data("one", "after").unwrap();
+    let texts: Vec<Vec<u8>> = after
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|(_, css)| css.to_php_string())
+        .collect();
+    assert_eq!(texts, [b"a{}".to_vec(), b"b{}".to_vec()]);
+    // Nothing of the empty code makes an alias of another handle.
+    assets.add_inline_style("two", "");
+    assert!(assets.styles.item("two").is_none());
+}
+
 /// Every case of `reference/scripts/golden.php`, registered and enqueued
 /// as `hyscribe-http` does for an extension.
 #[test]

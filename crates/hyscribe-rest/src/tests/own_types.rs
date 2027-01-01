@@ -2805,6 +2805,70 @@ fn a_meta_of_another_type_is_left_out() {
     );
 }
 
+/// The user meta an extension registered with `show_in_rest` is in the
+/// users' `meta`, in the view context and, after the persisted preferences,
+/// in the edit one, cast to its type; a key not shown in REST, of another
+/// type than string, integer and boolean, or not registered is not.
+#[test]
+fn registered_user_meta_is_served_with_the_user() {
+    let default = content::default_install();
+    let mut usermeta = default.usermeta.clone();
+    for (key, value) in [
+        ("ext_nick", "Ada"),
+        ("ext_count", "7"),
+        ("ext_quiet", "q"),
+        ("ext_unregistered", "u"),
+    ] {
+        usermeta.push((1, key.into(), value.as_bytes().to_vec()));
+    }
+    let content = Box::leak(Box::new(content::Content {
+        options: default.options.clone(),
+        usermeta,
+        users: default.users.clone(),
+        ..content::Content::default()
+    }));
+    let meta = |key: &str, args: &str| crate::RegisteredMeta {
+        subtype: String::new(),
+        key: key.into(),
+        args: json(args),
+    };
+    let site = Oracle {
+        user_metas: vec![
+            meta(
+                "ext_nick",
+                r#"{"type":"string","single":true,"show_in_rest":true}"#,
+            ),
+            meta(
+                "ext_count",
+                r#"{"type":"integer","single":true,"show_in_rest":true}"#,
+            ),
+            meta("ext_list", r#"{"type":"string","show_in_rest":true}"#),
+            meta("ext_quiet", r#"{"type":"string","single":true}"#),
+            meta(
+                "ext_object",
+                r#"{"type":"object","single":true,"show_in_rest":true}"#,
+            ),
+        ],
+        ..Oracle::over(content, false)
+    };
+    let (status, user) = get(&site, "administrator", "/?rest_route=/wp/v2/users/1");
+    assert_eq!(status, 200);
+    let shown = user.get_str("meta").unwrap();
+    assert_eq!(keys(shown), ["ext_nick", "ext_count", "ext_list"]);
+    assert_eq!(shown.get_str("ext_nick"), Some(&text("Ada")));
+    assert_eq!(shown.get_str("ext_count"), Some(&Value::Int(7)));
+    assert!(shown.get_str("ext_list").unwrap().is_empty());
+    let target = "/?rest_route=/wp/v2/users/1&context=edit";
+    let (_, user) = get(&site, "administrator", target);
+    let edit = keys(user.get_str("meta").unwrap());
+    let kept = ["persisted_preferences", "ext_nick", "ext_count", "ext_list"];
+    assert_eq!(edit, kept);
+    // Without a registered key the view context's `meta` is empty.
+    let bare = Oracle::over(content, false);
+    let (_, user) = get(&bare, "administrator", "/?rest_route=/wp/v2/users/1");
+    assert!(user.get_str("meta").unwrap().is_empty());
+}
+
 /// An autosave with a meta that is kept in revisions is not ported; one
 /// without it is planned.
 #[test]

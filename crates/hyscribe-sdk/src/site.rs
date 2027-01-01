@@ -60,6 +60,15 @@ pub fn wp_get_global_styles(path: &[&str], block: Option<&str>) -> Result<Value,
     global("wp_get_global_styles", path, block)
 }
 
+/// `wp_get_global_stylesheet( $types )` (SDK 0.10): the CSS of the active
+/// theme's and the site's global styles for `types` (`variables`, `styles`,
+/// `presets`, `custom-css`), block styles included; none given is
+/// `variables`, `styles` and `presets`.
+pub fn wp_get_global_stylesheet(types: &[&str]) -> Result<String, SdkError> {
+    let args = [self::path(types)];
+    crate::format::text(context::get("wp_get_global_stylesheet", &args))
+}
+
 /// [`wp_get_global_styles`] with the `resolve-variables` transform: values
 /// in place of the variables of presets and custom settings.
 pub fn wp_get_global_styles_resolved(

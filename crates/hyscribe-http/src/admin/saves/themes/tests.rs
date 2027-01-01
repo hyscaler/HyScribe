@@ -410,14 +410,20 @@ fn a_stylesheet_that_is_not_text_is_no_theme() {
     assert!(super::gone(None, b"gone").is_some());
 }
 
-/// A folder under `themes/` that is not a theme the site can run is a
-/// theme PHP may know by its header, so a switch from it is not ported.
+/// A folder under `themes/` whose `style.css` reads but that is not a theme
+/// the site can run is a theme PHP knows by its header, so a switch from it
+/// is not ported. One whose `style.css` cannot be read is a theme with
+/// errors, named by its stylesheet, as a missing one: PHP's `themes.php`
+/// checks only the theme switched to, so the switch completes.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_switch_from_an_unreadable_folder_is_not_ported() {
+async fn a_switch_from_a_damaged_folder_completes_unless_its_header_reads() {
     let _turn = turn().await;
     let writer = writer().await;
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("themes/broken")).unwrap();
+    std::fs::create_dir_all(dir.path().join("themes/header/public")).unwrap();
+    let header = "/*\nTheme Name: Header\n*/\n";
+    std::fs::write(dir.path().join("themes/header/public/style.css"), header).unwrap();
     std::fs::create_dir_all(dir.path().join("plugins")).unwrap();
     let runtime =
         hyscribe_ext::Runtime::new(&dir.path().join("plugins"), &dir.path().join("themes"));
@@ -433,9 +439,9 @@ async fn a_switch_from_an_unreadable_folder_is_not_ported() {
         "admin-themes-activate-twentytwentyfour",
         async |_: &mut Connection| Ok::<(), String>(()),
         async |conn: &mut Connection, ()| {
-            for (old, ported) in [("broken", false), ("absent", true)] {
+            for (slug, ported) in [("header", false), ("broken", true), ("absent", true)] {
                 let mut write = writer.begin_on(conn).await.unwrap();
-                let old = Value::String(old.as_bytes().to_vec());
+                let old = Value::String(slug.as_bytes().to_vec());
                 update_option(&mut write, "stylesheet", &old, None)
                     .await
                     .unwrap();
@@ -450,7 +456,12 @@ async fn a_switch_from_an_unreadable_folder_is_not_ported() {
                 let answer =
                     crate::admin::saves::tests::acted(&writer, conn, (handler, &site), &asked)
                         .await;
-                assert_eq!(answer.is_ok(), ported, "{old:?}");
+                assert_eq!(answer.is_ok(), ported, "{slug:?}");
+                if ported {
+                    assert_eq!(active(conn).await, "twentytwentyfour");
+                    let switched = stored(conn, "theme_switched").await;
+                    assert_eq!(switched.unwrap().0, slug);
+                }
             }
             Ok(())
         },

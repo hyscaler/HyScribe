@@ -20,7 +20,7 @@ use crate::dashboard::{DashboardSite, site_health_data};
 use crate::list_table::fill;
 use crate::media::{max_upload, size_format};
 use crate::page::{HelpTab, Request, VERSION};
-use crate::plugins::{Plugin, Update, active_plugins};
+use crate::plugins::{Plugin, Update, plugins_listed_active};
 use crate::text;
 use crate::tools::{Tool, tool_page};
 
@@ -651,7 +651,7 @@ fn debug_data(site: &dyn HealthSite) -> Vec<Section> {
     let installed = site.installed_themes();
     let template = theme.template_slug();
     let parent = (theme.slug() != template).then(|| parent_headers(&installed, template));
-    let active = active_plugins(site.option("active_plugins")).unwrap_or_default();
+    let active = plugins_listed_active(site.option("active_plugins"));
     let (active_plugins, inactive_plugins) = plugin_sections(site.installed_plugins(), &active);
     let media = vec![Field::new(
         "max_effective_size",

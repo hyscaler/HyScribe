@@ -4911,6 +4911,21 @@ fn own_script(state: &State, kind: AssetKind) -> Result<(), SdkError> {
     state.grants.admin_script(screen).map_err(denied)
 }
 
+/// Refuses a script whose placement, its `in_footer`, is not one of those
+/// taken, before any site hears of it, so that every site answers the same;
+/// a style's placement is its medium, any text.
+fn script_placement(asset: &Asset) -> Result<(), SdkError> {
+    let taken = matches!(asset.placement.as_str(), "true" | "false" | "");
+    if asset.kind == AssetKind::Style || taken {
+        return Ok(());
+    }
+    Err(SdkError::Invalid(format!(
+        "a script's placement {:?} is not taken: \"true\" (in the footer), \"false\" or \
+         empty (in the head) are",
+        asset.placement
+    )))
+}
+
 fn register_asset(state: &State, asset: Asset) -> Result<(), SdkError> {
     if asset.handle.is_empty() {
         return Err(SdkError::Invalid("an asset has a handle".into()));
@@ -4923,6 +4938,7 @@ fn register_asset(state: &State, asset: Asset) -> Result<(), SdkError> {
         &given.map(String::as_str).collect::<Vec<_>>(),
     )?;
     listed(asset.deps.len(), "an asset's dependencies")?;
+    script_placement(&asset)?;
     own_script(state, asset.kind)?;
     if asset.src.starts_with("https://") {
         let (front, admin) = (

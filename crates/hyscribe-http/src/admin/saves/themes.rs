@@ -84,14 +84,19 @@ fn known(themes: Option<&Path>, stylesheet: &[u8]) -> Option<Known> {
     })
 }
 
-/// `wp_get_theme( $stylesheet )` of a theme the site has no folder for: its
-/// name is its stylesheet, as `WP_Theme` gives a theme it did not find. None
-/// for an empty or odd stylesheet, or one that has a folder `known()` could
-/// not read, whose name PHP would take from its header.
+/// `wp_get_theme( $stylesheet )` of a theme the site has no folder for, or
+/// whose `style.css` it cannot read: its name is its stylesheet, as
+/// `WP_Theme` gives a theme it did not find or whose stylesheet is missing
+/// or not readable, with those errors. `switch_theme()` reads no more of
+/// the theme it leaves than its stylesheet and name. None for an empty or
+/// odd stylesheet, or one whose `style.css` reads though `known()` could
+/// not take it, whose name PHP would take from its header.
 fn gone(themes: Option<&Path>, stylesheet: &[u8]) -> Option<Known> {
     let slug = std::str::from_utf8(stylesheet).ok()?;
     let plain = !slug.is_empty() && !slug.starts_with('.') && !slug.contains(['/', '\\']);
-    if !plain || themes.is_some_and(|themes| themes.join(slug).exists()) {
+    let style = |themes: &Path| themes.join(slug).join("public/style.css");
+    let readable = |themes: &Path| installed::read_at_most(&style(themes), 0).is_ok();
+    if !plain || themes.is_some_and(readable) {
         return None;
     }
     Some(Known {

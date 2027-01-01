@@ -307,6 +307,28 @@ pub(crate) fn active_plugins(stored: Option<Vec<u8>>) -> Option<Vec<String>> {
     Some(files)
 }
 
+/// The plugin files `is_plugin_active()` finds in `active_plugins`, an
+/// `in_array( $plugin, (array) get_option( 'active_plugins', array() ), true )`:
+/// the strings of the option cast to an array. It writes nothing back, so
+/// an entry that is empty or not a string only matches no file.
+pub(crate) fn plugins_listed_active(stored: Option<Vec<u8>>) -> Vec<String> {
+    let Some(stored) = stored else {
+        return Vec::new();
+    };
+    let listed = match maybe_unserialize(&stored) {
+        Maybe::Value(Value::Array(listed)) => listed,
+        Maybe::Value(value) => vec![(Key::Int(0), value)],
+        Maybe::Plain(plain) => vec![(Key::Int(0), Value::String(plain.to_vec()))],
+        // `maybe_unserialize()` answers false, `array( false )`.
+        Maybe::Invalid(_) => Vec::new(),
+    };
+    let strings = listed.into_iter().filter_map(|(_, plugin)| match plugin {
+        Value::String(bytes) => Some(text(&bytes)),
+        _ => None,
+    });
+    strings.collect()
+}
+
 /// The notices of the `active` plugins that are not `installed`, without
 /// the write that deactivates one: `validate_active_plugins()`'s for an
 /// invalid path, and HyScribe's own for those no extension stands in for.

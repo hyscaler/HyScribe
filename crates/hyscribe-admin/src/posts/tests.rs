@@ -24,6 +24,63 @@ fn a_lock_compares_text_and_uses_the_filtered_window() {
     assert_eq!(fired, [(window.into(), Value::Int(150), vec![])]);
 }
 
+#[test]
+fn post_states_go_through_the_filter_with_php_s_keys() {
+    let site = Role("administrator");
+    let post = Post {
+        id: 3,
+        status: "draft".into(),
+        post_type: "page".into(),
+        password: b"secret".to_vec(),
+        ..Post::default()
+    };
+    let original = ["Password protected", "Draft", "Privacy Policy Page"];
+    assert_eq!(post_states(&site, &post, ""), original);
+    let list = |pairs: &[(&str, &str)]| {
+        let pairs: Vec<(String, String)> = pairs
+            .iter()
+            .map(|(key, label)| ((*key).to_owned(), (*label).to_owned()))
+            .collect();
+        php_array(&pairs)
+    };
+    let hook = "display_post_states";
+    let answer = list(&[("draft", "<em>Draft</em>"), ("mine", "Mine")]);
+    let (html, fired) =
+        hyscribe_testkit::hooks::recorded(&[(hook, answer)], || post_states_html(&site, &post, ""));
+    let spans =
+        "<span class='post-state'><em>Draft</em>, </span><span class='post-state'>Mine</span>";
+    assert_eq!(html, format!(" &mdash; {spans}"));
+    let (_, initial, args) = fired.iter().find(|item| item.0 == hook).unwrap();
+    let keys = ["protected", "draft", "page_for_privacy_policy"];
+    let given: Vec<(&str, &str)> = keys.into_iter().zip(original).collect();
+    assert_eq!(initial, &list(&given));
+    assert_eq!(args, &[hook_post(&post)]);
+    let states = |label: &str, count: usize| {
+        let labels = vec![Value::String(label.as_bytes().to_vec()); count];
+        Value::Array((0..).map(Key::Int).zip(labels).collect())
+    };
+    let mixed = Value::Array(vec![
+        (Key::Int(0), Value::Array(Vec::new())),
+        (Key::Int(1), Value::Int(7)),
+    ]);
+    for (answer, expected) in [
+        (
+            states(&"s".repeat(1024), 64),
+            Some(vec!["s".repeat(1024); 64]),
+        ),
+        (states("s", 65), None),
+        (states(&"s".repeat(1025), 1), None),
+        (Value::Null, Some(Vec::new())),
+        (Value::String(b"x".to_vec()), None),
+        (mixed, Some(vec!["7".to_owned()])),
+    ] {
+        let (got, _) =
+            hyscribe_testkit::hooks::recorded(&[(hook, answer)], || post_states(&site, &post, ""));
+        let fallback = || original.map(String::from).to_vec();
+        assert_eq!(got, expected.unwrap_or_else(fallback));
+    }
+}
+
 /// The PHP oracle's posts list for `role`, under hs-admin's URLs.
 fn golden(role: &str) -> String {
     crate::tests::page_golden(role, "edit.php")

@@ -269,6 +269,22 @@ fn args_are_those_the_port_takes() {
     }
 }
 
+/// `is_plugin_active()` casts the option to an array and looks for the file
+/// among its strings, strictly: an empty or other entry hides none.
+#[test]
+fn plugins_listed_active_are_the_option_s_strings() {
+    let listed = |stored: &[u8]| plugins_listed_active(Some(stored.to_vec()));
+    assert_eq!(plugins_listed_active(None), Vec::<String>::new());
+    assert_eq!(
+        listed(b"a:4:{i:0;s:0:\"\";i:1;i:5;i:2;s:7:\"a/a.php\";i:3;a:0:{}}"),
+        ["", "a/a.php"]
+    );
+    assert_eq!(listed(b"s:7:\"b/b.php\";"), ["b/b.php"]);
+    assert_eq!(listed(b"c/c.php"), ["c/c.php"]);
+    assert_eq!(listed(b"i:3;"), Vec::<String>::new());
+    assert_eq!(listed(b"a:1:{i:0;s:9:\"broken\";}"), Vec::<String>::new());
+}
+
 /// Where PHP would write the option back, or find a file, the screen is not
 /// ported; an option never set names no plugin.
 #[test]

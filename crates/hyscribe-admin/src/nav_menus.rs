@@ -929,7 +929,8 @@ fn item_of(site: &dyn MenusSite, post: &Post, stored: &dyn Fn(&str) -> Vec<u8>) 
                 item.url = site.permalink(linked).into_bytes();
                 let states = post_states(site, linked, "");
                 if !states.is_empty() && post_type_label(&name, "name").is_some() {
-                    item.type_label = states.join(", ").into_bytes();
+                    let label = states.join(", ");
+                    item.type_label = hyscribe_kses::wp_strip_all_tags(label.as_bytes(), false);
                 }
             }
             title

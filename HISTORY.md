@@ -39,6 +39,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An extension's kept files may lie one sub folder down, `<folder>/<sub>/<name>`, made with the first file and deleted with the last; names are plain ASCII as before or any UTF-8 `sanitize_file_name()` leaves, and a folder's 512 files and 512 sub folders count its sub folders together
 - The HyScribe mark in the toolbar, on admin screens and on pages of the site, opens a menu as the WordPress logo does: About HyScribe and Get Involved (for who may read), and links to the site, the documentation and the issue tracker. The mark still links to the Dashboard ([ADR 0008](docs/adr/0008-hs-admin-emulates-wp-admin.md), amendment of 2026-12-31)
 - Fixed: a block theme that replaced a classic one dropped the classic theme's sidebars on its first load, moving the widgets placed under the classic theme back to the block theme's old layout or to Inactive Widgets. As WordPress does, a block theme now registers again the sidebars it keeps in `wp_classic_sidebars`, and passes them on to the next block theme. The trip through a block theme and back is recorded from PHP 7.2
+- Extensions hear `display_post_states` wherever `get_post_states()` runs (the posts lists, the Menus screen and the Customizer's Menus panel), with PHP's keys and the post, the answer bounded as `display_media_states`'s
+- Site Health's Info tab reads `active_plugins` as `is_plugin_active()` does, so an empty or odd entry no longer lists every plugin as inactive; the Plugins screen still leaves such an option to PHP, which writes it back
+- A switch away from an active theme whose `style.css` cannot be read completes, the old theme named by its stylesheet as `WP_Theme` names a theme with errors
+- A script registered with a placement other than `true`, `false` or empty is refused by the call itself, on every kind of page, with an error that names the placements taken
+- docs/operators/not-supported.md says that no update service ping is sent and what becomes of the scheduled `do_pings` event
 
 ## 2026-12-31: Fixes after v0.2.15
 

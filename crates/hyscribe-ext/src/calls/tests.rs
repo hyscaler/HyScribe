@@ -3778,6 +3778,40 @@ fn a_remote_asset_reaches_the_site_only_from_an_approved_host() {
     );
 }
 
+/// A script's placement is its `in_footer`: "true", or "false" or empty for
+/// the head. The call refuses any other, naming those taken, before the
+/// site hears of it, so every site answers the same; a style's placement is
+/// its medium, any text.
+#[test]
+fn a_script_s_placement_is_refused_by_the_call_unless_taken() {
+    let site = crate::tests::TestSite::new();
+    let (mut store, _request, _) = live_over(crate::Grants::default(), site.clone());
+    let state = store.data_mut();
+    let asset = |kind, placement: &str| Asset {
+        kind,
+        handle: "h".into(),
+        src: "a.js".into(),
+        deps: Vec::new(),
+        version: None,
+        placement: placement.into(),
+    };
+    let why = "a script's placement \"maybe\" is not taken: \"true\" (in the footer), \
+               \"false\" or empty (in the head) are";
+    assert_eq!(
+        register_asset(state, asset(AssetKind::Script, "maybe")),
+        Err(SdkError::Invalid(why.into()))
+    );
+    for placement in ["true", "false", ""] {
+        let script = asset(AssetKind::Script, placement);
+        assert_eq!(register_asset(state, script), Ok(()), "{placement:?}");
+    }
+    let style = asset(AssetKind::Style, "screen and (min-width: 40em)");
+    assert_eq!(register_asset(state, style), Ok(()));
+    let logged = site.logged();
+    assert_eq!(logged.len(), 4, "{logged:?}");
+    assert!(!logged.iter().any(|line| line.contains("maybe")));
+}
+
 /// What the site holds for an extension (assets, a theme's setup) is
 /// counted over all its calls, and a call past the cap is refused, not
 /// answered by the site.

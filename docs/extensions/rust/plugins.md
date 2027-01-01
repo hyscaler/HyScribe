@@ -450,7 +450,7 @@ fn enqueue(_: Vec<Value>) -> Answer {
 ```
 
 - `src` is a file of the package's `public/` folder. The tag's URL is `/wp-content/plugins/<id>/css/hello.css?ver=0.1.0`, under the plugin's own id
-- `placement` is the style's media, or for a script `"true"` for the footer
+- `placement` is the style's media, or for a script `"true"` for the footer and `"false"` or empty for the head; the call refuses a script with any other placement
 - `add_inline` printed `<style id="hello-style-inline-css">` with the rule after the link tag
 
 Admin pages enqueue on `admin_enqueue_scripts`, which needs to be in the manifest's actions.

@@ -6393,19 +6393,6 @@ async fn styles_are_served_as_far_as_ported() {
         };
         let head = ThemeCall::Print("wp_head".into(), Vec::new());
         assert_eq!(theme.answer(&head), Err(NO_PAGE.into()));
-        let script = Asset {
-            kind: AssetKind::Script,
-            placement: "maybe".into(),
-            ..style("s")
-        };
-        // The refusal says which placements are taken.
-        let refused = theme.register_asset("x", &script).unwrap_err();
-        assert!(refused.contains("\"maybe\""), "{refused}");
-        assert!(refused.contains(UNSERVED), "{refused}");
-        assert!(
-            refused.contains("\"true\"") && refused.contains("\"false\""),
-            "{refused}"
-        );
         let needs = Asset {
             deps: vec!["nobody".into()],
             ..style("d")

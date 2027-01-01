@@ -347,44 +347,81 @@ fn column_cb(site: &dyn PostsSite, post: &Post, excerpt: bool) -> String {
 }
 
 /// `get_post_states()` in the posts list filtered by `filter`, whose own
-/// state goes unsaid.
-pub(crate) fn post_states(site: &dyn PostsSite, post: &Post, filter: &str) -> Vec<&'static str> {
-    let mut states = Vec::new();
+/// state goes unsaid, with the `display_post_states` filters, whose answer
+/// is markup.
+pub(crate) fn post_states(site: &dyn PostsSite, post: &Post, filter: &str) -> Vec<String> {
+    let mut states: Vec<(&str, &str)> = Vec::new();
     if !post.password.is_empty() {
-        states.push("Password protected");
+        states.push(("protected", "Password protected"));
     }
     let customized = || {
         site.meta(post, "_customize_changeset_uuid")
             .is_some_and(|v| !v.is_empty())
     };
     match post.status.as_str() {
-        "private" if filter != "private" => states.push("Private"),
-        "draft" | "trash" if customized() => states.push("Customization Draft"),
-        "draft" if filter != "draft" => states.push("Draft"),
-        "pending" if filter != "pending" => states.push("Pending"),
+        "private" if filter != "private" => states.push(("private", "Private")),
+        // `$post_states[]`: the first integer key.
+        "draft" | "trash" if customized() => states.push(("0", "Customization Draft")),
+        "draft" if filter != "draft" => states.push(("draft", "Draft")),
+        "pending" if filter != "pending" => states.push(("pending", "Pending")),
         _ => {}
     }
     if is_sticky(site, post) {
-        states.push("Sticky");
+        states.push(("sticky", "Sticky"));
     }
     if post.status == "future" {
-        states.push("Scheduled");
+        states.push(("scheduled", "Scheduled"));
     }
     let is = |option: &str| {
         Value::String(site.option(option).unwrap_or_default()).to_int() == post.id as i64
     };
     if site.option("show_on_front").as_deref() == Some(b"page") {
         if is("page_on_front") {
-            states.push("Front Page");
+            states.push(("page_on_front", "Front Page"));
         }
         if is("page_for_posts") {
-            states.push("Posts Page");
+            states.push(("page_for_posts", "Posts Page"));
         }
     }
     if is("wp_page_for_privacy_policy") {
-        states.push("Privacy Policy Page");
+        states.push(("page_for_privacy_policy", "Privacy Policy Page"));
     }
-    states
+    let labels = || -> Vec<String> {
+        let labels = states.iter().map(|(_, label)| (*label).to_owned());
+        labels.collect()
+    };
+    let hook = "display_post_states";
+    if !hooks::has_filter(hook) {
+        return labels();
+    }
+    let pairs: Vec<(String, String)> = states
+        .iter()
+        .map(|(key, label)| ((*key).to_owned(), (*label).to_owned()))
+        .collect();
+    let args = || vec![hook_post(post)];
+    let answer = hooks::apply_filters_taking_any(hook, php_array(&pairs), args);
+    answered_states(&answer).unwrap_or_else(labels)
+}
+
+/// The most states, and bytes of one, an extension's `display_post_states`
+/// answer may give, as `display_media_states`'s.
+const MAX_STATES: usize = 64;
+const MAX_STATE_LEN: usize = 1024;
+
+/// The labels of a `display_post_states` answer: none for an empty one, as
+/// PHP's `empty()` reads it, the values of an array that are not arrays
+/// themselves, and `None` for any other answer or one past the bounds.
+fn answered_states(answer: &Value) -> Option<Vec<String>> {
+    let Some(items) = answer.as_array() else {
+        return answer.is_empty().then(Vec::new);
+    };
+    let labels: Vec<String> = items
+        .iter()
+        .filter(|(_, label)| label.as_array().is_none())
+        .map(|(_, label)| text(&label.to_php_string()))
+        .collect();
+    let fits = labels.len() <= MAX_STATES && labels.iter().all(|l| l.len() <= MAX_STATE_LEN);
+    fits.then_some(labels)
 }
 
 /// `_post_states( $post )`.

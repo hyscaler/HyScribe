@@ -2445,16 +2445,8 @@ impl Theme {
                 false => Ok(()),
             };
         }
-        let footer = match asset.placement.as_str() {
-            "true" => true,
-            "" | "false" => false,
-            other => {
-                return Err(format!(
-                    "a script's placement {other:?} is {UNSERVED}: \"true\" (in the footer), \
-                     \"false\" or empty (in the head) are taken"
-                ));
-            }
-        };
+        // The call took only "true", "false" or empty.
+        let footer = asset.placement == "true";
         if state.scripts.needs_itself(&asset.handle, &asset.deps) {
             return Err(format!("{} would need itself", asset.handle));
         }

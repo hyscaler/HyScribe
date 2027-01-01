@@ -288,7 +288,7 @@ On the front page these print as WordPress prints them, a style in the head and 
 <script id="hyscribe-hello-classic-js" src="http://default-install.test/wp-content/themes/hyscribe-hello-classic/hello.js?ver=0.1.0"></script>
 ```
 
-- A style's `placement` is its medium (`all` when empty); a script's is `true` for the footer
+- A style's `placement` is its medium (`all` when empty); a script's is `true` for the footer, `false` or empty for the head, and the call refuses any other
 - `assets::enqueue( AssetKind::Script, "comment-reply" )` and `jquery` enqueue core's scripts. `assets::add_inline`, `add_data` (`strategy` and `fetchpriority`), `localize` and `set_script_translations` are `wp_add_inline_script()`, `wp_script_add_data()`, `wp_localize_script()` and `wp_set_script_translations()`
 - A script that needs a dependency the page does not have is left out, as in WordPress
 - `public/theme.json` is optional for a classic theme: without one, `wp_head()` still prints `classic-theme-styles` and the global styles the theme's supports give

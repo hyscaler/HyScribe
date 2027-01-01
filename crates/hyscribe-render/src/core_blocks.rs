@@ -4,6 +4,8 @@
 //! `wp-includes/blocks/`, run on the attributes as
 //! `prepare_attributes_for_render()` leaves them.
 
+use std::sync::PoisonError;
+
 use hyscribe_kses::{esc_attr, esc_html, esc_url, esc_url_protocols, url_host, url_scheme};
 use hyscribe_model::hooks::{apply_filters, apply_filters_among_untyped_with};
 use hyscribe_model::{Comment, Post, StatusFilter, User};
@@ -28,6 +30,19 @@ use crate::supports::get_block_wrapper_attributes;
 use crate::template::{replace, smilies};
 use crate::theme::Theme;
 use crate::title::archive_title;
+
+/// The checks of one request's `wp-postpass_` cookie, which a classic
+/// theme's page and every renderer of it share, so the cap of
+/// [`hyscribe_auth::postpass::MAX_CHECKS`] holds for the whole request.
+pub(crate) type CookieChecks = std::sync::Arc<std::sync::Mutex<hyscribe_auth::postpass::Checks>>;
+
+/// Whether the request's `wp-postpass_` cookie fails to open a post with
+/// `password`, as `checks` answer it.
+pub(crate) fn cookie_required(checks: &CookieChecks, request: &Request, password: &[u8]) -> bool {
+    let cookie = request.postpass.as_deref();
+    let mut checks = checks.lock().unwrap_or_else(PoisonError::into_inner);
+    checks.required(password, cookie)
+}
 
 /// What a render callback reads besides its block.
 #[derive(Clone)]
@@ -55,7 +70,7 @@ pub(crate) struct Context<'a> {
     pub(crate) passwords: Passwords,
     /// The passwords the request's `wp-postpass_` cookie was checked
     /// against, and whether it opened each; every copy shares them.
-    pub(crate) cookie_checks: std::rc::Rc<std::cell::RefCell<hyscribe_auth::postpass::Checks>>,
+    pub(crate) cookie_checks: CookieChecks,
     /// The terms query block's context and the term template's.
     pub(crate) terms: TermContext,
 }
@@ -278,8 +293,7 @@ impl Context<'_> {
     /// Whether the `wp-postpass_` cookie fails to open a post with
     /// `password`, each distinct password hashed once for the request.
     fn cookie_required(&self, password: &[u8]) -> bool {
-        let cookie = self.request.postpass.as_deref();
-        self.cookie_checks.borrow_mut().required(password, cookie)
+        cookie_required(&self.cookie_checks, self.request, password)
     }
 
     /// The post in the `postId` context: outside a query block, the main

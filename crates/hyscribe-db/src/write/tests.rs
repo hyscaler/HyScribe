@@ -1024,6 +1024,19 @@ async fn writes_users() {
         r#"["Robert B", "$wp$hash", "robert-b", "ann@a.test", "http://a.test", "2026-11-01 10:00:01", "", 0, "Ann Admin"]"#
     );
     assert_eq!(write.clear_activation_key(999_999).await.unwrap(), 0);
+    // A key set alone writes its column only.
+    assert_eq!(
+        write
+            .set_activation_key(id, "1700000001:new")
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        json(&mut write, USER, id).await,
+        r#"["Robert B", "$wp$hash", "robert-b", "ann@a.test", "http://a.test", "2026-11-01 10:00:01", "1700000001:new", 0, "Ann Admin"]"#
+    );
+    assert_eq!(write.set_activation_key(999_999, "x").await.unwrap(), 0);
     // Another user's login is never matched by ID.
     write.rename_user(1, b"Robert B", new).await.unwrap();
     assert_eq!(write.user_id_by_login(b"admin").await.unwrap(), Some(1));
@@ -1630,6 +1643,7 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         alone!(w.update_user(1, &user).await.err()),
         alone!(w.rename_user(1, b"u", (b"v", b"v")).await.err()),
         alone!(w.clear_activation_key(1).await.err()),
+        alone!(w.set_activation_key(1, "k").await.err()),
         alone!(w.reassign_links(1, 2).await.err()),
         alone!(w.delete_user(1).await.err()),
         alone!(w.add_option("o", b"v", "on").await.err()),
@@ -2171,6 +2185,23 @@ async fn api_keys_of_the_shop() {
     assert!(write.api_key(first).await.is_err());
     drop(write);
     run("DROP TABLE wp_woocommerce_api_keys").await;
+}
+
+/// A reset key set alone marks its table for the object cache but names
+/// nothing a page shows; emptying it as a login does, or a whole row's
+/// update, still does.
+#[tokio::test]
+async fn a_reset_key_alone_is_unseen() {
+    use crate::cache::Tables;
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    write.set_activation_key(1, "1700000002:k").await.unwrap();
+    let users = Tables::NONE.with(Table::Users);
+    let marked = (write.changes.tables, write.changes.unnamed);
+    assert_eq!(marked, (users, Tables::NONE));
+    write.clear_activation_key(1).await.unwrap();
+    assert_eq!(write.changes.unnamed, users);
 }
 
 /// The site hears what each committed action wrote, and nothing of an

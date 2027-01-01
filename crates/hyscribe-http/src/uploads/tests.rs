@@ -1353,7 +1353,7 @@ async fn served_bodies_take_their_route_s_limit() {
     tokio::spawn(crate::serve_connections(
         listener,
         app,
-        4,
+        crate::Limits::total(4),
         std::future::pending(),
     ));
     for (path, kind) in [

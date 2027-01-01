@@ -53,10 +53,11 @@ fn alone((unanswered, _): (Unanswered, u16)) -> Unanswered {
 }
 
 /// The rows each of `selections`, HyScribe's own, answers on `conn`, all of
-/// them in `time`, through whose `pool` they are killed past it.
+/// them in `time`, through whose `pool` they are killed past it; the
+/// session's limit is `after` seconds again then.
 async fn selected(
     conn: &mut Connection,
-    pool: &sqlx::Pool<Backend>,
+    (pool, after): (&sqlx::Pool<Backend>, f64),
     selections: Vec<Query>,
     time: Duration,
 ) -> Result<Vec<Vec<Record>>, (Unanswered, u16)> {
@@ -73,15 +74,16 @@ async fn selected(
         });
         watched(read, time + GRACE, (pool, id)).await
     };
-    limit(conn, 0.0).await;
+    limit(conn, after).await;
     answer
 }
 
 /// Runs `statement` on `conn`, through which `pool` reaches the server to
-/// kill it: within `bounds`, the server error number with a failure.
+/// kill it: within `bounds`, the server error number with a failure; the
+/// session's limit is `after` seconds again then.
 async fn run(
     conn: &mut Connection,
-    pool: &sqlx::Pool<Backend>,
+    (pool, after): (&sqlx::Pool<Backend>, f64),
     statement: (&str, &[String]),
     bounds: Bounds,
 ) -> Result<Answer, (Unanswered, u16)> {
@@ -95,7 +97,7 @@ async fn run(
         let read = std::pin::pin!(read(conn, killer, statement, bounds));
         watched(read, bounds.time + GRACE, killer).await
     };
-    limit(conn, 0.0).await;
+    limit(conn, after).await;
     answer
 }
 
@@ -115,7 +117,8 @@ async fn watched<T>(
 
 /// Sets MariaDB's statement time limit for the session, in seconds; 0
 /// lifts it. MySQL has no such limit and refuses it, as a connection that
-/// is gone does: the watchdog bounds the statement there.
+/// is gone does: the watchdog bounds the statement there, and a read
+/// session keeps its `max_execution_time`.
 async fn limit(conn: &mut Connection, seconds: f64) {
     let set = sqlx::query("SET SESSION max_statement_time = ?").bind(seconds);
     let _ = set.execute(conn).await;
@@ -390,7 +393,7 @@ impl Write<'_> {
             return self.writer.truncate(statement, bounds).await;
         }
         let pool = &self.writer.pool;
-        match run(self.tx.conn(), pool, parts(statement), bounds).await {
+        match run(self.tx.conn(), (pool, 0.0), parts(statement), bounds).await {
             Err((Unanswered::Server(message), DEADLOCK)) => {
                 self.failed = Some(DbError(message.clone()));
                 Err(Unanswered::Server(message))
@@ -423,7 +426,7 @@ impl Writer {
         bounds: Bounds,
     ) -> Result<Answer, Unanswered> {
         let ran = ddl(self, async |conn| {
-            Ok(run(conn, &self.pool, parts(statement), bounds).await)
+            Ok(run(conn, (&self.pool, 0.0), parts(statement), bounds).await)
         });
         let ran = ran.await.map_err(|err| (Unanswered::Failed(err.0), 0));
         ran.and_then(|ran| ran).map_err(alone)
@@ -465,10 +468,18 @@ impl Db {
         let selections = selections.into_iter();
         let selections = selections.map(|sql| sql.query(&self.prefix)).collect();
         let ran = match self.pool.acquire().await {
-            Ok(mut conn) => selected(&mut conn, &self.killer, selections, time).await,
+            Ok(mut conn) => selected(&mut conn, self.killing(), selections, time).await,
             Err(err) => Err(unanswered(err)),
         };
         ran.map_err(|(why, _)| DbError(format!("{why:?}")))
+    }
+
+    /// Where a statement past its time is killed from, and the seconds the
+    /// session's limit is set back to after it: the pool's own limit, which
+    /// an extension's shorter one must not lift.
+    fn killing(&self) -> (&sqlx::Pool<Backend>, f64) {
+        let seconds = self.time_limit.map_or(0.0, |time| time.as_secs_f64());
+        (&self.killer, seconds)
     }
 
     /// `sql` with its values, as [`Db::extension`] runs a checked one; the
@@ -479,7 +490,7 @@ impl Db {
         bounds: Bounds,
     ) -> Result<Answer, Unanswered> {
         let ran = match self.pool.acquire().await {
-            Ok(mut conn) => run(&mut conn, &self.killer, statement, bounds).await,
+            Ok(mut conn) => run(&mut conn, self.killing(), statement, bounds).await,
             Err(err) => Err(unanswered(err)),
         };
         ran.map_err(alone)

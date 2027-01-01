@@ -881,16 +881,45 @@ async fn password_resets_are_limited() {
         mailer.retrieve_password(mail(b"a@example.test", b"Hi", b""), account, Some(address))
     };
     for _ in 0..3 {
+        // Asking whether a mail would be refused counts nothing.
+        assert!(!mailer.reset_refused(1, Some(address)));
+        assert!(!mailer.reset_refused(1, Some(address)));
         assert!(reset(1).await);
     }
+    assert!(mailer.reset_refused(1, None));
     assert!(!reset(1).await);
     for account in 2..9 {
         assert!(reset(account).await);
     }
+    assert!(mailer.reset_refused(9, Some(address)));
+    assert!(!mailer.reset_refused(9, None));
     assert!(!reset(9).await);
     let elsewhere = mailer.retrieve_password(mail(b"a@example.test", b"Hi", b""), 9, None);
     assert!(elsewhere.await);
     assert_eq!(hooks.sent.lock().unwrap().len(), 11);
+}
+
+/// A check counts nothing, and refuses what a mail would be refused.
+#[test]
+fn a_reset_check_counts_nothing() {
+    let mut resets = Resets::default();
+    let now = Instant::now();
+    let address: IpAddr = "192.0.2.1".parse().unwrap();
+    for account in 0..10 {
+        assert_eq!(resets.check(account, Some(address), now), Ok(()));
+        assert_eq!(resets.check(account, Some(address), now), Ok(()));
+        let sent = resets.addresses.get(&address).map_or(0, Vec::len);
+        assert_eq!(
+            (resets.accounts.len(), sent),
+            (account as usize, account as usize)
+        );
+        assert_eq!(resets.allow(account, Some(address), now), Ok(()));
+    }
+    let limit = "the client address's limit of 10 password resets an hour";
+    assert_eq!(resets.check(10, Some(address), now), Err(limit));
+    assert_eq!(resets.check(10, None, now), Ok(()));
+    assert_eq!(resets.addresses.get(&address).map(Vec::len), Some(10));
+    assert_eq!(resets.accounts.len(), 10);
 }
 
 #[test]

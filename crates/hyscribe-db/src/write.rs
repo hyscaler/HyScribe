@@ -1244,6 +1244,16 @@ impl<'w> Write<'w> {
         self.change(Table::Users, query.bind(id)).await
     }
 
+    /// `wp_insert_user()`'s `UPDATE` of a user whose other columns stay as
+    /// stored (`get_password_reset_key()`): `user_activation_key` set to
+    /// `key`, which no page shows, so it empties no page cache.
+    pub async fn set_activation_key(&mut self, id: u64, key: &str) -> Result<u64, DbError> {
+        let query = self.sql("UPDATE {prefix}users SET user_activation_key = ? WHERE ID = ?");
+        self.changes.unseen(Table::Users);
+        let done = self.execute(Table::Users, query.bind(key).bind(id)).await;
+        done.map(|done| done.rows_affected())
+    }
+
     /// A login change as the Change Username plugin makes it: `user_login`
     /// from `old` to `new`, `display_name` to `new` and `user_nicename` to
     /// `nicename` where they equal `old`, each as the column's collation
@@ -1670,7 +1680,7 @@ impl CommentFields {
 
 /// The columns of a user `wp_insert_user()` writes, but the login, which
 /// only an insert writes.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UserFields {
     /// `user_pass`, the password hash.
     pub pass: String,

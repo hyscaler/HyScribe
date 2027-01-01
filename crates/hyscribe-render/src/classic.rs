@@ -92,6 +92,9 @@ pub struct Classic {
     /// The last number an elements class took.
     elements_id: u64,
     duotone: Duotone,
+    /// The checks of the request's `wp-postpass_` cookie, which every tag
+    /// and renderer of the page shares.
+    cookie_checks: crate::core_blocks::CookieChecks,
 }
 
 /// What the block supports of a classic page's content leave for its footer.
@@ -124,6 +127,7 @@ impl Classic {
             block_rules: Vec::new(),
             elements_id: 0,
             duotone: Duotone::default(),
+            cookie_checks: Default::default(),
         }
     }
 

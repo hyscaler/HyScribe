@@ -16,12 +16,13 @@ use super::navigation::navigation_markup;
 use super::{Classic, Scope, Unserved};
 use crate::attachment::{ImageOptions, post_thumbnail_id, wp_get_attachment_image};
 use crate::content::wp_link_pages;
+use crate::core_blocks::cookie_required;
 use crate::core_blocks::{Look, Style, Thread, comments_open_at, open_comment_form};
 use crate::excerpt::EXCERPT_LENGTH;
 use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, encode_ampersands, wptexturize};
 use crate::media::Loading;
 use crate::permalinks::{Permalinks, author_posts_url, feed_link, permalink, term_link};
-use crate::post::{post_class, the_title};
+use crate::post::{post_class_asking, the_title};
 use crate::query_pagination::{home_path, is_single, link, pagenum_link};
 use crate::site::{Archive, Request, Site};
 use crate::template::Renderer;
@@ -80,6 +81,7 @@ impl Classic {
         renderer.nav_printed = self.printed.clone();
         renderer.elements_id = self.elements_id;
         renderer.duotone = self.duotone.clone();
+        renderer.context.cookie_checks = std::sync::Arc::clone(&self.cookie_checks);
     }
 
     /// Keeps what `renderer` changed of the page's state.
@@ -193,7 +195,9 @@ impl Classic {
                     None => Vec::new(),
                 };
                 let given = String::from_utf8_lossy(&given);
-                let mut classes = post_class(site, Some(request), &given, post);
+                // The password checked within the request's cap.
+                let required = cookie_required(&self.cookie_checks, request, &post.password);
+                let mut classes = post_class_asking(site, Some(request), &given, post, required);
                 // Only a theme that supports thumbnails marks a post with one.
                 let marked = given.split_whitespace().any(|c| c == "has-post-thumbnail");
                 if !(scope.supports)("post-thumbnails") && !marked {

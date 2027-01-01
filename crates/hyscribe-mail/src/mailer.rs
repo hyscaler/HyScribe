@@ -263,6 +263,17 @@ impl Mailer {
         self.wp_mail(mail, kind, true).await
     }
 
+    /// Whether [`Mailer::retrieve_password`] would refuse a mail to
+    /// `account` asked for from `address` now, over the password reset
+    /// limits; counts nothing.
+    pub fn reset_refused(&self, account: u64, address: Option<IpAddr>) -> bool {
+        self.resets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .check(account, address, Instant::now())
+            .is_err()
+    }
+
     /// `wp_mail()`'s headers, filters and checks over `atts`: the message
     /// as hooks see it and as the relay takes it, else why it is refused.
     fn prepare(&self, atts: &Mail, kind: &str) -> Result<(Outgoing, Message), &'static str> {
@@ -425,9 +436,9 @@ struct Resets {
 }
 
 impl Resets {
-    /// Counts a reset mail to `account` from `address` at `now`, unless it
-    /// is over a limit, which is named.
-    fn allow(
+    /// Whether a reset mail to `account` from `address` at `now` is within
+    /// the limits, else the one it is over, named; counts nothing.
+    fn check(
         &mut self,
         account: u64,
         address: Option<IpAddr>,
@@ -441,11 +452,24 @@ impl Resets {
         if self.accounts.get(&account).map_or(0, Vec::len) >= PER_ACCOUNT {
             return Err("the account's limit of 3 password resets an hour");
         }
+        let sent = |address| self.addresses.get(&counted_as(address)).map_or(0, Vec::len);
+        if address.is_some_and(|address| sent(address) >= PER_ADDRESS) {
+            return Err("the client address's limit of 10 password resets an hour");
+        }
+        Ok(())
+    }
+
+    /// Counts a reset mail to `account` from `address` at `now`, unless it
+    /// is over a limit, which is named.
+    fn allow(
+        &mut self,
+        account: u64,
+        address: Option<IpAddr>,
+        now: Instant,
+    ) -> Result<(), &'static str> {
+        self.check(account, address, now)?;
         if let Some(address) = address {
             let times = self.addresses.entry(counted_as(address)).or_default();
-            if times.len() >= PER_ADDRESS {
-                return Err("the client address's limit of 10 password resets an hour");
-            }
             times.push(now);
         }
         self.accounts.entry(account).or_default().push(now);

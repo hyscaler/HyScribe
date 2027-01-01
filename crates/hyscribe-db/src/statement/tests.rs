@@ -408,7 +408,7 @@ async fn selections_fail_without_a_connection() {
         .await
         .unwrap();
     let time = Duration::from_secs(1);
-    let gone = selected(&mut conn, &db.killer, Vec::new(), time).await;
+    let gone = selected(&mut conn, db.killing(), Vec::new(), time).await;
     assert!(matches!(gone, Err((Unanswered::Failed(_), _))), "{gone:?}");
     drop(conn);
     db.pool.close().await;

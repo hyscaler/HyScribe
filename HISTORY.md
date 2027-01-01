@@ -22,6 +22,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: a style an extension registers with no source (`wp_register_style( $handle, false )`, only inline CSS) printed a `<link>` to the package's folder, which answered 404, beside its inline style. It now prints its inline style alone, as PHP does, whether it is enqueued on its own or reached as another style's dependency. A script with no source and a screen of hs-admin already did
 - Fixed: an extension's own admin page answered 501 after an `options.php` save when it is not under Settings, as `settings-updated` was taken only there. A page under any menu is now served with `settings-updated` and any other argument. WordPress prints "Settings saved." itself only under Settings, so a page elsewhere calls `admin::settings-errors( "" )`, which then gives it the saved group's notice: to the extension that registered the group, for the user who saved it, once
 - Fixed: Site Health answered 501, on both tabs, while an installed theme package was active (a classic or block theme, a child theme included). Both tabs open with any theme the site has. The Info tab's Active Theme section lists the package's name, version, author, author website, features and folder, and a child theme's Parent Theme section lists its parent, read from `style.css` as the Themes screen reads them, checked against recordings from WordPress 7.2 for a classic theme, a block theme and a child theme. The Info tab does not list inactive themes, and the Status tab runs HyScribe's own checks, not all of WordPress's
+- The database server now stops each read of a request at `REQUEST_TIME_LIMIT`; writes, exports, upgrades, cron jobs, the installer and the command line keep reading without that limit
+- The read connections follow the requests served at once: twice the CPUs, from 8 to 32, opened as needed, which leaves room under a server's default of 151 for two processes
+- A connection whose client takes nothing of its answer for 60 seconds is closed, and one public address holds at most 128 connections at once; loopback, private addresses and trusted proxies are not counted
+- A lost password request whose mail the reset limits would refuse now writes no key, and a reset key written alone no longer empties the page cache
+- A classic theme's `post_class()` checks the password cookie within the request's 32 passwords
+- The locks of random content lookups are bounded as their pools are, without dropping a pool kept
+- A dotted `_fields` path is read 64 levels deep
 
 ## 2026-12-31: v0.2.16
 

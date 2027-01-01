@@ -1175,7 +1175,12 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
                 let uploads = storage::uploads(&config, uploads_dir(&config, home));
                 uploads.map(|uploads| (browser, uploads))
             })?;
-            let db = hyscribe_db::Db::connect(&config.database)
+            // Reads stop at the request's time limit, on a connection for
+            // each request answered at once.
+            let time_limit = std::time::Duration::from_secs(u64::from(config.request_time_limit));
+            let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+            let connections = hyscribe_http::read_connections(cpus);
+            let db = hyscribe_db::Db::connect_timed(&config.database, time_limit, connections)
                 .await
                 .map_err(|err| format!("cannot connect to the database: {err}"))?;
             let writer = open_writer(&config.database, config.mode, out).await?;
@@ -1190,9 +1195,7 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
                     .with_author_archives(config.author_archives)
                     .with_constants(config.constants)
                     .with_proxy(trusted_proxies(&config))
-                    .with_time_limit(std::time::Duration::from_secs(u64::from(
-                        config.request_time_limit,
-                    )))
+                    .with_time_limit(time_limit)
                     .with_login_limits(config.login_limits)
                     .with_uploads(uploads)
                     .with_install(install(&config, &site.server.0))

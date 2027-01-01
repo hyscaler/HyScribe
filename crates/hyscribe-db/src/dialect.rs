@@ -5,6 +5,7 @@
 //! are the only engine, and their answers are the contract.
 
 use std::future::Future;
+use std::time::Duration;
 
 use hyscribe_config::{Database, SslMode};
 use sqlx::Executor;
@@ -35,6 +36,9 @@ pub(crate) trait Dialect {
         config: &Database,
         access: Access,
     ) -> impl Future<Output = Result<sqlx::Pool<Self::Backend>, sqlx::Error>> + Send;
+
+    /// The same pool, which connects only once a statement needs it.
+    fn connect_lazy(config: &Database, access: Access) -> sqlx::Pool<Self::Backend>;
 
     /// The ID an `INSERT` gave its row.
     fn inserted_id(result: &<Self::Backend as sqlx::Database>::QueryResult) -> u64;
@@ -89,6 +93,15 @@ pub(crate) trait Dialect {
 #[derive(Clone, Copy)]
 pub(crate) enum Access {
     Read,
+    /// The read session of requests: every statement is stopped by the
+    /// server at `time`, and the pool holds at most `connections`.
+    Timed {
+        time: Duration,
+        connections: u32,
+    },
+    /// The read session of reads that rightly outlast a request (an
+    /// export's file), without a time limit, at most two connections.
+    Long,
     Write,
     /// One writable connection that gives up on a lock another holds after
     /// ten seconds, for creating a site's tables (ADR 0021).
@@ -127,6 +140,23 @@ const INSTALL_SESSION: &str = concat!(sql_mode!(), "; SET SESSION lock_wait_time
 /// The connection a caller hands the writer to nest an action in its own
 /// transaction (the write oracle).
 pub type Connection = sqlx::MySqlConnection;
+
+/// Has the server stop every statement of the session at `time`: MariaDB's
+/// `max_statement_time`, in seconds, or MySQL's `max_execution_time`, in
+/// milliseconds, which covers `SELECT`. Each engine refuses the other's
+/// variable, so both are set and one taking is enough.
+pub(crate) async fn statement_time(
+    conn: &mut Connection,
+    time: Duration,
+) -> Result<(), sqlx::Error> {
+    let mariadb = sqlx::query("SET SESSION max_statement_time = ?").bind(time.as_secs_f64());
+    let mariadb = mariadb.execute(&mut *conn).await;
+    // 0 lifts MySQL's limit, so a limit is at least a millisecond.
+    let millis = u64::try_from(time.as_millis()).unwrap_or(u64::MAX).max(1);
+    let mysql = sqlx::query("SET SESSION max_execution_time = ?").bind(millis);
+    let mysql = mysql.execute(conn).await;
+    mariadb.or(mysql).map(drop)
+}
 
 /// Turns MariaDB's snapshot isolation off for a writer's session where the
 /// server has it, so an action writes over a row another client committed
@@ -169,65 +199,79 @@ pub(crate) async fn read_committed(conn: &mut Connection) -> Result<(), sqlx::Er
 /// MySQL and MariaDB.
 pub(crate) struct MySql;
 
+/// The pool and connection settings of `access` to `config`.
+fn settings(config: &Database, access: Access) -> (MySqlPoolOptions, MySqlConnectOptions) {
+    let (user, password) = match (access, &config.read_user) {
+        (Access::Read | Access::Timed { .. } | Access::Long, Some(user)) => {
+            (user, &config.read_password)
+        }
+        _ => (&config.user, &config.password),
+    };
+    let options = MySqlConnectOptions::new();
+    let options = match &config.socket {
+        Some(socket) => options.socket(socket),
+        None => options.host(&config.host).port(config.port),
+    };
+    let options = options
+        .database(&config.name)
+        .username(user)
+        .password(password.expose())
+        .charset(&config.charset)
+        .ssl_mode(match config.ssl_mode {
+            SslMode::Preferred => MySqlSslMode::Preferred,
+            SslMode::Required => MySqlSslMode::Required,
+            SslMode::VerifyCa => MySqlSslMode::VerifyCa,
+            SslMode::VerifyIdentity => MySqlSslMode::VerifyIdentity,
+        });
+    let options = match &config.ssl_ca {
+        Some(ca) => options.ssl_ca(ca),
+        None => options,
+    };
+    let pool = MySqlPoolOptions::new()
+        .max_connections(match access {
+            Access::Install => 1,
+            Access::Account | Access::Long => 2,
+            Access::Watchdog => 1,
+            Access::Timed { connections, .. } => connections,
+            Access::Read | Access::Write => 8,
+        })
+        // Ten minutes, `sqlx`'s default, but for an account's pool.
+        .idle_timeout(Duration::from_secs(match access {
+            Access::Account | Access::Watchdog => 60,
+            _ => 600,
+        }))
+        // Report an unreachable database soon instead of retrying for 30s.
+        .acquire_timeout(Duration::from_secs(5))
+        .after_connect(move |conn, _| {
+            Box::pin(async move {
+                // `raw_sql()`, which takes the install session's two statements.
+                let set = conn.execute(sqlx::raw_sql(match access {
+                    Access::Read | Access::Timed { .. } | Access::Long => READ_SESSION,
+                    Access::Write | Access::Account | Access::Watchdog => WORDPRESS_SQL_MODE,
+                    Access::Install => INSTALL_SESSION,
+                }));
+                let set = set.await;
+                match (set, access) {
+                    (Ok(_), Access::Write | Access::Account) => last_save_wins(conn).await,
+                    (Ok(_), Access::Timed { time, .. }) => statement_time(conn, time).await,
+                    (set, _) => set.map(|_| ()),
+                }
+            })
+        });
+    (pool, options)
+}
+
 impl Dialect for MySql {
     type Backend = sqlx::MySql;
 
     async fn connect(config: &Database, access: Access) -> Result<sqlx::MySqlPool, sqlx::Error> {
-        let (user, password) = match (access, &config.read_user) {
-            (Access::Read, Some(user)) => (user, &config.read_password),
-            _ => (&config.user, &config.password),
-        };
-        let options = MySqlConnectOptions::new();
-        let options = match &config.socket {
-            Some(socket) => options.socket(socket),
-            None => options.host(&config.host).port(config.port),
-        };
-        let options = options
-            .database(&config.name)
-            .username(user)
-            .password(password.expose())
-            .charset(&config.charset)
-            .ssl_mode(match config.ssl_mode {
-                SslMode::Preferred => MySqlSslMode::Preferred,
-                SslMode::Required => MySqlSslMode::Required,
-                SslMode::VerifyCa => MySqlSslMode::VerifyCa,
-                SslMode::VerifyIdentity => MySqlSslMode::VerifyIdentity,
-            });
-        let options = match &config.ssl_ca {
-            Some(ca) => options.ssl_ca(ca),
-            None => options,
-        };
-        MySqlPoolOptions::new()
-            .max_connections(match access {
-                Access::Install => 1,
-                Access::Account => 2,
-                Access::Watchdog => 1,
-                _ => 8,
-            })
-            // Ten minutes, `sqlx`'s default, but for an account's pool.
-            .idle_timeout(std::time::Duration::from_secs(match access {
-                Access::Account | Access::Watchdog => 60,
-                _ => 600,
-            }))
-            // Report an unreachable database soon instead of retrying for 30s.
-            .acquire_timeout(std::time::Duration::from_secs(5))
-            .after_connect(move |conn, _| {
-                Box::pin(async move {
-                    // `raw_sql()`, which takes the install session's two statements.
-                    let set = conn.execute(sqlx::raw_sql(match access {
-                        Access::Read => READ_SESSION,
-                        Access::Write | Access::Account | Access::Watchdog => WORDPRESS_SQL_MODE,
-                        Access::Install => INSTALL_SESSION,
-                    }));
-                    let set = set.await;
-                    match (set, access) {
-                        (Ok(_), Access::Write | Access::Account) => last_save_wins(conn).await,
-                        (set, _) => set.map(|_| ()),
-                    }
-                })
-            })
-            .connect_with(options)
-            .await
+        let (pool, options) = settings(config, access);
+        pool.connect_with(options).await
+    }
+
+    fn connect_lazy(config: &Database, access: Access) -> sqlx::MySqlPool {
+        let (pool, options) = settings(config, access);
+        pool.connect_lazy_with(options)
     }
 
     fn inserted_id(result: &sqlx::mysql::MySqlQueryResult) -> u64 {

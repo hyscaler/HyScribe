@@ -335,12 +335,14 @@ impl Accounts {
             Ok((pool, killer)) => {
                 let prefix = self.config.prefix.clone();
                 let db = Db {
+                    long: pool.clone(),
                     pool,
                     prefix,
                     charset: self.config.charset.clone(),
                     site: crate::cache::Site::of(&self.config),
                     killer,
                     urls: Vec::new(),
+                    time_limit: None,
                 };
                 self.pools().insert(id.to_string(), db);
                 Ok(())

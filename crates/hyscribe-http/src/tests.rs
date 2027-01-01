@@ -552,6 +552,34 @@ async fn serves_until_shutdown() {
     assert!(response.contains("Hello world!"));
     stop.send(()).unwrap();
     server.await.unwrap();
+    // Once stopped, its port takes no more clients.
+    assert!(tokio::net::TcpStream::connect(address).await.is_err());
+}
+
+/// Setup mode's wizard is served by [`serve_app`] until its shutdown, with
+/// the connection limits a site has.
+#[tokio::test]
+async fn serves_an_app_until_shutdown() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = Router::new().route("/", axum::routing::get(|| async { "wizard" }));
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(serve_app(listener, app, async {
+        let _ = stopped.await;
+    }));
+    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert!(response.ends_with("\r\n\r\nwizard"), "{response}");
+    stop.send(()).unwrap();
+    server.await.unwrap();
+    assert!(tokio::net::TcpStream::connect(address).await.is_err());
 }
 
 /// A client that leaves a request's headers unfinished, or a kept-alive
@@ -591,7 +619,12 @@ async fn unfinished_bodies_time_out() {
     let address = listener.local_addr().unwrap();
     let echo = |body: axum::body::Bytes| async move { body };
     let app = Router::new().route("/", axum::routing::post(echo));
-    tokio::spawn(serve_connections(listener, app, 2, std::future::pending()));
+    tokio::spawn(serve_connections(
+        listener,
+        app,
+        Limits::total(2),
+        std::future::pending(),
+    ));
     let started = tokio::time::Instant::now();
     let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
     let head = "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 100\r\n\r\n";
@@ -634,7 +667,8 @@ async fn connections_past_the_limit_wait() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let server = tokio::spawn(serve_connections(listener, router(site), 1, async {
+    let limits = Limits::total(1);
+    let server = tokio::spawn(serve_connections(listener, router(site), limits, async {
         let _ = stopped.await;
     }));
     let first = tokio::net::TcpStream::connect(address).await.unwrap();
@@ -657,6 +691,57 @@ async fn connections_past_the_limit_wait() {
     server.await.unwrap();
 }
 
+/// Past its address's share a connection is closed at once, before its
+/// request is read, while the address's other connection stays served;
+/// that one closing gives the address its turn back.
+#[tokio::test]
+async fn an_address_past_its_share_is_closed() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = Router::new().route("/", axum::routing::get(|| async { "ok" }));
+    let limits = Limits {
+        connections: 8,
+        per_address: 1,
+        shared: Box::new(|_| false),
+    };
+    tokio::spawn(serve_connections(
+        listener,
+        app,
+        limits,
+        std::future::pending(),
+    ));
+    let request = b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n";
+    let mut first = tokio::net::TcpStream::connect(address).await.unwrap();
+    first.write_all(request).await.unwrap();
+    let mut answer = [0; 15];
+    first.read_exact(&mut answer).await.unwrap();
+    assert_eq!(&answer, b"HTTP/1.1 200 OK");
+    // `first` stays open, kept alive, so the next one is past the share.
+    let mut second = tokio::net::TcpStream::connect(address).await.unwrap();
+    let _ = second.write_all(request).await;
+    let mut refused = Vec::new();
+    if let Ok(read) = second.read_to_end(&mut refused).await {
+        assert_eq!(read, 0, "{refused:?}");
+    }
+    drop(first);
+    // Served again once the server has seen `first` close.
+    let closing = b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    let mut served = false;
+    for _ in 0..500 {
+        let mut again = tokio::net::TcpStream::connect(address).await.unwrap();
+        let _ = again.write_all(closing).await;
+        let mut response = Vec::new();
+        let _ = again.read_to_end(&mut response).await;
+        if response.starts_with(b"HTTP/1.1 200 OK") {
+            served = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(served);
+}
+
 /// Once shutdown starts the server stops listening, so new clients are
 /// refused at once while the connections open finish.
 #[tokio::test]
@@ -667,7 +752,7 @@ async fn shutdown_refuses_new_connections() {
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     // A request that is never answered keeps the server finishing it.
     let app = Router::new().route("/", axum::routing::get(std::future::pending::<()>));
-    tokio::spawn(serve_connections(listener, app, 2, async {
+    tokio::spawn(serve_connections(listener, app, Limits::total(2), async {
         let _ = stopped.await;
     }));
     let mut open = tokio::net::TcpStream::connect(address).await.unwrap();
@@ -4187,6 +4272,20 @@ async fn random_pools_are_kept_and_looked_up_one_request_at_a_time() {
     assert!(locks.lock("a", now));
     assert!(!locks.lock("a", now + 59 * second));
     assert!(locks.lock("a", now + 60 * second));
+    // Past the most locks held, a lookup takes none, and the locks held and
+    // the pools kept stay.
+    let held = crate::random::Pools::default();
+    held.set("real".into(), vec![1], (now, fresh));
+    assert!(held.lock_within("a", now, 2) && held.lock_within("b", now, 2));
+    assert!(!held.lock_within("c", now, 2));
+    assert!(!held.lock_within("a", now, 2));
+    assert!(!held.lock_within("c", now + 30 * second, 2));
+    assert_eq!(held.keys(), ["real"]);
+    assert_eq!(held.pool("real", now), Some((vec![1], true)));
+    held.unlock_for_tests("a");
+    assert!(held.lock_within("c", now + 30 * second, 2));
+    assert!(!held.lock_within("c", now + 31 * second, 2));
+    assert!(held.lock_within("d", now + 60 * second, 2));
     let many = crate::random::Pools::default();
     for at in 0..1100 {
         many.set(format!("k{at}"), vec![at], (now, fresh));
@@ -5875,6 +5974,36 @@ async fn a_write_cut_off_by_the_time_limit_rolls_back() {
 fn requests_at_once_follow_the_cpus() {
     for (cpus, most) in [(1, 8), (4, 8), (5, 10), (32, 64), (usize::MAX, 64)] {
         assert_eq!(requests_at_once(cpus), most, "{cpus}");
+    }
+}
+
+/// An export's reads go without the request's time limit, as its file is
+/// read and sent after the request ends; the site's own reads keep it, also
+/// when it is loaded again for the next request.
+#[tokio::test]
+async fn exports_read_without_the_time_limit() {
+    let limit = Duration::from_secs(3);
+    let db = Db::connect_timed(&fixture_config(), limit, 2)
+        .await
+        .unwrap();
+    let site = Site::load(db, None, None).await.unwrap();
+    assert_eq!(site.db.time_limit(), Some(limit));
+    let long = site.with_long_reads();
+    assert_eq!(long.db.time_limit(), None);
+    assert_eq!(long.home, site.home);
+    assert!(Arc::ptr_eq(&long.rewriter, &site.rewriter));
+    assert!(Arc::ptr_eq(&long.options, &site.options));
+    let next = site.reloaded().await.unwrap();
+    assert_eq!(next.db.time_limit(), Some(limit));
+}
+
+/// A read connection for each request answered at once, up to a bound that
+/// leaves room for a second process and PHP on a default server.
+#[test]
+fn read_connections_follow_the_requests() {
+    let cases = [(1, 8), (4, 8), (5, 10), (15, 30), (16, 32), (17, 32)];
+    for (cpus, connections) in cases.into_iter().chain([(usize::MAX, 32)]) {
+        assert_eq!(read_connections(cpus), connections, "{cpus}");
     }
 }
 

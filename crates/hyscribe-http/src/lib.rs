@@ -52,6 +52,7 @@ mod admin;
 mod attachment_page;
 mod canonical;
 mod comment_post;
+mod connections;
 mod extensions;
 pub use extensions::{Cron, cron_extensions, uninstall};
 mod feed;
@@ -405,8 +406,34 @@ impl Site {
         let theme = self
             .styled_theme(theme::resolve(&String::from_utf8_lossy(stylesheet)))
             .await?;
-        let mut site = Site {
-            db: self.db.clone(),
+        let mut site = self.copied(self.db.clone(), options, home, theme);
+        site.build_rewriter();
+        site.keep_comment_types_private();
+        Ok(site)
+    }
+
+    /// The site as it is, its reads without the request's time limit: for
+    /// an export, whose file is read and sent after its request has ended.
+    pub(crate) fn with_long_reads(&self) -> Site {
+        let (options, home) = (Arc::clone(&self.options), self.home.clone());
+        let site = self.copied(self.db.unlimited(), options, home, Arc::clone(&self.theme));
+        Site {
+            rewriter: Arc::clone(&self.rewriter),
+            ..site
+        }
+    }
+
+    /// The site over `db`, `options`, `home` and `theme`, its rewrite rules
+    /// still to build, the rest shared with this one.
+    fn copied(
+        &self,
+        db: Db,
+        options: Arc<hyscribe_db::cache::Options>,
+        home: String,
+        theme: Arc<Theme>,
+    ) -> Site {
+        Site {
+            db,
             options,
             home,
             theme,
@@ -447,10 +474,7 @@ impl Site {
             waits: Arc::clone(&self.waits),
             #[cfg(test)]
             write_budget: Arc::clone(&self.write_budget),
-        };
-        site.build_rewriter();
-        site.keep_comment_types_private();
-        Ok(site)
+        }
     }
 
     /// Tells the database layer which comment types the active plugins keep
@@ -1068,6 +1092,20 @@ fn requests_at_once(cpus: usize) -> usize {
     cpus.saturating_mul(2).clamp(8, 64)
 }
 
+/// The most read connections one process opens for requests. Two processes
+/// on one database, each with these, its unlimited pool of 2, its writer's
+/// 8 and 3 for each extension's account (2 and its watchdog), take 108 with
+/// four accounts each, which leaves over a quarter of a server's default
+/// `max_connections` of 151 to PHP and other clients.
+const MAX_READ_CONNECTIONS: u32 = 32;
+
+/// The read connections of requests on `cpus`: one for each request
+/// answered at once, at most [`MAX_READ_CONNECTIONS`].
+pub fn read_connections(cpus: usize) -> u32 {
+    let at_once = u32::try_from(requests_at_once(cpus));
+    at_once.map_or(MAX_READ_CONNECTIONS, |n| n.min(MAX_READ_CONNECTIONS))
+}
+
 /// `routes` answering at most `limit` requests at once; the others wait
 /// within their time limit, first come first served. It goes inside
 /// [`cached`] and [`layered`], so that a cached page, a file or a body
@@ -1588,7 +1626,8 @@ pub async fn serve(
     site: Arc<Site>,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) {
-    serve_connections(listener, live(site), MAX_CONNECTIONS, shutdown).await;
+    let limits = Limits::of(site.proxies.clone());
+    serve_connections(listener, live(site), limits, shutdown).await;
 }
 
 /// Serves `app` as [`serve`] serves a site, with its own headers: setup
@@ -1598,21 +1637,56 @@ pub async fn serve_app(
     app: Router,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) {
-    serve_connections(listener, app, MAX_CONNECTIONS, shutdown).await;
+    serve_connections(listener, app, Limits::of(None), shutdown).await;
 }
 
-/// [`serve`] with at most `limit` connections open.
+/// The connections [`serve_connections`] holds open at once.
+pub(crate) struct Limits {
+    /// In all.
+    connections: usize,
+    /// From one address that is counted.
+    per_address: usize,
+    /// Whether an address is shared by many clients, and not counted.
+    shared: Box<dyn Fn(std::net::IpAddr) -> bool + Send + Sync>,
+}
+
+impl Limits {
+    /// [`MAX_CONNECTIONS`], [`connections::PER_ADDRESS`] of them from one
+    /// address but those a proxy, a container's port forwarding or one of
+    /// `proxies` (`TRUSTED_PROXIES` under `BEHIND_PROXY`) share.
+    fn of(proxies: Option<Arc<[hyscribe_config::proxies::Cidr]>>) -> Limits {
+        Limits {
+            connections: MAX_CONNECTIONS,
+            per_address: connections::PER_ADDRESS,
+            shared: Box::new(move |ip| connections::shared(ip, proxies.as_deref())),
+        }
+    }
+
+    /// `connections` in all, [`connections::PER_ADDRESS`] from one address.
+    #[cfg(test)]
+    fn total(connections: usize) -> Limits {
+        Limits {
+            connections,
+            ..Limits::of(None)
+        }
+    }
+}
+
+/// [`serve`] within `limits`; a connection past its address's share is
+/// closed at once, and one whose client takes nothing of its answer for
+/// [`connections::WRITE_TIMEOUT`] is closed then.
 async fn serve_connections(
     mut listener: TcpListener,
     app: Router,
-    limit: usize,
+    limits: Limits,
     shutdown: impl Future<Output = ()>,
 ) {
     let mut http = http1::Builder::new();
     http.timer(TokioTimer::new())
         .header_read_timeout(HEADER_READ_TIMEOUT);
     let app = app.layer(axum::middleware::from_fn(body_deadline));
-    let permits = Arc::new(Semaphore::new(limit));
+    let permits = Arc::new(Semaphore::new(limits.connections));
+    let addresses = Arc::new(connections::Addresses::default());
     let graceful = GracefulShutdown::new();
     let mut shutdown = std::pin::pin!(shutdown);
     loop {
@@ -1626,12 +1700,22 @@ async fn serve_connections(
             accepted = accepted => accepted,
             () = &mut shutdown => break,
         };
-        let service = app.clone().layer(axum::Extension(Peer(addr.ip())));
+        let ip = addr.ip();
+        let counted = match (limits.shared)(ip) {
+            true => None,
+            // Past its share it is dropped, closed before it is read.
+            false => match addresses.admit(ip, limits.per_address) {
+                Some(counted) => Some(counted),
+                None => continue,
+            },
+        };
+        let service = app.clone().layer(axum::Extension(Peer(ip)));
+        let stream = connections::Stalling::new(stream, connections::WRITE_TIMEOUT);
         let connection = graceful
             .watch(http.serve_connection(TokioIo::new(stream), TowerToHyperService::new(service)));
         tokio::spawn(async move {
             let _ = connection.await;
-            drop(permit);
+            drop((permit, counted));
         });
     }
     // New clients are refused at once while the open connections finish.

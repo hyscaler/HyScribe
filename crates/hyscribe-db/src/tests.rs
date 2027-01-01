@@ -224,6 +224,77 @@ async fn named(name: &str) -> Db {
         .expect(hyscribe_testkit::NO_FIXTURE_DATABASE)
 }
 
+/// The time limit, in seconds, the server holds the statements of a
+/// session of `pool` to; 0 for none.
+async fn session_limit(pool: &sqlx::Pool<Backend>) -> f64 {
+    let sql = match hyscribe_testkit::mysql() {
+        true => "SELECT @@SESSION.max_execution_time / 1000e0",
+        false => "SELECT @@SESSION.max_statement_time",
+    };
+    sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
+}
+
+/// A read with no end: four copies of a thousand rows joined, 10^12 rows
+/// counted.
+fn endless() -> Sql {
+    Sql::new(
+        "WITH d (n) AS (SELECT 0 UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 \
+         UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 \
+         UNION ALL SELECT 8 UNION ALL SELECT 9), \
+         t (n) AS (SELECT a.n FROM d a, d b, d c) \
+         SELECT COUNT(*) AS found FROM t a, t b, t c, t e",
+    )
+}
+
+/// A read of a request's pool is stopped by the server at the limit it was
+/// given, fails as a database error does, and leaves its connection, the
+/// pool's only one, answering the next read; the limit stays the pool's
+/// after an extension's statement with a shorter one of its own. The
+/// unlimited reads have none, and their pool opens no connection before a
+/// read needs it.
+#[tokio::test]
+async fn request_reads_stop_at_their_time() {
+    let limit = std::time::Duration::from_millis(200);
+    let db = Db::connect_timed(&fixture_config(), limit, 1)
+        .await
+        .unwrap();
+    assert_eq!(db.time_limit(), Some(limit));
+    assert_eq!(db.pool.options().get_max_connections(), 1);
+    assert_eq!(db.long.size(), 0, "the long reads' pool connects when used");
+    let guard = std::time::Duration::from_secs(120);
+    let cut = tokio::time::timeout(guard, db.all(endless())).await;
+    let cut = cut.expect("the server's limit stops the read");
+    let message = cut.unwrap_err().to_string();
+    assert!(
+        message.contains("max_statement_time") || message.contains("execution time"),
+        "{message}"
+    );
+    let name = Some(b"HyScribe Default Install".to_vec());
+    assert_eq!(db.option("blogname").await.unwrap(), name);
+    assert_eq!(session_limit(&db.pool).await, 0.2);
+    let bounds = hyscribe_sqlcheck::Bounds {
+        time: std::time::Duration::from_millis(50),
+        rows: 10,
+        bytes: 1 << 20,
+    };
+    db.unchecked(("SELECT 1", &[]), bounds).await.unwrap();
+    assert_eq!(session_limit(&db.pool).await, 0.2);
+    let many = vec![Sql::new("SELECT 1 AS found")];
+    db.timed(many, bounds.time).await.unwrap();
+    assert_eq!(session_limit(&db.pool).await, 0.2);
+    let long = db.unlimited();
+    assert_eq!(long.time_limit(), None);
+    assert_eq!(long.pool.options().get_max_connections(), 2);
+    assert_eq!(session_limit(&long.pool).await, 0.0);
+    assert_eq!(long.option("blogname").await.unwrap(), name);
+    // A plain read pool has no limit, and is its own unlimited pool.
+    let plain = fixture().await;
+    assert_eq!(plain.time_limit(), None);
+    assert_eq!(plain.unlimited().time_limit(), None);
+    assert_eq!(session_limit(&plain.pool).await, 0.0);
+    assert_eq!(plain.pool.options().get_max_connections(), 8);
+}
+
 #[test]
 fn the_prefix_goes_into_sql() {
     assert_eq!(

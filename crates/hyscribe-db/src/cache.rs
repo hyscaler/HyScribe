@@ -133,6 +133,8 @@ pub struct Changes {
     pub tables: Tables,
     /// The tables written by a statement that names no single option or
     /// meta key, such as a row deleted by its ID: any row may have changed.
+    /// A user's password reset key set alone is not among them, as no page
+    /// shows it.
     pub unnamed: Tables,
     /// The options written by name, each once, in the order first written.
     pub options: Vec<String>,
@@ -159,6 +161,12 @@ impl Changes {
     pub(crate) fn unnamed(&mut self, table: Table) {
         self.tables = self.tables.with(table);
         self.unnamed = self.unnamed.with(table);
+    }
+
+    /// Notes a write to `table` of what no page shows: a user's password
+    /// reset key alone.
+    pub(crate) fn unseen(&mut self, table: Table) {
+        self.tables = self.tables.with(table);
     }
 
     /// Notes a write of the option `name`.

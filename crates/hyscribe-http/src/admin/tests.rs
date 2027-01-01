@@ -4428,6 +4428,40 @@ async fn export_download_needs_the_shared_site() {
     assert!(!given);
 }
 
+/// A site whose reads have the request's time limit, as the server runs
+/// one, still gives the whole file: its headers, and the channel's end
+/// after the items.
+#[tokio::test(flavor = "multi_thread")]
+async fn export_download_from_a_site_with_a_time_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let limit = std::time::Duration::from_secs(30);
+    let config = hyscribe_testkit::fixture_database();
+    let db = hyscribe_db::Db::connect_timed(&config, limit, 2)
+        .await
+        .unwrap();
+    let url = Some("http://127.0.0.1:8081".to_string());
+    let site = Site::load(db, url.clone(), url).await.unwrap();
+    assert_eq!(site.db.time_limit(), Some(limit));
+    let site = site.with_install(oracle_install());
+    let sessions = hyscribe_auth::sessions::Sessions::new(dir.path());
+    let site = Arc::new(salted(site).with_sessions(sessions));
+    let cookies = cookies_of(&site, "/hs-login", "admin").await;
+    let path = "/hs-admin/export?download=true&content=pages";
+    let response = get(&site, path, "127.0.0.1:8081", &cookies).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let name = response.headers()[header::CONTENT_DISPOSITION]
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(name.starts_with("attachment; filename="), "{name}");
+    let file = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(file.starts_with(b"<?xml"));
+    assert!(file.trim_ascii_end().ends_with(b"</rss>"));
+    assert!(export_ids(&file).contains('2'), "the sample page");
+}
+
 /// The meta of terms and comments is in the file as stored, and a site
 /// without a name downloads a file whose name starts at `WordPress.`.
 #[tokio::test(flavor = "multi_thread")]

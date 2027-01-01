@@ -21,7 +21,7 @@ use tokio::time::Instant;
 use crate::Mail;
 use crate::headers::{breaks_line, parse};
 use crate::hooks::Hooks;
-use crate::transport::{LIMIT, Relay, message};
+use crate::transport::{LIMIT, Relay, mailbox, message};
 
 /// The one log line of a message: its kind, the recipient's domain, the
 /// outcome and the time taken since `started`; never a subject, body or address.
@@ -296,12 +296,11 @@ impl Mailer {
         {
             return Err("refused: a charset other than UTF-8");
         }
-        let reply_to: Option<Vec<Recipient>> =
-            headers.reply_to.iter().map(|r| recipient(r)).collect();
-        let to: Option<Vec<Recipient>> = atts.to.split(|&b| b == b',').map(recipient).collect();
-        let (Some(to), Some(reply_to)) = (to, reply_to) else {
-            return Err("refused: an address that is not UTF-8");
-        };
+        // One that is no address is left out, as `wp_mail()` goes on past
+        // what PHPMailer refuses.
+        let taken = |entry: &[u8]| recipient(entry).filter(|r| mailbox(r).is_some());
+        let reply_to = headers.reply_to.iter().filter_map(|r| taken(r)).collect();
+        let to = atts.to.split(|&b| b == b',').filter_map(taken).collect();
         if breaks_line(&from_name) {
             return Err("refused: a line break in the sender's name");
         }
@@ -317,7 +316,7 @@ impl Mailer {
         let id = self.built.fetch_add(1, Ordering::Relaxed);
         let at = self.from.rsplit_once('@').map_or("", |(_, domain)| domain);
         let id = format!("<{}.{id}@{at}>", now_nanos());
-        let message = message(&out, &id).ok_or("refused: an address the parser refuses")?;
+        let message = message(&out, &id).ok_or("refused: no address the parser takes")?;
         Ok((out, message))
     }
 

@@ -610,16 +610,16 @@ async fn header_injection_is_refused() {
             "a line break in the headers",
         ),
         (
-            b"a@example.test, not an address",
+            b"not an address, nor this",
             b"Hi",
             b"",
-            "an address the parser refuses",
+            "no address the parser takes",
         ),
         (
             b"\xff@example.test",
             b"Hi",
             b"",
-            "an address that is not UTF-8",
+            "no address the parser takes",
         ),
     ];
     for (to, subject, headers, why) in cases {
@@ -633,12 +633,6 @@ async fn header_injection_is_refused() {
             &format!("wp_mail_failed refused: {why}")
         );
     }
-    let bad_reply_to = mail(b"a@example.test", b"Hi", b"Reply-To: \xff\n");
-    assert!(!mailer.wp_mail(bad_reply_to, "test", true).await);
-    let no_reply_to = mail(b"a@example.test", b"Hi", b"Reply-To: not an address\n");
-    assert!(!mailer.wp_mail(no_reply_to, "test", true).await);
-    let why = "wp_mail_failed refused: an address the parser refuses";
-    assert_eq!(hooks.calls().last().unwrap(), why);
     let no_recipient = mail(b"", b"Hi", b"");
     assert!(!mailer.wp_mail(no_recipient, "test", true).await);
     assert_eq!(told.lock().unwrap().data, [] as [String; 0]);
@@ -961,4 +955,27 @@ fn the_hooks_default_to_their_value() {
     assert_eq!(NoHooks.phpmailer_init(&out), None);
     NoHooks.wp_mail_succeeded(&atts);
     NoHooks.wp_mail_failed(&atts, "why");
+}
+
+/// A `Reply-To` or recipient that is no address is left out and the message
+/// sent, as `wp_mail()` goes on past what PHPMailer refuses.
+#[tokio::test]
+async fn an_address_that_is_none_is_left_out() {
+    let (port, told) = sink(Sink::Plain, "250 ok\r\n").await;
+    let mailer = mailer(&plain(port), Arc::new(Recorder::default()));
+    let headers: [&[u8]; 3] = [
+        b"Reply-To: [your-email]\n",
+        b"Reply-To: \xff\n",
+        b"Reply-To: not an address, r@example.test\n",
+    ];
+    for headers in headers {
+        let message = mail(b"not an address, a@example.test, \xff", b"Hi", headers);
+        assert!(mailer.wp_mail(message, "test", true).await);
+    }
+    let told = told.lock().unwrap();
+    let replies: Vec<_> = told.data.iter().map(|d| header(d, "Reply-To")).collect();
+    assert_eq!(replies, [None, None, Some("r@example.test".into())]);
+    for data in &told.data {
+        assert_eq!(header(data, "To").unwrap(), "a@example.test");
+    }
 }

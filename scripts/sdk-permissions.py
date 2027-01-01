@@ -21,6 +21,7 @@ PAGE = ROOT / "docs/extensions/permissions.md"
 
 # What each check of `Grants` asks for, in the manifest's keys.
 KEYS = {
+    "admin_script": "`[admin] scripts` for a script on an hs-admin screen, from SDK 0.10",
     "assign_taxonomy": "`[taxonomies] assign`",
     "bar_node": "`[admin] bar_nodes`",
     "block_template": "`[capabilities] block_templates`",
@@ -167,6 +168,7 @@ WRITES = {"meta", "meta_read", "user_meta"}
 SAID = {
     "admin add_settings_error": ({"option"}, "none for a group it registered, else `[capabilities] options`"),
     "admin register_setting": ({"option"}, "`[capabilities] options`"),
+    "customize register_type_like": ({"admin_script"}, "none: core's templates are no script of its own"),
     "hooks chain": ({"hook"}, "none, but `[hooks] sensitive` for a sensitive hook"),
     "http host_approved": ({"host"}, "none"),
     "http host_pending": ({"dynamic_hosts", "host"}, "`[http] dynamic`"),

@@ -1011,6 +1011,42 @@ fn put(folder: &Path, kind: &str, sdk: &str, actions: &str, more: &str) -> Manif
     Manifest::parse(text.as_bytes()).unwrap()
 }
 
+/// An extension of an SDK before 0.10 has `[admin] scripts` without asking;
+/// an update to 0.10 without the item loses it, and one that asks for it
+/// waits for approval as any new item does.
+#[test]
+fn an_update_that_asks_for_admin_scripts_waits_for_approval() {
+    let (dir, folder) = plugin("");
+    let none = BTreeSet::new();
+    let scripts = || {
+        let installed = found(dir.path());
+        effective(&installed).unwrap().unwrap().0.admin_scripts
+    };
+    let old = put(&folder, "plugin", "0.9", "'admin_head'", "");
+    decide(dir.path(), "hyscribe-test", asked(&set(&["hooks"]), &none)).unwrap();
+    assert!(scripts());
+    let bare = put(&folder, "plugin", "0.10", "'admin_head'", "");
+    carry(&folder, Some(&old), &bare).unwrap();
+    assert!(!scripts());
+    let asking = put(
+        &folder,
+        "plugin",
+        "0.10",
+        "'admin_head'",
+        "[admin]\nscripts = true\n",
+    );
+    carry(&folder, Some(&bare), &asking).unwrap();
+    let (now, _) = states(&found(dir.path()));
+    assert_eq!(now[items::ADMIN_SCRIPTS], State::Pending);
+    assert_eq!(now["hooks"], State::Approved);
+    assert!(!scripts());
+    let approve = set(&[items::ADMIN_SCRIPTS]);
+    decide(dir.path(), "hyscribe-test", asked(&approve, &none)).unwrap();
+    assert!(scripts());
+    decide(dir.path(), "hyscribe-test", asked(&none, &approve)).unwrap();
+    assert!(!scripts());
+}
+
 const FOOTER: &str = "hooks.added-action:wp_footer";
 const FOOTER_FILTER: &str = "hooks.added-filter:wp_footer";
 const HEAD_FILTER: &str = "hooks.added-filter:wp_head";

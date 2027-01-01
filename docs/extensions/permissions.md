@@ -49,11 +49,15 @@ No key: `wp_send_json`, `wp_send_json_success`, `wp_send_json_error`, `not_handl
 
 ## `assets`
 
-No key: `enqueue`, `add_inline`, `add_data`, `set_script_translations`, `localize`, `dequeue`, `deregister`, `is`, `register_module`, `enqueue_module`.
+No key: `enqueue`, `add_data`, `dequeue`, `deregister`, `is`, `enqueue_module`.
 
 | Call | Manifest key | Only in |
 | --- | --- | --- |
-| `register` | `[assets] remote_hosts` or `remote_admin_hosts` for another site's file | |
+| `register` | `[admin] scripts` for a script on an hs-admin screen, from SDK 0.10; `[assets] remote_hosts` or `remote_admin_hosts` for another site's file | |
+| `add_inline` | `[admin] scripts` for a script on an hs-admin screen, from SDK 0.10 | |
+| `set_script_translations` | `[admin] scripts` for a script on an hs-admin screen, from SDK 0.10 | |
+| `localize` | `[admin] scripts` for a script on an hs-admin screen, from SDK 0.10 | |
+| `register_module` | `[admin] scripts` for a script on an hs-admin screen, from SDK 0.10 | |
 
 ## `attachments`
 
@@ -155,11 +159,14 @@ No key: `schedules`.
 
 ## `customize`
 
-No key: `remove`, `register_type`, `register_panel_type`, `register_type_like`, `change`.
+No key: `remove`, `change`.
 
 | Call | Manifest key | Only in |
 | --- | --- | --- |
 | `add` | `[capabilities] options` for a setting kept as an option | |
+| `register_type` | `[admin] scripts` for a script on an hs-admin screen, from SDK 0.10 | |
+| `register_panel_type` | `[admin] scripts` for a script on an hs-admin screen, from SDK 0.10 | |
+| `register_type_like` | none: core's templates are no script of its own | |
 
 ## `dates`
 

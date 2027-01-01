@@ -615,6 +615,13 @@ pub mod blocks {
 }
 
 /// `wp_register_script()`, `wp_enqueue_style()` and friends.
+///
+/// From SDK 0.10 a script of the extension's own on an hs-admin screen
+/// needs `[admin] scripts`: without it `register` of a script,
+/// `add_inline` of a script, `set_script_translations`, `localize` and
+/// `register_module` answer `SdkError::Denied` there, and its answer to
+/// `script_loader_tag` or `wp_inline_script_attributes` there is not taken,
+/// as the `admin` module says. Its styles need no key, and the front end is not concerned.
 pub mod assets {
     use alloc::string::String;
     use alloc::vec::Vec;
@@ -1439,13 +1446,14 @@ pub mod customize {
     /// `$wp_customize->register_section_type()` or `register_control_type()`
     /// of a type of the theme's own, with its JavaScript template
     /// (`render_template()` or `content_template()`), empty for none
-    /// (SDK 0.10).
+    /// (SDK 0.10). The template runs as script in the Customizer's controls,
+    /// so it needs `[admin] scripts`.
     pub fn register_type(kind: CustomizeKind, name: &str, template: &str) -> Result<(), SdkError> {
         wit::register_type(kind, name, &[String::from(template)])
     }
 
     /// `$wp_customize->register_panel_type()`, with its `content_template()`
-    /// and its `render_template()` (SDK 0.10).
+    /// and its `render_template()` (SDK 0.10), which need `[admin] scripts`.
     pub fn register_panel_type(name: &str, content: &str, frame: &str) -> Result<(), SdkError> {
         let templates = [String::from(content), String::from(frame)];
         wit::register_type(CustomizeKind::Panel, name, &templates)
@@ -1473,6 +1481,23 @@ pub mod customize {
 /// capability and prints what its callback answers. The page's own
 /// output is the extension's to escape; the markup the host answers
 /// (`settings_fields()`, `do_settings_sections()`'s) prints as it is.
+///
+/// From SDK 0.10 what an extension prints on an hs-admin screen without
+/// `[admin] scripts` passes the admin's kses list, the post list with the
+/// fields of a form and its own styles: its pages, meta boxes, dashboard
+/// widgets, settings sections and fields, Help panel, toolbar items, the
+/// titles of each, its widgets' forms, what its callbacks of a printing
+/// action print and the markup it answers the admin's markup filters (its
+/// lists, footer, avatars, the editor's settings, the media library's data,
+/// the privacy tools), also as a step of another extension's chain. Its
+/// answer to a filter whose value is a script or names one
+/// (`script_loader_tag`, `mce_external_plugins`,
+/// `wp_inline_script_attributes`) is not taken there, and
+/// `block_editor_settings_all` and the avatar data filters keep the
+/// `__unstableResolvedAssets` and `extra_attr` they were handed. In
+/// `admin-ajax.php`, whose answers go into the open screen, the same holds,
+/// but for what it answers its own `wp_ajax_*` action. With the item it
+/// prints as it is.
 pub mod admin {
     use alloc::string::String;
     use alloc::vec;

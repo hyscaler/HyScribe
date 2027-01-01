@@ -337,6 +337,37 @@ pub fn wp_kses_plugin_data(content: &[u8], links: bool) -> Vec<u8> {
     wp_kses(content, allowed, b"")
 }
 
+/// What an extension without `[admin] scripts` may print on an hs-admin
+/// screen (ADR 0032's 2026-12-31 amendment): the post list, with the fields
+/// of a settings form and its own styles, so its forms keep working.
+static ADMIN: LazyLock<AllowedHtml> = LazyLock::new(|| {
+    let mut allowed = AllowedHtml::from_json(include_bytes!(
+        "../../../wordpress/wp-includes/kses-post.json"
+    ));
+    let fields = AllowedHtml::from_json(
+        br#"{
+            "form": {"action": true, "method": true, "name": true, "id": true, "class": true, "enctype": true, "novalidate": true, "autocomplete": true},
+            "input": {"type": true, "name": true, "value": true, "id": true, "class": true, "checked": true, "disabled": true, "readonly": true, "required": true, "placeholder": true, "size": true, "maxlength": true, "min": true, "max": true, "step": true, "pattern": true, "list": true, "autocomplete": true, "multiple": true, "accept": true, "form": true, "style": true, "title": true, "aria-describedby": true, "aria-label": true, "role": true},
+            "select": {"name": true, "id": true, "class": true, "multiple": true, "disabled": true, "required": true, "size": true, "form": true, "style": true, "aria-describedby": true, "aria-label": true},
+            "option": {"value": true, "selected": true, "disabled": true, "label": true, "class": true},
+            "optgroup": {"label": true, "disabled": true, "class": true},
+            "datalist": {"id": true},
+            "style": {"id": true, "media": true},
+            "link": {"rel": {"values": ["stylesheet"]}, "href": true, "id": true, "media": true}
+        }"#,
+    );
+    for (tag, attributes) in fields.0 {
+        allowed.0.entry(tag).or_default().extend(attributes);
+    }
+    allowed
+});
+
+/// An extension's markup on an hs-admin screen when it may not run script
+/// there: [`ADMIN`]'s tags, no script and no event handlers.
+pub fn wp_kses_admin(content: &[u8]) -> Vec<u8> {
+    wp_kses(content, &ADMIN, b"")
+}
+
 /// `wp_kses_post( $data )`. `upload_host` is the host of `wp_upload_dir()`'s
 /// URL, with `:port` where it has one: embedded PDFs must come from there.
 pub fn wp_kses_post(content: &[u8], upload_host: &[u8]) -> Vec<u8> {

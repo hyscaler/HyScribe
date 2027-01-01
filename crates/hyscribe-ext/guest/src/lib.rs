@@ -87,6 +87,7 @@ hyscribe_sdk::callbacks! {
         AdminPage => admin_page,
         ReportsPage => reports_page,
         Answers => answers,
+        Scripted => scripted,
         Editor => editor,
         Closed => closed,
         Denied => denied,
@@ -766,6 +767,21 @@ fn meta_cap(args: Vec<Value>) -> Answer {
 /// which the host does not let it change.
 fn answers(_: Vec<Value>) -> Answer {
     text("answered by the extension".into())
+}
+
+/// What an extension without `[admin] scripts` may not put on an admin
+/// screen: the text it is handed with a script after it, or in place of
+/// any other value an array with a script in its entry `ext`, the editor's
+/// canvas assets and an avatar's attributes.
+fn scripted(args: Vec<Value>) -> Answer {
+    let script = "<script>ext()</script>";
+    match args.into_iter().next() {
+        Some(Value::Text(given)) => text(format!("{given}{script}")),
+        _ => Ok(Value::Json(format!(
+            "{{\"ext\":{0},\"__unstableResolvedAssets\":{{\"scripts\":{0}}},\"extra_attr\":\"onload=ext()\"}}",
+            json::string(script)
+        ))),
+    }
 }
 
 fn count(args: Vec<Value>) -> Answer {
@@ -2349,6 +2365,7 @@ fn attach_named() -> Result<(), SdkError> {
         "spin" => Cb::Spin,
         "error" => Cb::Refuse,
         "answers" => Cb::Answers,
+        "scripted" => Cb::Scripted,
         _ => Cb::Echo,
     };
     let mut hooks = hooks.split(',');

@@ -99,6 +99,10 @@ pub struct Permissions {
     /// Whether the record of earlier decisions does not read, so a save
     /// decides everything anew.
     pub unread: bool,
+    /// What it may do without a permission to decide, each said in the
+    /// words of the permission a later SDK asks for: its scripts on admin
+    /// screens, for an extension of an SDK before 0.10.
+    pub notes: Vec<String>,
 }
 
 /// What the screen says above the form.
@@ -185,6 +189,18 @@ pub fn plugin_permissions(
             &format!(
                 "<p><strong>This {word} does not run:</strong> {}.</p>",
                 esc_html(why.as_bytes())
+            ),
+            "",
+            "notice-warning inline",
+            false,
+            "",
+        ));
+    }
+    for note in &plugin.notes {
+        content.push_str(&wp_admin_notice(
+            &format!(
+                "<p><strong>Allowed without asking, as its SDK is older:</strong> {}</p>",
+                esc_html(note.as_bytes())
             ),
             "",
             "notice-warning inline",

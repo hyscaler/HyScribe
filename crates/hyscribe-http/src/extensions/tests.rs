@@ -1012,6 +1012,54 @@ async fn transients_meta_and_roles_go_through_wordpress_s_functions() {
     );
 }
 
+/// Markup held from an extension without `[admin] scripts` passes the admin's
+/// kses list, which keeps a form's fields and drops script; a request that
+/// set no screen is none, one for an hs-admin screen is one.
+#[test]
+fn held_markup_passes_the_admin_list() {
+    let live = |theme: Theme| {
+        let (sender, _) = mpsc::channel(1);
+        Live(
+            Through::Action(sender, Arc::default()),
+            None,
+            Arc::new(theme),
+            Arc::default(),
+            Arc::default(),
+            None,
+            None,
+            Arc::default(),
+            None,
+            Arc::default(),
+            None,
+            None,
+        )
+    };
+    assert!(live(Theme::at("/hs-admin/index.php")).admin_screen());
+    assert!(!live(Theme::at("/hs-admin/admin-ajax.php")).admin_screen());
+    // Ajax's answers go into the open screen; `admin-post.php`'s do not.
+    assert!(live(Theme::at("/hs-admin/admin-ajax.php")).admin_ajax());
+    assert!(!live(Theme::at("/hs-admin/index.php")).admin_ajax());
+    assert!(!live(Theme::at("/hs-admin/admin-post.php")).admin_ajax());
+    let (sender, _) = mpsc::channel(1);
+    let live = Live(
+        Through::Action(sender, Arc::default()),
+        None,
+        Arc::default(),
+        Arc::default(),
+        Arc::default(),
+        None,
+        None,
+        Arc::default(),
+        None,
+        Arc::default(),
+        None,
+        None,
+    );
+    assert!(!live.admin_screen());
+    let held = live.admin_markup(b"<p onclick=\"x()\">a</p><script>b</script><input name=\"n\">");
+    assert_eq!(held, b"<p>a</p><input name=\"n\">");
+}
+
 /// An extension's request goes through the site's client with WordPress's
 /// user agent; without a client, or from an action, it fails.
 #[tokio::test(flavor = "multi_thread")]

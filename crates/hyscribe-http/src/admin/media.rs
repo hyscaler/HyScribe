@@ -537,7 +537,11 @@ pub(super) fn prepared_for_js(admin: &Admin, post: &Post, names: &[&str]) -> Val
         ));
     }
     let data = Value::Array(data);
-    hyscribe_model::hooks::apply_filters("wp_prepare_attachment_for_js", data, &[post, &meta])
+    // As PHP values, which cross to an extension: `$attachment` and `$meta`,
+    // false where there is none.
+    let handed = hyscribe_admin::posts::hook_post(post);
+    let meta = meta.unwrap_or(Value::Bool(false));
+    hyscribe_model::hooks::apply_filters("wp_prepare_attachment_for_js", data, &[&handed, &meta])
 }
 
 /// A song's or a video's length, tags and featured image, or its icon.

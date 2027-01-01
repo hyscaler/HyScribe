@@ -81,6 +81,10 @@ pub(crate) struct TestSite {
     pub(crate) on_call: Mutex<Option<OnCall>>,
     /// Exact durations passed to `edit_image`.
     pub(crate) image_times: Mutex<Vec<Duration>>,
+    /// The request is an hs-admin screen.
+    pub(crate) screen: AtomicBool,
+    /// The request is `admin-ajax.php`'s.
+    pub(crate) ajax: AtomicBool,
 }
 
 fn text(s: &str) -> Value {
@@ -670,6 +674,18 @@ impl Site for TestSite {
         fails(path)?;
         self.note(format!("derive {slug} {namespace} {path} {callback}"));
         Ok(())
+    }
+
+    fn admin_screen(&self) -> bool {
+        self.screen.load(Ordering::Relaxed)
+    }
+
+    fn admin_ajax(&self) -> bool {
+        self.ajax.load(Ordering::Relaxed)
+    }
+
+    fn admin_markup(&self, markup: &[u8]) -> Vec<u8> {
+        format!("kses[{}]", String::from_utf8_lossy(markup)).into_bytes()
     }
 
     fn enqueue(&self, kind: AssetKind, handle: &str) -> Result<(), String> {
@@ -6500,6 +6516,42 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     );
     let path = "data Style hyscribe-test-card-style path blocks/card/a.css";
     assert!(logged.iter().any(|line| line == path), "{logged:?}");
+    assert!(logged.iter().any(|line| line.starts_with("module ext ")));
+    // On an hs-admin screen an extension without `[admin] scripts` has its
+    // block's styles registered, and neither its scripts nor its modules.
+    let bare = |screen: bool| -> Result<Vec<String>, Fault> {
+        let held = Arc::new(host.load(Package {
+            kind: manifest::Kind::Plugin,
+            sdk: "0.10",
+            slug: "ext",
+            wasm: guest::component(),
+            grants: Grants {
+                admin_scripts: false,
+                ..grants()
+            },
+            limits: Limits::default(),
+            folder: folder.path(),
+        })?);
+        let held_site = TestSite::new();
+        held_site.screen.store(screen, Ordering::Relaxed);
+        let site: Arc<dyn Site> = held_site.clone();
+        let extensions = Arc::new(Extensions::new(vec![held]));
+        let request = Request::new(&host, &extensions, site);
+        let assets = request.block_assets("hyscribe-test/card").unwrap();
+        assert_eq!(assets.editor_scripts, ["hyscribe-test-card-editor-script"]);
+        let logged = held_site.logged();
+        assert!(logged.iter().any(|line| line == path), "{logged:?}");
+        let kept = logged
+            .into_iter()
+            .filter(|line| line.starts_with("asset ext ") || line.starts_with("module ext "));
+        Ok(kept.collect())
+    };
+    let kept = bare(true)?;
+    assert!(
+        matches!(kept.as_slice(), [style] if style.contains("kind: Style")),
+        "{kept:?}"
+    );
+    assert!(bare(false)?.len() > kept.len());
     // A name no extension has and a disabled extension's have no assets.
     assert!(request.block_assets("core/paragraph").is_none());
     // A name another folder took, and one that is not a name, are no type.

@@ -23,6 +23,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An extension serves a download from an admin page only after checking a nonce the request itself sent. A nonce it made and checked itself no longer counts
 - The REST API writes classic menu items: `wp/v2/menu-items` creates, updates and deletes (forced only, as in WordPress) through the same `wp_update_nav_menu_item()` rows as the Menus screen, with the controller's validation and error codes. An item may not link to a post its user cannot read
 - Fixed: the REST API's menu item of a post type archive whose type is no longer registered answered `title.raw` as null; WordPress gives an empty string
+- Decided by the owner: an extension's own scripts on hs-admin screens need the permission `[admin] scripts` from SDK 0.10, as they run with the session of whoever looks; without it its markup there passes the admin's kses list, and earlier SDKs keep them with a note on the Permissions screen ([ADR 0032](docs/adr/0032-capability-assignment.md))
 
 ## 2026-12-31: v0.2.15
 

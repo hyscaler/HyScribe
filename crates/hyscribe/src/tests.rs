@@ -2665,6 +2665,71 @@ fn an_update_s_hooks_are_listed_and_decided() {
     }
 }
 
+/// `hyscribe plugin grants` tells of an earlier SDK's scripts on admin
+/// screens as a note, and an update that asks for `[admin] scripts` lists
+/// the item pending until it is decided.
+#[test]
+fn an_update_asking_for_admin_scripts_waits() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let run = |args: &[&str]| {
+        let done = run_with(args, &[], home);
+        assert_eq!(done.code, 0, "{}", done.err);
+        done.out
+    };
+    let put = |manifest: &str| {
+        let file = home.join("package.hyx");
+        let package = hyscribe_testkit::hyx::zip(&[
+            ("hyscribe.ext.toml", manifest.as_bytes(), true),
+            ("extension.wasm", guest::component(), true),
+        ]);
+        std::fs::write(&file, package).unwrap();
+        run(&["plugin", "install", "--unsigned", file.to_str().unwrap()])
+    };
+    let words = "Run its own scripts on admin screens. They run as the person looking at the screen, so they can do anything that person can do on this site.";
+    let note = format!("Allowed without asking, as its SDK is older: {words}\n");
+    let plugin = include_str!("../../hyscribe-ext/guest/hyscribe.ext.toml");
+    let without = plugin.replacen("\nscripts = true\n", "\n", 1);
+    assert_ne!(without, plugin);
+    put(&without);
+    let listed = run(&["plugin", "grants", "hyscribe-test", "--approve-all"]);
+    assert!(
+        !listed.contains("admin.scripts") && !listed.contains(&note),
+        "{listed}"
+    );
+    let updated = put(&plugin.replace("version = \"0.1.0\"", "version = \"0.2.0\""));
+    let waiting = format!("  admin.scripts: Scripts on admin screens, {words}\n");
+    assert!(updated.contains(&waiting), "{updated}");
+    let listed = run(&["plugin", "grants", "hyscribe-test"]);
+    let pending = format!("\npending  admin.scripts: Scripts on admin screens, {words}\n");
+    assert!(listed.contains(&pending), "{listed}");
+    let approved = run(&[
+        "plugin",
+        "grants",
+        "hyscribe-test",
+        "--approve",
+        "admin.scripts",
+    ]);
+    assert!(
+        approved.contains("\napproved admin.scripts: "),
+        "{approved}"
+    );
+    assert!(!approved.contains(&note), "{approved}");
+    // An earlier SDK's manifest, whose component the test extension's is
+    // not, read from the plugin's folder as the command reads it.
+    let earlier = "[extension]\nkind = 'plugin'\nid = 'hyscribe-test'\nversion = '0.0.1'\nsdk = '0.9'\n\
+        license = 'MIT'\nreplaces = 'hyscribe-test/hyscribe-test.php'\nname = 'Code'\n\
+        [hooks]\nactions = ['admin_head']\n";
+    std::fs::write(
+        home.join("plugins/hyscribe-test/hyscribe.ext.toml"),
+        earlier,
+    )
+    .unwrap();
+    let listed = run(&["plugin", "grants", "hyscribe-test"]);
+    assert!(listed.contains(&note), "{listed}");
+    assert!(!listed.contains("admin.scripts"), "{listed}");
+}
+
 /// `hyscribe theme delete` reads the options `stylesheet` and `template`
 /// and refuses the active theme and its parent, deleting nothing; it never
 /// writes the database, and a plugin's kept package of the same id is not

@@ -2525,6 +2525,18 @@ impl hyscribe_ext::Site for Live {
         self.2.register_remote_asset(slug, asset, front, admin)
     }
 
+    fn admin_screen(&self) -> bool {
+        self.2.screen()
+    }
+
+    fn admin_ajax(&self) -> bool {
+        self.2.ajax()
+    }
+
+    fn admin_markup(&self, markup: &[u8]) -> Vec<u8> {
+        hyscribe_render::kses::wp_kses_admin(markup)
+    }
+
     fn enqueue(&self, kind: AssetKind, handle: &str) -> Result<(), String> {
         self.2.enqueue(kind, handle)
     }

@@ -1073,6 +1073,26 @@ fn remote_asset_hosts_need_sdk_0_10() {
     assert!(!refused(&unknown).is_empty());
 }
 
+/// `[admin] scripts` (SDK 0.10) asks for its own scripts on hs-admin
+/// screens; an earlier SDK refuses it, and a value that is no flag too.
+#[test]
+fn admin_scripts_need_sdk_0_10() {
+    let text = plugin("[admin]\nscripts = true\n");
+    let on = text.replace("sdk = \"0.1\"", "sdk = \"0.10\"");
+    assert!(Manifest::parse(on.as_bytes()).unwrap().grants.admin_scripts);
+    let off = plugin("").replace("sdk = \"0.1\"", "sdk = \"0.10\"");
+    assert!(
+        !Manifest::parse(off.as_bytes())
+            .unwrap()
+            .grants
+            .admin_scripts
+    );
+    let early = text.replace("sdk = \"0.1\"", "sdk = \"0.9\"");
+    assert_eq!(refused(&early), "[admin] scripts needs SDK 0.10 or later");
+    let unflagged = plugin("[admin]\nscripts = ['x']\n").replace("sdk = \"0.1\"", "sdk = \"0.10\"");
+    assert_eq!(refused(&unflagged), "[admin] scripts must be true or false");
+}
+
 /// `[comments] display` (SDK 0.10) lets its templates print a page's
 /// comments; an earlier SDK refuses it.
 #[test]

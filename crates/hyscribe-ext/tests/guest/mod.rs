@@ -278,6 +278,15 @@ impl Site for Quiet {
     fn register_remote_asset(&self, _: &str, _: &Asset, _: bool, _: bool) -> Result<(), String> {
         Ok(())
     }
+    fn admin_screen(&self) -> bool {
+        false
+    }
+    fn admin_ajax(&self) -> bool {
+        false
+    }
+    fn admin_markup(&self, markup: &[u8]) -> Vec<u8> {
+        markup.to_vec()
+    }
     fn enqueue(&self, _: AssetKind, _: &str) -> Result<(), String> {
         Ok(())
     }
@@ -726,6 +735,7 @@ pub fn grants() -> Grants {
         bar_nodes: names("ext-bar ext-bar-child ext-bar-late ext-bar-admin"),
         core_settings: names("permalink"),
         hidden_items: names("options-general.php/options-writing.php"),
+        admin_scripts: true,
         profiles: true,
         logins: true,
         user_queries: true,

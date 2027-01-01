@@ -306,6 +306,7 @@ impl Manifest {
                 bar_nodes: admin.names("bar_nodes"),
                 core_settings: admin.names("core_settings"),
                 hidden_items: admin.names("hidden_items"),
+                admin_scripts: admin.flag("scripts"),
                 read_options: options.names("read"),
                 profiles: users.flag("profiles"),
                 logins: users.flag("logins"),
@@ -584,6 +585,9 @@ impl Manifest {
         }
         if self.grants.upload_contents && !since(&self.sdk, SDK_10) {
             return Err(format!("[uploads] contents needs SDK {SDK_10} or later"));
+        }
+        if self.grants.admin_scripts && !since(&self.sdk, SDK_10) {
+            return Err(format!("[admin] scripts needs SDK {SDK_10} or later"));
         }
         if self.grants.comment_status && !since(&self.sdk, SDK_10) {
             return Err(format!("[comments] status needs SDK {SDK_10} or later"));

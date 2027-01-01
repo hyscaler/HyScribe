@@ -1531,6 +1531,11 @@ impl Theme {
         lock(&self.0).screen
     }
 
+    /// Whether the request is `admin-ajax.php`'s, from its start.
+    pub(crate) fn ajax(&self) -> bool {
+        lock(&self.0).ajax
+    }
+
     /// The page's tags check `viewer`'s capabilities.
     pub(crate) fn view_as(&self, viewer: Option<Arc<Viewer>>) {
         lock(&self.0).viewer = viewer;

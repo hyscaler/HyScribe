@@ -340,13 +340,17 @@ pub(crate) fn runs(installed: &Installed) -> Option<(Manifest, BTreeSet<String>)
 
 /// What `installed` runs with: the grants and limits of its approved
 /// items, none when it was never approved, and an error naming a mandatory
-/// item that is not approved.
+/// item that is not approved. An extension of an SDK before 0.10 keeps its
+/// scripts and markup on hs-admin screens as it had them, `[admin] scripts`
+/// being no item of its manifest.
 pub fn effective(installed: &Installed) -> Result<Option<(Grants, Limits)>, String> {
     let granted = runs(installed)
         .map(|(manifest, approved)| items::granted(&manifest, &approved))
         .transpose()?;
+    let earlier = !manifest::since(&installed.manifest.sdk, manifest::SDK_10);
     Ok(granted.map(|(mut grants, limits)| {
         grants.page_ids = bound(installed);
+        grants.admin_scripts = grants.admin_scripts || earlier;
         (grants, limits)
     }))
 }

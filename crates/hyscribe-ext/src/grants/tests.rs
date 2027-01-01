@@ -105,6 +105,7 @@ fn grants() -> Grants {
         core_settings: set(&["permalink"]),
         hidden_items: set(&["options-general.php/options-writing.php"]),
         meta_boxes: set(&["post"]),
+        admin_scripts: true,
         read_options: set(&["blog_public"]),
         own_nonce: set(&[]),
         nonce_action: None,
@@ -1103,6 +1104,7 @@ fn lists_what_it_asks_for() {
             "Admin bar items it adds",
             "Core settings screens it adds to",
             "WordPress's menu entries it hides",
+            "Scripts on admin screens",
             "Database tables it creates",
             "Database tables it reads",
             "Database tables it writes",
@@ -1129,6 +1131,12 @@ fn lists_what_it_asks_for() {
         [
             "*.admin-assets.example.org (any one label under admin-assets.example.org)",
             "admin.example.com"
+        ]
+    );
+    assert_eq!(
+        named(&listed, "Scripts on admin screens"),
+        [
+            "Run its own scripts on admin screens. They run as the person looking at the screen, so they can do anything that person can do on this site."
         ]
     );
     assert_eq!(named(&listed, "Options it only reads"), ["blog_public"]);
@@ -3497,6 +3505,23 @@ fn redirect_hosts_are_names_or_patterns() {
         .find(|(heading, _)| *heading == "Sends visitors to")
         .unwrap();
     assert_eq!(shown, &["pay.example.com"]);
+}
+
+/// A script of its own needs `[admin] scripts` on an hs-admin screen only.
+#[test]
+fn own_scripts_on_admin_screens_need_their_grant() {
+    let without = Grants::default();
+    assert_eq!(without.admin_script(false), Ok(()));
+    assert_eq!(
+        without.admin_script(true),
+        Err("its own scripts on admin screens need [admin] scripts, which is not granted".into())
+    );
+    let with = Grants {
+        admin_scripts: true,
+        ..Grants::default()
+    };
+    assert_eq!(with.admin_script(true), Ok(()));
+    assert_eq!(with.admin_script(false), Ok(()));
 }
 
 /// A name Windows reads as a device or a stream, or trims, is no file's own

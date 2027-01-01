@@ -204,6 +204,7 @@ bar_nodes = ["ext-bar", "ext-bar-child", "ext-bar-late", "ext-bar-admin"]
 core_settings = ["permalink"]
 hidden_items = ["options-general.php/options-writing.php"]
 meta_boxes = ["post", "page", "ext_record"]
+scripts = true
 
 [users]
 profiles = true

@@ -310,6 +310,13 @@ pub struct Grants {
     /// `[admin] hidden_items`: the entries of core's menus it takes out of
     /// the menu, each `<menu>/<entry>` (SDK 0.10).
     pub hidden_items: BTreeSet<String>,
+    /// `[admin] scripts`: its own scripts, inline scripts, script modules
+    /// and script translations on hs-admin screens, and its markup there as
+    /// it prints it (SDK 0.10, ADR 0032's 2026-12-31 amendment). Without it
+    /// those calls are refused there and its markup passes the admin's kses
+    /// list ([`crate::Site::admin_markup`]). An extension of an earlier SDK
+    /// always has it ([`crate::decisions::effective`]).
+    pub admin_scripts: bool,
     /// The plugin file it stands in for, `replaces`, which
     /// `plugin_basename()` answers (SDK 0.8); none for a theme.
     pub plugin_file: Option<String>,
@@ -377,6 +384,15 @@ pub(crate) const DYNAMIC_HOSTS: &str =
 /// What the grant of `[http] redirect_dynamic` says in words.
 pub(crate) const DYNAMIC_REDIRECTS: &str =
     "the hosts the site's owner names, such as the one a shop keeps its downloads on";
+
+/// What `[admin] scripts` gives, in words: the Permissions screen's, the
+/// command line's and the note shown for an extension of an earlier SDK.
+pub(crate) const ADMIN_SCRIPTS_WORDS: &str = "Run its own scripts on admin screens. They run as the person looking at the screen, so they can do anything that person can do on this site.";
+
+/// Why a call that would put the extension's own script on an hs-admin
+/// screen is refused.
+pub(crate) const ADMIN_SCRIPTS_REFUSED: &str =
+    "its own scripts on admin screens need [admin] scripts, which is not granted";
 
 /// What the grant of `[comments] client` says in words.
 pub(crate) const COMMENT_CLIENT: &str =
@@ -2057,6 +2073,10 @@ impl Grants {
                 "WordPress's menu entries it hides",
                 self.hidden_items.iter().cloned().collect(),
             ),
+            (
+                "Scripts on admin screens",
+                flag(self.admin_scripts, ADMIN_SCRIPTS_WORDS),
+            ),
         ];
         lists
             .into_iter()
@@ -2929,6 +2949,15 @@ impl Grants {
             &self.remote_hosts
         };
         !src.contains(['"', '\'', '<', '>', '`', '#']) && is_https_of(granted, src)
+    }
+
+    /// Whether the extension may put a script of its own on the request's
+    /// page: anywhere off an hs-admin screen (`screen`), and on one only
+    /// under `[admin] scripts`.
+    pub(crate) fn admin_script(&self, screen: bool) -> Result<(), String> {
+        allow(self.admin_scripts || !screen, || {
+            ADMIN_SCRIPTS_REFUSED.into()
+        })
     }
 
     /// The post type `name`, to register or read.

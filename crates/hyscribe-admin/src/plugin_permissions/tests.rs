@@ -54,8 +54,26 @@ fn permissions(activate: bool) -> Permissions {
         names_hosts: false,
         names_redirects: false,
         unread: false,
+        notes: Vec::new(),
         activate,
     }
+}
+
+/// An extension of an earlier SDK is told of its scripts on admin screens
+/// in the words of the permission that later SDKs ask for, as a note.
+#[test]
+fn an_earlier_sdk_s_admin_scripts_are_noted() {
+    let words = "Run its own scripts on admin screens. They run as the person looking at the screen, so they can do anything that person can do on this site.";
+    let note =
+        format!("<p><strong>Allowed without asking, as its SDK is older:</strong> {words}</p>");
+    assert!(!shown(&permissions(false), Said::Nothing).contains(&note));
+    let plugin = Permissions {
+        notes: vec![words.into()],
+        ..permissions(false)
+    };
+    let page = shown(&plugin, Said::Nothing);
+    assert!(page.contains(&note), "{page}");
+    assert!(page.contains("notice-warning inline"), "{page}");
 }
 
 fn page(role: &'static str, plugin: &Permissions, said: Said) -> Answer {

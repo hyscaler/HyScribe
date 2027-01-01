@@ -4131,7 +4131,7 @@ const ADMIN_INIT: &str = "admin_init";
 
 /// The beginning of the hooks `admin-ajax.php` fires, whose callbacks
 /// answer with `wp_send_json()` and `wp_die()` (SDK 0.8).
-const AJAX: &str = "wp_ajax_";
+pub(crate) const AJAX: &str = "wp_ajax_";
 
 /// The beginning of the action an admin page's `load-{$page_hook}` fires,
 /// on which `wp_die()` and `wp_safe_redirect()` end the request (SDK 0.8).
@@ -4901,6 +4901,14 @@ fn compose_blocks(state: &State, (text,): (String,)) -> Result<(), SdkError> {
     compose(state, BlockPiece::Blocks(text.into_bytes()), weight)
 }
 
+/// Refuses a script of the extension's own on an hs-admin screen, where it
+/// would run with the session of the person looking, without `[admin]
+/// scripts` (SDK 0.10); a style, and a script anywhere else, goes on.
+fn own_script(state: &State, kind: AssetKind) -> Result<(), SdkError> {
+    let screen = kind == AssetKind::Script && state.site().is_ok_and(|site| site.admin_screen());
+    state.grants.admin_script(screen).map_err(denied)
+}
+
 fn register_asset(state: &State, asset: Asset) -> Result<(), SdkError> {
     if asset.handle.is_empty() {
         return Err(SdkError::Invalid("an asset has a handle".into()));
@@ -4913,6 +4921,7 @@ fn register_asset(state: &State, asset: Asset) -> Result<(), SdkError> {
         &given.map(String::as_str).collect::<Vec<_>>(),
     )?;
     listed(asset.deps.len(), "an asset's dependencies")?;
+    own_script(state, asset.kind)?;
     if asset.src.starts_with("https://") {
         let (front, admin) = (
             state.grants.loads_from(&asset.src, false),
@@ -4985,6 +4994,7 @@ fn register_module(state: &State, args: ModuleArgs) -> Result<(), SdkError> {
             "a dependency names a script module".into(),
         ));
     }
+    own_script(state, AssetKind::Script)?;
     let fetchpriority = match fetchpriority.as_str() {
         "low" | "high" => fetchpriority,
         _ => "auto".into(),
@@ -5564,6 +5574,8 @@ fn customize_type(
                 "a template of {name} would end its script element"
             )));
         }
+        // A template's `<# #>` runs as script in the Customizer's controls.
+        own_script(state, AssetKind::Script)?;
     }
     sited_theme(state, ThemeCall::CustomizeType(kind, name, templates)).map(drop)
 }
@@ -7061,6 +7073,7 @@ fn localize(state: &State, handle: String, name: String, l10n: &str) -> Result<V
     let Value::Array(_) = json(l10n)? else {
         return Err(SdkError::Invalid("$l10n is a JSON object or array".into()));
     };
+    own_script(state, AssetKind::Script)?;
     asset_call(state, AssetCall::Localize(handle, name, l10n.to_string()))
 }
 
@@ -7369,7 +7382,8 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 answer(site.and_then(|site| site.enqueue(kind, &handle).map_err(failed)))
             },
             func_wrap "add-inline" => |cx: Cx<'_>, (kind, handle, data, before): (AssetKind, String, String, bool)| {
-                let site = asset_site(cx.data(), &[&handle, &data]);
+                let owned = own_script(cx.data(), kind);
+                let site = owned.and_then(|()| asset_site(cx.data(), &[&handle, &data]));
                 answer(site.and_then(|site| site.add_inline(kind, &handle, &data, before).map_err(failed)))
             },
         }),
@@ -7379,7 +7393,8 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 answer(site.and_then(|site| site.add_asset_data(kind, &handle, (&key, &value)).map_err(failed)))
             },
             func_wrap "set-script-translations" => |cx: Cx<'_>, (handle, domain, path): (String, String, Option<String>)| {
-                let site = asset_site(cx.data(), &[&handle]);
+                let owned = own_script(cx.data(), AssetKind::Script);
+                let site = owned.and_then(|()| asset_site(cx.data(), &[&handle]));
                 answer(site.and_then(|site| site.set_script_translations(&handle, &domain, path.as_deref()).map_err(failed)))
             },
         }),

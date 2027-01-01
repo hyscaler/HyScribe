@@ -185,6 +185,15 @@ impl Site for Empty {
     fn register_remote_asset(&self, _: &str, _: &Asset, _: bool, _: bool) -> Result<(), String> {
         Err("read only".into())
     }
+    fn admin_screen(&self) -> bool {
+        false
+    }
+    fn admin_ajax(&self) -> bool {
+        false
+    }
+    fn admin_markup(&self, markup: &[u8]) -> Vec<u8> {
+        markup.to_vec()
+    }
     fn enqueue(&self, _: AssetKind, _: &str) -> Result<(), String> {
         Err("read only".into())
     }

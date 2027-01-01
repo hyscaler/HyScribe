@@ -725,6 +725,17 @@ pub trait Site: Send + Sync {
         front: bool,
         admin: bool,
     ) -> Result<(), String>;
+    /// Whether the request is for an hs-admin screen, neither Ajax's nor
+    /// `admin-post.php`'s: where an extension's script runs with the session
+    /// of the person looking, which `[admin] scripts` grants (SDK 0.10).
+    fn admin_screen(&self) -> bool;
+    /// Whether the request is `admin-ajax.php`'s, whose answers hs-admin's
+    /// scripts put into the screen that asked.
+    fn admin_ajax(&self) -> bool;
+    /// `markup` an extension without `[admin] scripts` prints on an hs-admin
+    /// screen, through the admin's kses list: the tags `wp_kses_post()`
+    /// keeps, with form fields and style sheets, and never a script.
+    fn admin_markup(&self, markup: &[u8]) -> Vec<u8>;
     /// `wp_enqueue_script( $handle )` or `wp_enqueue_style( $handle )`.
     fn enqueue(&self, kind: AssetKind, handle: &str) -> Result<(), String>;
     /// `wp_add_inline_script()` or `wp_add_inline_style()`.

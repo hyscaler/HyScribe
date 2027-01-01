@@ -1227,7 +1227,16 @@ impl Request {
     /// extension's place. Submenus of another plugin follow the plugins'
     /// own pages, in load order and then in the order added.
     pub fn pages(&self) -> Vec<(usize, AdminPage)> {
-        self.0.extensions.pages.clone()
+        let pages = self.0.extensions.pages.iter();
+        let shown = pages.map(|(ext, page)| {
+            let page = AdminPage {
+                page_title: self.0.admin_text(*ext, page.page_title.clone()),
+                menu_title: self.0.admin_text(*ext, page.menu_title.clone()),
+                ..page.clone()
+            };
+            (*ext, page)
+        });
+        shown.collect()
     }
 
     /// `remove_submenu_page()` of the extensions: each menu and entry, but
@@ -1275,7 +1284,7 @@ impl Request {
         for callback in callbacks {
             let answer = self.0.call(ext, callback, slug, &args, Registered::Other)?;
             if let Value::String(printed) = answer {
-                out.extend(printed);
+                out.extend(self.0.admin_shown(ext, printed));
             }
         }
         Some(out)
@@ -1291,9 +1300,12 @@ impl Request {
             widgets.map(move |widget| (ext, widget.clone()))
         });
         let mut seen = BTreeSet::new();
-        widgets
-            .filter(|(_, widget)| seen.insert(widget.id.clone()))
-            .collect()
+        let widgets = widgets.filter(|(_, widget)| seen.insert(widget.id.clone()));
+        let shown = widgets.map(|(ext, widget)| {
+            let title = self.0.admin_text(ext, widget.title.clone());
+            (ext, DashboardWidget { title, ..widget })
+        });
+        shown.collect()
     }
 
     /// What the dashboard widget `id` of extension `ext` prints: its
@@ -1313,7 +1325,9 @@ impl Request {
             .0
             .call(ext, widget.callback, id, &args, Registered::Other)
         {
-            Some(Value::String(printed)) if printed.len() <= MAX_OUTPUT => printed,
+            Some(Value::String(printed)) if printed.len() <= MAX_OUTPUT => {
+                self.0.admin_shown(ext, printed)
+            }
             _ => Vec::new(),
         }
     }
@@ -1347,7 +1361,11 @@ impl Request {
         }
         events.append(&mut lock(&self.0.box_events));
         let resolved = crate::boxes::resolve(events, post_type);
-        let boxes = resolved.iter().map(|(_, found)| found.clone()).collect();
+        let boxes = resolved.iter().map(|(ext, found)| MetaBox {
+            title: self.0.admin_text(*ext, found.title.clone()),
+            ..found.clone()
+        });
+        let boxes = boxes.collect();
         *lock(&self.0.boxes_resolved) = resolved;
         boxes
     }
@@ -1366,7 +1384,9 @@ impl Request {
             Value::String(id.as_bytes().to_vec()),
         ];
         match self.0.call(ext, callback, id, &args, Registered::Other) {
-            Some(Value::String(printed)) if printed.len() <= MAX_OUTPUT => Some(printed),
+            Some(Value::String(printed)) if printed.len() <= MAX_OUTPUT => {
+                Some(self.0.admin_shown(ext, printed))
+            }
             _ => None,
         }
     }
@@ -1413,9 +1433,12 @@ impl Request {
             nodes.map(move |node| (ext, node.clone()))
         });
         let mut seen = BTreeSet::new();
-        nodes
-            .filter(|(_, node)| seen.insert(node.id.clone()))
-            .collect()
+        let nodes = nodes.filter(|(_, node)| seen.insert(node.id.clone()));
+        let shown = nodes.map(|(ext, node)| {
+            let title = self.0.admin_text(ext, node.title.clone());
+            (ext, BarNode { title, ..node })
+        });
+        shown.collect()
     }
 
     /// `do_settings_sections( $page )` of a core Settings screen over the
@@ -1447,14 +1470,14 @@ impl Request {
         let mut printed = Vec::new();
         for piece in pieces {
             match piece {
-                calls::Piece::Markup(markup) => printed.extend(markup),
+                calls::Piece::Markup(markup) => printed.extend(self.0.admin_shown(ext, markup)),
                 calls::Piece::Call((callback, arg)) => {
                     let arg = hyscribe_phpser::json_decode(arg.as_bytes()).unwrap_or_default();
                     let answer = self.0.call(ext, callback, page, &[arg], Registered::Other);
                     if let Some(Value::String(text)) = answer
                         && text.len() <= MAX_OUTPUT
                     {
-                        printed.extend(text);
+                        printed.extend(self.0.admin_shown(ext, text));
                     }
                 }
             }
@@ -1670,8 +1693,10 @@ impl hyscribe_model::hooks::Dispatch for Request {
             return Some(known.clone());
         }
         let found = self.0.extensions.block(name);
-        let (_, extension, block, registered) =
+        let (ext, extension, block, registered) =
             found.filter(|(_, extension, ..)| !extension.disabled())?;
+        // Its scripts and modules need `[admin] scripts` in the editor.
+        let held = self.0.admin_held(ext);
         let public = extension.folder().join("public");
         let folder = extension.folder();
         let block = (&block.metadata, registered.path.as_str());
@@ -1684,7 +1709,8 @@ impl hyscribe_model::hooks::Dispatch for Request {
             // keeps its own data.
             let status = "registered".to_string();
             let known = crate::site::AssetCall::Is(asset.kind, asset.handle.clone(), status);
-            if matches!(site.asset_call(&known), Ok(Value::Bool(true))) {
+            let script = asset.kind == crate::AssetKind::Script;
+            if (held && script) || matches!(site.asset_call(&known), Ok(Value::Bool(true))) {
                 continue;
             }
             drop(site.register_asset(slug, asset));
@@ -1692,7 +1718,8 @@ impl hyscribe_model::hooks::Dispatch for Request {
                 drop(site.add_asset_data(asset.kind, &asset.handle, (key, value)));
             }
         }
-        for module in &plan.modules {
+        let modules = plan.modules.iter().filter(|_| !held);
+        for module in modules {
             drop(site.script_module(slug, module));
         }
         lock(&self.0.block_assets).insert(name.to_string(), plan.enqueue.clone());
@@ -1736,7 +1763,11 @@ impl hyscribe_model::hooks::Dispatch for Request {
         let args = [Value::String(number.into()), instance.clone()];
         let (form, _) = widget.form?;
         let printed = self.0.call(ext, form, id_base, &args, Registered::Other)?;
-        printed.as_bytes().map(<[u8]>::to_vec)
+        // Only the admin shows a form: the Widgets screen, the Customizer,
+        // their Ajax, and the block widgets editor, which asks the REST API.
+        let form = printed.as_bytes().map(<[u8]>::to_vec)?;
+        let held = !self.0.scripts_granted(ext);
+        Some(self.0.held_markup(held, form))
     }
 
     fn update_widget(&self, id_base: &str, instances: [Value; 2]) -> Option<Value> {
@@ -1830,6 +1861,74 @@ impl Shared {
         statuses.map(crate::OwnStatus::registered).collect()
     }
 
+    /// Whether extension `ext` may not run its own scripts here: an hs-admin
+    /// screen, without `[admin] scripts`.
+    pub(crate) fn admin_held(&self, ext: usize) -> bool {
+        !self.scripts_granted(ext) && self.site.admin_screen()
+    }
+
+    fn scripts_granted(&self, ext: usize) -> bool {
+        let list = &self.extensions.list;
+        list.get(ext).is_some_and(|e| e.grants.admin_scripts)
+    }
+
+    /// Whether what extension `ext` prints or answers for `hook` is held
+    /// to the admin's rules: on an hs-admin screen, and in `admin-ajax.php`,
+    /// whose answers hs-admin's scripts put into the open screen, but on a
+    /// `wp_ajax_*` action, whose answer is the extension's own.
+    pub(crate) fn markup_held(&self, ext: usize, hook: &str) -> bool {
+        let ajax = self.site.admin_ajax() && !hook.starts_with(crate::calls::AJAX);
+        !self.scripts_granted(ext) && (self.site.admin_screen() || ajax)
+    }
+
+    /// `markup` through the admin's kses list where `held`.
+    fn held_markup(&self, held: bool, markup: Vec<u8>) -> Vec<u8> {
+        match held {
+            true => self.site.admin_markup(&markup),
+            false => markup,
+        }
+    }
+
+    /// Markup extension `ext` prints, as this request shows it: unchanged,
+    /// or through the admin's kses list where [`Shared::markup_held`].
+    pub(crate) fn admin_shown(&self, ext: usize, markup: Vec<u8>) -> Vec<u8> {
+        self.held_markup(self.markup_held(ext, ""), markup)
+    }
+
+    /// [`Shared::admin_shown`] of a title or other text.
+    pub(crate) fn admin_text(&self, ext: usize, text: String) -> String {
+        match self.markup_held(ext, "") {
+            true => String::from_utf8_lossy(&self.site.admin_markup(text.as_bytes())).into_owned(),
+            false => text,
+        }
+    }
+
+    /// `value` with each string in it that holds a tag through the admin's
+    /// kses list.
+    fn admin_value(&self, value: Value) -> Value {
+        match value {
+            Value::String(text) if text.contains(&b'<') => {
+                Value::String(self.site.admin_markup(&text))
+            }
+            Value::Array(entries) => Value::Array(
+                entries
+                    .into_iter()
+                    .map(|(key, value)| (key, self.admin_value(value)))
+                    .collect(),
+            ),
+            other => other,
+        }
+    }
+
+    /// Whether extension `ext`'s answer to the filter `hook` is held to the
+    /// admin's rules ([`admin_answer`]) where [`Shared::markup_held`].
+    fn admin_filter_held(&self, ext: usize, hook: &str) -> bool {
+        let named = admin_markup_filter(hook)
+            || ADMIN_SCRIPT_FILTERS.contains(&hook)
+            || kept_setting(hook).is_some();
+        named && self.markup_held(ext, hook)
+    }
+
     /// `hook`'s callbacks across the extensions, in the order they run.
     pub(crate) fn chain(&self, hook: &str) -> &[(usize, usize)] {
         self.extensions.chains.get(hook).map_or(&[], Vec::as_slice)
@@ -1906,6 +2005,15 @@ impl Shared {
                 }
                 (answer, ..) => answer,
             };
+            // A step of a chain also carries a filter's answer, as when an
+            // extension asks for the filter with core's own callbacks.
+            let taken = matches!(fired, Fired::Filter | Fired::Step);
+            let answer = match answer {
+                Some(answer) if taken && self.admin_filter_held(ext, hook) => {
+                    admin_answer(hook, args.first(), answer, |held| self.admin_value(held))
+                }
+                answer => answer,
+            };
             let replaces = match fired {
                 Fired::Filter if hook == MAP_META_CAP => core_caps(answer.as_ref()),
                 Fired::Filter if hook == UPLOAD_DIR || hook == UNIQUE_FILENAME => {
@@ -1922,8 +2030,8 @@ impl Shared {
                 Fired::Action => false,
                 Fired::PrintStep if !registered.action => false,
                 Fired::Print | Fired::PrintStep => {
-                    if let Some(Value::String(text)) = &answer {
-                        printed.extend_from_slice(text);
+                    if let Some(Value::String(text)) = answer.clone() {
+                        printed.extend(self.held_markup(self.markup_held(ext, hook), text));
                     }
                     false
                 }
@@ -2250,6 +2358,12 @@ impl Shared {
         if help.page != Some(me) {
             return Err("a Help panel is set for the extension's own page".into());
         }
+        let shown = |text| self.admin_text(me, text);
+        let tab = tab.map(|tab| HelpTab {
+            content: shown(tab.content),
+            ..tab
+        });
+        let sidebar = sidebar.map(shown);
         if let Some(tab) = tab {
             if let Some(held) = help.tabs.iter_mut().find(|held| held.id == tab.id) {
                 *held = tab;
@@ -3069,6 +3183,131 @@ fn without_others(
         .filter(|(ext, (_, slug))| !others(*ext, slug))
         .map(|(_, item)| item)
         .collect()
+}
+
+/// The admin's filters whose answer it prints as markup, unescaped: footer
+/// texts, row actions, plugin links, list columns and views, post states,
+/// bulk actions, media fields, the editor's notices and its markup, the
+/// default avatars, avatars, the title's placeholder, the editor's own
+/// styles (`editor_css`), the media library's data, which its templates
+/// print, the privacy tools' pages and names, whose messages their script
+/// inserts, and the texts of posts, comments and terms a screen shows.
+const ADMIN_MARKUP_FILTERS: [&str; 37] = [
+    "admin_footer_text",
+    "update_footer",
+    "plugin_row_meta",
+    "display_post_states",
+    "display_media_states",
+    "attachment_fields_to_edit",
+    "media_meta",
+    "post_updated_messages",
+    "bulk_post_updated_messages",
+    "term_updated_messages",
+    "admin_post_thumbnail_html",
+    "the_editor",
+    "dashboard_glance_items",
+    "screen_settings",
+    "default_avatar_select",
+    "avatar_defaults",
+    "get_avatar",
+    "pre_get_avatar",
+    "enter_title_here",
+    "wp_editor_settings",
+    "wp_prepare_attachment_for_js",
+    "wp_privacy_personal_data_exporters",
+    "wp_privacy_personal_data_erasers",
+    "wp_privacy_personal_data_export_page",
+    "wp_privacy_personal_data_erasure_page",
+    "the_title",
+    "the_content",
+    "the_excerpt",
+    "get_the_excerpt",
+    "comment_text",
+    "comment_excerpt",
+    "comment_author",
+    "get_comment_author",
+    "get_comment_author_link",
+    "term_name",
+    "term_description",
+    "widget_title",
+];
+
+/// The admin's filters whose answer is a script or names one: kses cannot
+/// make such an answer safe, so a held one is not taken.
+const ADMIN_SCRIPT_FILTERS: [&str; 3] = [
+    "script_loader_tag",
+    "mce_external_plugins",
+    "wp_inline_script_attributes",
+];
+
+/// The filters whose answer keeps the setting given back from the value it
+/// was handed where held: the editor's canvas runs the script tags of
+/// `__unstableResolvedAssets`, and an avatar prints `extra_attr` as it is.
+/// Kses would damage the other settings, patterns and styles among them.
+const ADMIN_KEPT: [(&str, &str); 3] = [
+    ("block_editor_settings_all", "__unstableResolvedAssets"),
+    ("pre_get_avatar_data", "extra_attr"),
+    ("get_avatar_data", "extra_attr"),
+];
+
+/// The setting [`ADMIN_KEPT`] keeps of `hook`'s answers.
+fn kept_setting(hook: &str) -> Option<&'static str> {
+    let kept = ADMIN_KEPT.iter().find(|(named, _)| *named == hook);
+    kept.map(|(_, setting)| *setting)
+}
+
+/// What is taken of a held `answer` to `hook`, which was handed `given`:
+/// nothing of a script's filter, so the value stays as it was; for one of
+/// [`ADMIN_KEPT`] the answer with the setting of `given`; else what `markup`
+/// makes of it.
+fn admin_answer(
+    hook: &str,
+    given: Option<&Value>,
+    answer: Value,
+    markup: impl FnOnce(Value) -> Value,
+) -> Option<Value> {
+    if ADMIN_SCRIPT_FILTERS.contains(&hook) {
+        return None;
+    }
+    Some(match kept_setting(hook) {
+        Some(setting) => setting_kept(setting, given, answer),
+        None => markup(answer),
+    })
+}
+
+/// `answer` with the entry `setting` of `given` in place of its own, and
+/// without one where `given` has none.
+fn setting_kept(setting: &str, given: Option<&Value>, answer: Value) -> Value {
+    let Value::Array(entries) = answer else {
+        return answer;
+    };
+    let key = Key::String(setting.as_bytes().to_vec());
+    let mut kept = given.and_then(|given| given.get_str(setting)).cloned();
+    let mut entries: Vec<(Key, Value)> = entries
+        .into_iter()
+        .filter_map(|(at, value)| match at == key {
+            true => kept.take().map(|kept| (at, kept)),
+            false => Some((at, value)),
+        })
+        .collect();
+    if let Some(kept) = kept {
+        entries.push((key, kept));
+    }
+    Value::Array(entries)
+}
+
+/// Whether the admin prints `hook`'s answer as markup: one of
+/// [`ADMIN_MARKUP_FILTERS`], `*_row_actions`, `plugin_action_links*`,
+/// `manage_*_columns`, `manage_*_custom_column`, `views_*` or
+/// `bulk_actions-*`.
+fn admin_markup_filter(hook: &str) -> bool {
+    let manage = hook.strip_prefix("manage_");
+    ADMIN_MARKUP_FILTERS.contains(&hook)
+        || hook.ends_with("_row_actions")
+        || hook.starts_with("plugin_action_links")
+        || hook.starts_with("views_")
+        || hook.starts_with("bulk_actions-")
+        || manage.is_some_and(|rest| rest.ends_with("_columns") || rest.ends_with("_custom_column"))
 }
 
 /// Whether `hook` is a `get_the_author_{$field}` or `the_author_{$field}`

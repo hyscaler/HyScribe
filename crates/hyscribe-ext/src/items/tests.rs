@@ -315,6 +315,7 @@ fn marked() -> Grants {
         core_settings: one(),
         hidden_items: one(),
         meta_boxes: one(),
+        admin_scripts: true,
         plugin_file: None,
     }
 }
@@ -1010,6 +1011,56 @@ fn remote_asset_hosts_say_whose_code_runs_where() {
     for key in ["assets.remote_hosts", "assets.remote_admin_hosts"] {
         assert!(cautious(&format!("{key}:cdn.example.com"), &|_, _| false));
     }
+}
+
+/// `[admin] scripts` is one item, shown unchecked, that says its scripts run
+/// as the person looking at the screen.
+#[test]
+fn admin_scripts_say_whose_session_they_run_with() {
+    let manifest = full(false);
+    assert!(of(&manifest).contains("admin.scripts"));
+    let (heading, words) = described(&manifest, "admin.scripts").unwrap();
+    assert_eq!(heading, "Scripts on admin screens");
+    assert_eq!(
+        words,
+        "Run its own scripts on admin screens. They run as the person looking at the screen, so they can do anything that person can do on this site."
+    );
+    assert!(cautious("admin.scripts", &|_, _| false));
+    assert!(named("admin.scripts"));
+    // Refused, it is withheld; the test extension asks for it alone.
+    let mut items = of(&manifest);
+    items.remove("admin.scripts");
+    assert!(!granted(&manifest, &items).unwrap().0.admin_scripts);
+    assert!(granted(&manifest, &of(&manifest)).unwrap().0.admin_scripts);
+}
+
+/// An extension of an SDK before 0.10 that names a hook or an `[admin]` list
+/// putting scripts or markup on hs-admin screens is told of with the item's
+/// words; one that names none, and one of SDK 0.10, are not.
+#[test]
+fn an_earlier_sdk_is_told_of_its_admin_scripts() {
+    let manifest = |sdk: &str, more: &str| {
+        let text = format!(
+            "[extension]\nkind = 'plugin'\nid = 'demo'\nversion = '1'\nsdk = '{sdk}'\n\
+             replaces = 'demo/demo.php'\nlicense = 'GPL-2.0-or-later'\nname = 'Demo'\n{more}"
+        );
+        Manifest::parse(text.as_bytes()).unwrap()
+    };
+    let words = Some(crate::grants::ADMIN_SCRIPTS_WORDS);
+    for more in [
+        "[hooks]\nactions = ['admin_enqueue_scripts']\n",
+        "[hooks]\nactions = ['load-tools.php']\n",
+        "[hooks]\nfilters = ['manage_posts_columns']\n",
+        "[admin]\ndashboard_widgets = ['demo']\n",
+        "[admin]\nbar_nodes = ['demo']\n",
+        "[admin]\ncore_settings = ['permalink']\n",
+    ] {
+        assert_eq!(admin_scripts_note(&manifest("0.9", more)), words, "{more}");
+        assert_eq!(admin_scripts_note(&manifest("0.10", more)), None, "{more}");
+    }
+    let plain = manifest("0.9", "[hooks]\nactions = ['wp_head']\n");
+    assert_eq!(admin_scripts_note(&plain), None);
+    assert_eq!(admin_scripts_note(&manifest("0.9", "")), None);
 }
 
 /// An option that gives control over the site is warned of where it may be

@@ -458,6 +458,10 @@ fn listed(admin: &Admin, found: &Installed, activate: bool) -> Permissions {
         names_hosts: manifest.grants.dynamic_hosts,
         names_redirects: manifest.grants.dynamic_redirects,
         unread: lost,
+        notes: items::admin_scripts_note(manifest)
+            .map(str::to_owned)
+            .into_iter()
+            .collect(),
     }
 }
 

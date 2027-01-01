@@ -6990,6 +6990,62 @@ fn the_customizer_s_registrations_are_bounded() {
     );
 }
 
+/// Without `[admin] scripts`, on an hs-admin screen, its own scripts, script
+/// modules, localized data and Customizer templates are refused; a style
+/// goes on, and off a screen, or with the item, every one goes on.
+#[test]
+fn own_scripts_on_admin_screens_need_admin_scripts() {
+    fn is_refused<T>(answer: &Result<T, SdkError>) -> bool {
+        let refused = crate::grants::ADMIN_SCRIPTS_REFUSED;
+        matches!(answer, Err(SdkError::Denied(message)) if message == refused)
+    }
+    let asset = |kind: AssetKind| Asset {
+        kind,
+        handle: "ext-own".into(),
+        src: "own.js".into(),
+        deps: Vec::new(),
+        version: None,
+        placement: String::new(),
+    };
+    let module = || {
+        let deps: Vec<(String, bool)> = Vec::new();
+        (
+            "ext-mod".into(),
+            "mod.js".into(),
+            deps,
+            None,
+            false,
+            String::new(),
+        )
+    };
+    let own = || TypeTemplates::Own(vec!["<# if ( data.a ) { #>a<# } #>".into()]);
+    for (granted, screen) in [(false, true), (false, false), (true, true)] {
+        let site = crate::tests::TestSite::new();
+        site.screen.store(screen, Ordering::Relaxed);
+        let grants = crate::Grants {
+            admin_scripts: granted,
+            ..crate::Grants::default()
+        };
+        let (store, _request, _site) = live_over(grants, site);
+        let state = store.data();
+        let held = !granted && screen;
+        let script = register_asset(state, asset(AssetKind::Script));
+        assert_eq!(is_refused(&script), held, "{script:?}");
+        let style = register_asset(state, asset(AssetKind::Style));
+        assert!(!is_refused(&style), "{style:?}");
+        let moduled = register_module(state, module());
+        assert_eq!(is_refused(&moduled), held, "{moduled:?}");
+        let localized = localize(state, "ext-own".into(), "extOwn".into(), "{}");
+        assert_eq!(is_refused(&localized), held, "{localized:?}");
+        let typed = customize_type(state, (CustomizeKind::Control, "own".into()), own());
+        assert_eq!(is_refused(&typed), held, "{typed:?}");
+        let core = TypeTemplates::Core("default".into());
+        let plain = customize_type(state, (CustomizeKind::Control, "plain".into()), core);
+        assert!(!is_refused(&plain), "{plain:?}");
+        assert_eq!(own_script(state, AssetKind::Style), Ok(()));
+    }
+}
+
 /// A screen is told apart from another by each of its parts.
 #[test]
 fn screens_compare_and_print() {

@@ -7,6 +7,94 @@ use std::time::Duration;
 use crate::tests::{TestSite, load, load_stepping};
 use crate::{Grants, Limits};
 
+/// The admin's filters whose answers it prints as markup, by name and by
+/// each pattern, and none of the others.
+#[test]
+fn admin_markup_filters_are_named() {
+    let markup = [
+        "admin_footer_text",
+        "screen_settings",
+        "post_row_actions",
+        "plugin_action_links_a/a.php",
+        "views_edit-post",
+        "bulk_actions-edit-post",
+        "manage_posts_columns",
+        "manage_category_custom_column",
+        "default_avatar_select",
+        "avatar_defaults",
+        "enter_title_here",
+        "wp_editor_settings",
+        "get_avatar",
+        "wp_prepare_attachment_for_js",
+        "wp_privacy_personal_data_erasure_page",
+        "the_content",
+    ];
+    for hook in markup {
+        assert!(admin_markup_filter(hook), "{hook}");
+    }
+    let other = [
+        "the_editor_content",
+        "row_actions_x",
+        "my_plugin_action_links",
+        "my_views_x",
+        "my_bulk_actions-x",
+        "manage_options",
+        "posts_columns",
+        "category_custom_column",
+    ];
+    for hook in other {
+        assert!(!admin_markup_filter(hook), "{hook}");
+    }
+}
+
+/// On an hs-admin screen a string with a tag passes the admin's kses list,
+/// in an array too; others, and every string off a screen, stay.
+#[test]
+fn admin_values_pass_kses_where_held() {
+    let host = crate::Host::new().unwrap();
+    let extensions = Arc::new(Extensions::new(Vec::new()));
+    let site = TestSite::new();
+    let dyn_site: Arc<dyn Site> = site.clone();
+    let request = Request::new(&host, &extensions, dyn_site);
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    let given = Value::Array(vec![
+        (Key::Int(0), text("<b>a</b>")),
+        (Key::Int(1), text("plain")),
+        (Key::Int(2), Value::Int(3)),
+    ]);
+    assert!(!request.0.admin_held(0));
+    assert_eq!(request.0.admin_shown(0, b"<b>".to_vec()), b"<b>");
+    assert_eq!(request.0.admin_text(0, "<b>".into()), "<b>");
+    site.screen.store(true, Ordering::Relaxed);
+    assert!(request.0.admin_held(0));
+    let expected = Value::Array(vec![
+        (Key::Int(0), text("kses[<b>a</b>]")),
+        (Key::Int(1), text("plain")),
+        (Key::Int(2), Value::Int(3)),
+    ]);
+    assert_eq!(request.0.admin_value(given), expected);
+    assert_eq!(request.0.admin_shown(0, b"<b>".to_vec()), b"kses[<b>]");
+    assert_eq!(request.0.admin_text(0, "<b>".into()), "kses[<b>]");
+    // A Help tab's content and the sidebar pass it too; the tab's title
+    // is printed escaped and stays.
+    lock(&request.0.help).page = Some(0);
+    let tab = HelpTab {
+        id: "t".into(),
+        title: "<i>T</i>".into(),
+        content: "<b>c</b>".into(),
+        priority: 10,
+    };
+    let set = request.0.set_help(0, Some(tab), Some("<b>s</b>".into()));
+    assert_eq!(set, Ok(()));
+    let (tabs, sidebar) = request.help();
+    let shown: Vec<_> = tabs
+        .iter()
+        .map(|tab| (tab.title.as_str(), tab.content.as_str()))
+        .collect();
+    assert_eq!(shown, [("<i>T</i>", "kses[<b>c</b>]")]);
+    assert_eq!(sidebar, "kses[<b>s</b>]");
+}
+
 fn ms(ran: u64, wall: u64) -> Times {
     Times {
         ran: Duration::from_millis(ran),
@@ -762,6 +850,73 @@ fn option_actions_count_only_for_extensions_that_can_read_the_option() -> Result
     request.action("shutdown", &[]);
     assert_eq!(did("shutdown"), [1, 1]);
     Ok(())
+}
+
+/// An extension's widget form passes the admin's kses list without the item
+/// whatever the request, as the block widgets editor asks the REST API for
+/// it, and stays as it is with the item.
+#[test]
+fn a_held_widget_form_passes_kses() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+
+    for granted in [false, true] {
+        let mut loaded = load(&["ext"], Limits::default())?;
+        let extensions = Arc::get_mut(&mut loaded.extensions).unwrap();
+        let first = Arc::get_mut(&mut extensions.list[0]).unwrap();
+        Arc::make_mut(&mut first.grants).admin_scripts = granted;
+        let request = loaded.request(&TestSite::new());
+        let form = request.widget_form("ext_widget", "3", &Value::Null);
+        let form = String::from_utf8(form.unwrap()).unwrap();
+        assert_eq!(form.starts_with("kses[<p><label"), !granted, "{form}");
+        assert!(form.contains("<p><label"), "{form}");
+    }
+    Ok(())
+}
+
+/// A held answer of a script's filter is not taken; one of the editor's
+/// settings or an avatar's keeps the setting it was handed, and has none
+/// where it was handed none; one of a markup filter is what kses makes of it.
+#[test]
+fn held_answers_keep_what_runs_as_code() {
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    let marked = |value: Value| Value::Array(vec![(key("marked"), value)]);
+    let attrs = || {
+        let attr = (key("extra_attr"), text("onload=x()"));
+        Value::Array(vec![attr, (key("alt"), text("a"))])
+    };
+    let script = text("<script>x()</script>");
+    assert_eq!(
+        admin_answer("script_loader_tag", None, script, marked),
+        None
+    );
+    let inline = admin_answer("wp_inline_script_attributes", None, attrs(), marked);
+    assert_eq!(inline, None);
+    assert!(admin_markup_filter("the_title"));
+    let footer = admin_answer("admin_footer_text", None, text("t"), marked);
+    assert_eq!(footer, Some(marked(text("t"))));
+    let given = Value::Array(vec![(key("extra_attr"), text(""))]);
+    let kept = Value::Array(vec![(key("extra_attr"), text("")), (key("alt"), text("a"))]);
+    let avatar = admin_answer("get_avatar_data", Some(&given), attrs(), marked);
+    assert_eq!(avatar, Some(kept));
+    // None handed, none kept; one the answer lacks is put back after it.
+    let without = Value::Array(vec![(key("alt"), text("a"))]);
+    assert_eq!(setting_kept("extra_attr", None, attrs()), without);
+    let assets = Value::Array(vec![(key("__unstableResolvedAssets"), text("core"))]);
+    let back = Value::Array(vec![
+        (key("alt"), text("a")),
+        (key("__unstableResolvedAssets"), text("core")),
+    ]);
+    let settings = setting_kept("__unstableResolvedAssets", Some(&assets), without);
+    assert_eq!(settings, back);
+    assert_eq!(
+        setting_kept("extra_attr", Some(&given), text("x")),
+        text("x")
+    );
+    let editor = kept_setting("block_editor_settings_all");
+    assert_eq!(editor, Some("__unstableResolvedAssets"));
+    assert_eq!(kept_setting("pre_get_avatar_data"), Some("extra_attr"));
+    assert_eq!(kept_setting("the_content"), None);
 }
 
 /// A widget registered without `form()` has none and nothing to update, and

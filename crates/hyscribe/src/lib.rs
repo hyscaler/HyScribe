@@ -820,6 +820,12 @@ fn granted(
             hyscribe_ext::items::owner_host(&found.manifest, &item).unwrap_or_default()
         ));
     }
+    // An earlier SDK's scripts on admin screens, which it never asks for.
+    if let Some(note) = hyscribe_ext::items::admin_scripts_note(&found.manifest) {
+        text.push_str(&format!(
+            "Allowed without asking, as its SDK is older: {note}\n"
+        ));
+    }
     match hyscribe_ext::decisions::effective(found) {
         Err(why) => text.push_str(&format!("It does not run: {why}.\n")),
         Ok(None) => text.push_str("It does not run until its permissions are decided.\n"),

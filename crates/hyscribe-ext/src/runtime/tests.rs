@@ -1601,6 +1601,178 @@ fn a_withheld_admin_surface_is_left_out() {
     }
 }
 
+/// Without `[admin] scripts`, what the extension prints on an hs-admin screen
+/// passes the admin's kses list, which the test site marks `kses[...]`: its
+/// pages and their titles, dashboard widgets and their titles, toolbar items,
+/// settings sections and fields, meta boxes and their titles, a printing
+/// action and a filter the admin prints. With the item, or off a screen, it
+/// stays as it printed it.
+#[test]
+fn admin_markup_passes_kses_without_admin_scripts() {
+    let (_dir, _, runtime) = installed();
+    let found = installed::find(runtime.plugins(), FILE).unwrap();
+    let all = items::of(&found.manifest);
+    let shown = |refused: bool, screen: bool| {
+        let refuse: std::collections::BTreeSet<String> = refused
+            .then(|| items::ADMIN_SCRIPTS.to_string())
+            .into_iter()
+            .collect();
+        let approve = &all - &refuse;
+        let asked = decisions::Asked {
+            approve: &approve,
+            refuse: &refuse,
+            seen: None,
+            user: 1,
+            at: 1,
+        };
+        decisions::decide(runtime.plugins(), "hyscribe-test", asked).unwrap();
+        let on = TestSite::new();
+        on.set_option("ext_admin", "1");
+        on.set_option("ext_boxes", "on");
+        on.set_option("ext_hooks", "on");
+        on.screen
+            .store(screen, std::sync::atomic::Ordering::Relaxed);
+        let site: Arc<dyn Site> = on;
+        let (request, reports) = runtime.request(&files(&[FILE]), None, site);
+        assert!(reports.is_empty(), "{reports:?}");
+        let request = request.unwrap();
+        let mut printed = Vec::new();
+        let mut add = |bytes: Vec<u8>| printed.push(String::from_utf8(bytes).unwrap());
+        add(request.widget(0, "ext_widget_side"));
+        add(request.settings_fields("permalink", "optional"));
+        add(request.page(0, "hyscribe-test-top").unwrap());
+        placed(&request, "post");
+        add(request.meta_box("ext_box_side", 7).unwrap());
+        let footer = request.filter("admin_footer_text", text("<b>x</b>"), &[]);
+        add(footer.as_bytes().unwrap().to_vec());
+        let titles = request
+            .dashboard_widgets()
+            .into_iter()
+            .map(|(_, w)| w.title);
+        let titles = titles.chain(request.bar_nodes().into_iter().map(|(_, n)| n.title));
+        let pages = request.pages().into_iter();
+        let titles = titles.chain(pages.flat_map(|(_, p)| [p.page_title, p.menu_title]));
+        let boxes = request
+            .meta_boxes("post", &Value::Array(Vec::new()))
+            .into_iter();
+        printed.extend(titles.chain(boxes.map(|found| found.title)));
+        // A filter the admin does not print as markup keeps its answer.
+        let classes = Value::Array(vec![(Key::Int(0), text("<i>x</i>"))]);
+        let classes = request.filter("body_class", classes, &[]);
+        let first = classes
+            .as_array()
+            .and_then(|entries| entries.first().cloned());
+        assert_eq!(first.map(|(_, class)| class), Some(text("<i>x</i>")));
+        printed
+    };
+    let held = shown(true, true);
+    assert!(held.len() > 8, "{held:?}");
+    assert!(
+        held.iter().all(|text| text.starts_with("kses[")),
+        "{held:?}"
+    );
+    for (refused, screen) in [(false, true), (true, false)] {
+        let printed = shown(refused, screen);
+        assert_eq!(printed.len(), held.len());
+        assert!(
+            printed.iter().all(|text| !text.starts_with("kses[")),
+            "{printed:?}"
+        );
+    }
+}
+
+/// Without `[admin] scripts`, on an hs-admin screen and in `admin-ajax.php`
+/// (the test site marks the admin's kses list `kses[...]`): a markup
+/// filter's answer passes the list, whether the host asks for the filter or
+/// a step of a chain carries it; a script's filter keeps its value; the
+/// editor's canvas assets stay as given while its other settings are the
+/// extension's; in Ajax what a printing action of core's prints is held, and
+/// the extension's own Ajax action prints as it is. With the item, or on the
+/// front end, every answer is taken as it is.
+#[test]
+fn admin_filters_are_held_without_admin_scripts() {
+    let (dir, folder, _) = installed();
+    let more = "filters = [\"default_avatar_select\", \"manage_posts_custom_column\", ";
+    let widened = String::from_utf8_lossy(MANIFEST).replacen("filters = [", more, 1);
+    std::fs::write(folder.join(manifest::FILE), widened).unwrap();
+    let runtime = Runtime::new(dir.path(), &dir.path().join("themes"));
+    let found = installed::find(runtime.plugins(), FILE).unwrap();
+    let all = items::of(&found.manifest);
+    let script = "<script>ext()</script>";
+    for (refused, screen, ajax) in [
+        (true, true, false),
+        (true, false, true),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        let case = format!("{refused} {screen} {ajax}");
+        let held = refused && (screen || ajax);
+        let refuse: std::collections::BTreeSet<String> = refused
+            .then(|| items::ADMIN_SCRIPTS.to_string())
+            .into_iter()
+            .collect();
+        let approve = &all - &refuse;
+        let asked = decisions::Asked {
+            approve: &approve,
+            refuse: &refuse,
+            seen: None,
+            user: 1,
+            at: 1,
+        };
+        decisions::decide(runtime.plugins(), "hyscribe-test", asked).unwrap();
+        let on = TestSite::new();
+        let hooks = concat!(
+            "on:scripted:default_avatar_select,manage_posts_custom_column,",
+            "mce_external_plugins,block_editor_settings_all"
+        );
+        on.set_option("ext_hooks", hooks);
+        on.screen
+            .store(screen, std::sync::atomic::Ordering::Relaxed);
+        on.ajax.store(ajax, std::sync::atomic::Ordering::Relaxed);
+        let site: Arc<dyn Site> = on;
+        let (request, reports) = runtime.request(&files(&[FILE]), None, site);
+        assert!(reports.is_empty(), "{reports:?}");
+        let request = request.unwrap();
+        let marked = |text: String| match held {
+            true => format!("kses[{text}]"),
+            false => text,
+        };
+        // A filter the admin prints, as the host asks for it.
+        let avatars = request.filter("default_avatar_select", text("<b>a</b>"), &[]);
+        let expected = marked(format!("<b>a</b>{script}"));
+        assert_eq!(avatars, text(&expected), "{case}");
+        // As a step of a chain an extension runs.
+        let entries = request.0.chain("admin_footer_text").to_vec();
+        let mut footer = [text("x")];
+        let step = crate::request::Fired::Step;
+        request
+            .0
+            .fire("admin_footer_text", &entries, &mut footer, step);
+        let footer = String::from_utf8_lossy(footer[0].as_bytes().unwrap()).into_owned();
+        assert_eq!(footer.starts_with("kses[x<span"), held, "{case}: {footer}");
+        // A script's filter keeps its value.
+        let plugins = request.filter("mce_external_plugins", Value::Array(Vec::new()), &[]);
+        assert_eq!(plugins.get_str("ext").is_none(), held, "{case}");
+        // The editor keeps its canvas assets, and the extension's settings.
+        let key = |name: &str| Key::String(name.as_bytes().to_vec());
+        let given = Value::Array(vec![(key("__unstableResolvedAssets"), text("core"))]);
+        let settings = request.filter("block_editor_settings_all", given, &[]);
+        let assets = settings.get_str("__unstableResolvedAssets");
+        assert_eq!(assets == Some(&text("core")), held, "{case}");
+        assert_eq!(settings.get_str("ext"), Some(&text(script)), "{case}");
+        // What a printing action prints.
+        let mut none = |_: Option<i32>| Vec::new();
+        let column = request.printing("manage_posts_custom_column", &[text("a")], &mut none);
+        let expected = marked(format!("a{script}"));
+        assert_eq!(String::from_utf8(column).unwrap(), expected, "{case}");
+        if ajax {
+            let own = request.printing("wp_ajax_ext_echo", &[], &mut none);
+            assert_eq!(own, b"pong", "{case}");
+        }
+    }
+}
+
 /// A request of the test extension with `ext_boxes` and `ext_hooks` as given.
 fn boxed(boxes: &str, hooks: &str) -> (tempfile::TempDir, Runtime, Arc<TestSite>) {
     let (dir, _, runtime) = installed();

@@ -4,6 +4,34 @@ use hyscribe_testkit::unhex;
 
 use super::*;
 
+/// The admin's list keeps a settings form and styles, and drops script.
+#[test]
+fn admin_markup_keeps_forms_and_drops_script() {
+    let form = br#"<form method="post" action="options.php"><select name="s"><optgroup label="g"><option value="1" selected>One</option></optgroup></select><input type="checkbox" name="c" value="1" checked onclick="x()"></form>"#;
+    let kept = String::from_utf8(wp_kses_admin(form)).unwrap();
+    assert_eq!(
+        kept,
+        r#"<form action="options.php" method="post"><select name="s"><optgroup label="g"><option selected value="1">One</option></optgroup></select><input checked name="c" type="checkbox" value="1"></form>"#
+    );
+    let styled = br#"<style media="screen">.a{color:red}</style><link rel="stylesheet" href="https://e.test/a.css"><link rel="modulepreload" href="https://e.test/a.js">"#;
+    let kept = String::from_utf8(wp_kses_admin(styled)).unwrap();
+    assert_eq!(
+        kept,
+        r#"<style media="screen">.a{color:red}</style><link href="https://e.test/a.css" rel="stylesheet"><link href="https://e.test/a.js">"#
+    );
+    // The HTML API mode drops a refused script with its text, and writes
+    // the attributes it keeps again in the order of their names.
+    let script = br#"<p onmouseover="x()">a</p><script>alert(1)</script><a href="javascript:alert(1)">b</a>"#;
+    let kept = String::from_utf8(wp_kses_admin(script)).unwrap();
+    assert_eq!(kept, r#"<p>a</p><a href="alert(1)">b</a>"#);
+    // The post list alone would break the form.
+    assert!(
+        !String::from_utf8(wp_kses_post(form, b""))
+            .unwrap()
+            .contains("<input")
+    );
+}
+
 /// Every case of `reference/kses-post/golden.sh`. Its `serialize` lines
 /// are the block parser's: WordPress 7.2 rewrote that parser over
 /// `WP_Block_Processor`, and until its port lands the few lines it changed

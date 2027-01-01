@@ -158,7 +158,54 @@ const FLAGS: &[(&str, Flag)] = &[
     (DYNAMIC_HOSTS, |g| &mut g.dynamic_hosts),
     (DYNAMIC_REDIRECTS, |g| &mut g.dynamic_redirects),
     ("hooks.background", |g| &mut g.background),
+    (ADMIN_SCRIPTS, |g| &mut g.admin_scripts),
 ];
+
+/// The flag of `[admin] scripts` (SDK 0.10): its own scripts on hs-admin
+/// screens, and its markup there as it prints it.
+pub const ADMIN_SCRIPTS: &str = "admin.scripts";
+
+/// The hooks through which an extension puts scripts or markup on hs-admin
+/// screens, by name or by the beginning of their names: an extension of an
+/// SDK before 0.10 that names one is told of on its Permissions screen, as
+/// it runs with [`ADMIN_SCRIPTS`] without the item.
+const ADMIN_HOOKS: [&str; 16] = [
+    "admin_enqueue_scripts",
+    "enqueue_block_editor_assets",
+    "enqueue_block_assets",
+    "customize_controls_enqueue_scripts",
+    "customize_controls_print_",
+    "admin_print_",
+    "admin_head",
+    "admin_footer",
+    "admin_notices",
+    "all_admin_notices",
+    "in_admin_",
+    "load-",
+    "manage_",
+    "edit_form_",
+    "post_submitbox_",
+    "restrict_manage_",
+];
+
+/// What the Permissions screen and the command line say of `manifest`, of
+/// an SDK before 0.10, when what it names puts scripts or markup on
+/// hs-admin screens (a hook of [`ADMIN_HOOKS`], or an `[admin]` list of
+/// dashboard widgets, admin bar items or settings): the words of
+/// [`ADMIN_SCRIPTS`], which it runs with though no item asks for it.
+pub fn admin_scripts_note(manifest: &Manifest) -> Option<&'static str> {
+    let grants = &manifest.grants;
+    let mut hooks = grants.actions.iter().chain(&grants.filters);
+    let named = hooks.any(|hook| ADMIN_HOOKS.iter().any(|admin| hook.starts_with(admin)));
+    let listed = [
+        &grants.dashboard_widgets,
+        &grants.bar_nodes,
+        &grants.core_settings,
+    ];
+    let listed = listed.iter().any(|list| !list.is_empty());
+    let earlier = !crate::manifest::since(&manifest.sdk, crate::manifest::SDK_10);
+    (earlier && (named || listed)).then_some(crate::grants::ADMIN_SCRIPTS_WORDS)
+}
 
 /// The lists of the plain hooks, which make the one item [`HOOKS`].
 const PLAIN: [List; 3] = [
@@ -336,6 +383,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("admin.bar_nodes", "Admin bar items it adds"),
     ("admin.core_settings", "Core settings screens it adds to"),
     ("admin.hidden_items", "WordPress's menu entries it hides"),
+    (ADMIN_SCRIPTS, "Scripts on admin screens"),
     (LIMITS, "Limits"),
 ];
 
@@ -360,6 +408,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         DYNAMIC_HOSTS => crate::grants::DYNAMIC_HOSTS.into(),
         DYNAMIC_REDIRECTS => crate::grants::DYNAMIC_REDIRECTS.into(),
         "hooks.background" => crate::grants::BACKGROUND_WORDS.into(),
+        ADMIN_SCRIPTS => crate::grants::ADMIN_SCRIPTS_WORDS.into(),
         "hooks.long_calls" => crate::long_calls::words(name),
         "hooks.sensitive" => {
             crate::grants::admin_action_words(name).unwrap_or_else(|| name.to_string())
@@ -498,6 +547,7 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
         | "assets.remote_admin_hosts"
         | DYNAMIC_HOSTS
         | DYNAMIC_REDIRECTS
+        | ADMIN_SCRIPTS
         | "templates.pages"
         | "rest.own_nonce" => true,
         "capabilities.guest_nonces" | "capabilities.salt_hmac" => true,
@@ -996,6 +1046,7 @@ fn every_field(grants: Grants, tables: Tables) {
         bar_nodes: _,
         core_settings: _,
         hidden_items: _,
+        admin_scripts: _,
         plugin_file: _,
     } = grants;
     let Tables {

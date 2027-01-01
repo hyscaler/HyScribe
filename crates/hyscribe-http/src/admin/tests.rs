@@ -88,6 +88,12 @@ async fn visitors_are_sent_to_log_in() {
     }
 }
 
+/// The dashboard `php` recorded in 2026, whose post of that year
+/// `wp_dashboard_recent_posts()` dates with the year in any later one.
+fn of_last_year(php: &str) -> String {
+    php.replace("<span>Oct 27th, ", "<span>Oct 27th 2026, ")
+}
+
 /// A logged in user sees the ported screens, and a 501 for the others; an
 /// https site asks for its secure cookie and sends visitors back over HTTPS.
 #[tokio::test(flavor = "multi_thread")]
@@ -561,6 +567,7 @@ async fn logged_in_users_are_let_in() {
     for path in ["/hs-admin/", "/hs-admin/index"] {
         let page = page_of(get(&site, path, "127.0.0.1:8081", &cookies).await).await;
         let php = golden("administrator\tindex.php\t").replace("%auto-draft%", "");
+        let php = of_last_year(&php);
         let php = php.replace("/hs-admin/index\"", &format!("{path}\""));
         assert_eq!(with_values(&php, &page), page, "{path}");
     }
@@ -3253,7 +3260,7 @@ async fn page_views_and_screen_state_write_as_php() {
             "value='202611'>November 2026<",
             &format!("value='{}'>{}<", this_month("Ym"), this_month("F Y")),
         );
-        let php = hyscribe_testkit::settled_page(&php);
+        let php = hyscribe_testkit::settled_page(&of_last_year(&php));
         assert_eq!(with_values(&php, &page), page, "{case}");
     }
     assert_eq!(golden.lines().count(), 17);

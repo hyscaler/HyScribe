@@ -15,6 +15,12 @@ require_once ABSPATH . 'wp-admin/includes/image.php';
 global $wpdb;
 wp_set_current_user( 1 );
 
+// HyScribe took these files before the suite installed the plugin, so PHP
+// makes them without the image sizes the plugin adds.
+foreach ( array( 'ext_wide', 'ext_crop', 'ext_corner' ) as $size ) {
+	remove_image_size( $size );
+}
+
 $upload = wp_get_upload_dir();
 if ( ! str_starts_with( $upload['basedir'], 's3://' ) ) {
 	echo "FAIL S3 Uploads is not at work: the uploads are in {$upload['basedir']}\n";

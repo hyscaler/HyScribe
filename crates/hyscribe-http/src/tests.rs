@@ -705,12 +705,10 @@ async fn an_address_past_its_share_is_closed() {
         per_address: 1,
         shared: Box::new(|_| false),
     };
-    tokio::spawn(serve_connections(
-        listener,
-        app,
-        limits,
-        std::future::pending(),
-    ));
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(serve_connections(listener, app, limits, async {
+        let _ = stopped.await;
+    }));
     let request = b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n";
     let mut first = tokio::net::TcpStream::connect(address).await.unwrap();
     first.write_all(request).await.unwrap();
@@ -740,6 +738,8 @@ async fn an_address_past_its_share_is_closed() {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     assert!(served);
+    stop.send(()).unwrap();
+    server.await.unwrap();
 }
 
 /// Once shutdown starts the server stops listening, so new clients are

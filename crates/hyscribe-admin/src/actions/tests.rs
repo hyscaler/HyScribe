@@ -411,6 +411,7 @@ fn what_is_not_ported_goes_on() {
     for (target, body, expected) in [
         ("edit.php".to_string(), None, None),
         ("comment.php?action=editcomment&c=1".into(), None, None),
+        ("revision.php?revision=1".into(), None, None),
         ("edit.php?action=-1".into(), None, None),
         ("edit.php?action=".into(), None, None),
         (

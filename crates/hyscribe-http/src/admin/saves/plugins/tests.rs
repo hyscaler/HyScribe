@@ -2618,6 +2618,16 @@ async fn a_page_outside_settings_shows_the_notice_of_a_save() {
     let page = page_of(live(&site, top, &cookies).await).await;
     assert!(page.contains("id=\"ext-top\""));
     assert!(!page.contains("Settings saved."));
+    // A group of core's, which no plugin registered, is no plugin's notice.
+    let given = session_nonce(&site, &cookies, "writing-options").await;
+    let body = format!(
+        "option_page=writing&action=update&_wpnonce={given}&_wp_http_referer=%2Fhs-admin%2Foptions-writing&default_category=1"
+    );
+    let response = posted(&site, "/hs-admin/options", &cookies, body).await;
+    assert_eq!(response.status(), 302);
+    let page = page_of(live(&site, &back, &cookies).await).await;
+    assert!(page.contains("id=\"ext-sub\""));
+    assert!(!page.contains("Settings saved."));
 }
 
 /// Forms posted to the test extension's top page (`x31` of

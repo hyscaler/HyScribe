@@ -1198,6 +1198,20 @@ async fn menu_items_are_written_as_the_menus_screen_writes_them() {
         "{outcome:?}"
     );
     assert_eq!(items_left().await, 1);
+    // An item stored first, without a position, is written at 1, and classes
+    // stored as no array are kept as their text.
+    for sql in [
+        "UPDATE wp_posts SET menu_order = 0 WHERE post_type = 'nav_menu_item'",
+        "UPDATE wp_postmeta SET meta_value = 'plain' WHERE meta_key = '_menu_item_classes'",
+    ] {
+        let conn = &mut saves_conn().await;
+        sqlx::raw_sql(sql).execute(conn).await.unwrap();
+    }
+    let pending = planned(&site, "POST", &again, "").await;
+    let hyscribe_rest::Write::MenuItem(save) = &pending.plan.write else {
+        panic!("not a menu item's write")
+    };
+    assert_eq!((save.position, save.classes.as_slice()), (1, &b"plain"[..]));
     // Menu items have no Trash.
     let delete = format!("/?rest_route=/wp/v2/menu-items/{id}");
     let (status, text) = as_administrator(&site, "DELETE", &delete).await;
@@ -1277,6 +1291,14 @@ async fn a_refused_comment_keeps_its_filtered_message() {
         let outcome = acted(&mut conn, &pending.plan, &ctx);
         let outcome = hyscribe_model::hooks::within(Some(hooks), outcome).await;
         assert_eq!(outcome, refused);
+        let Outcome::Failed(code, message, status) = refused.clone() else {
+            panic!("not refused")
+        };
+        let asked = ("POST", "/?rest_route=/wp/v2/comments", body);
+        let (got, text) = answered(&site, asked, refused).await;
+        assert_eq!(got, status);
+        let said = format!(r#"{{"code":"{code}","message":"{message}""#);
+        assert!(text.starts_with(&said), "{text}");
     }
     let sql = "SELECT COUNT(*) FROM wp_comments WHERE comment_content = 'Filtered'";
     let count = sqlx::query_scalar::<_, i64>(sql);
@@ -1722,9 +1744,9 @@ async fn the_users_routes_are_given_the_user_meta_extensions_registered() {
     site.running = crate::extensions::request(&site, "/");
     assert!(site.running.is_some());
     let site = Arc::new(site);
-    let handle = Handle::current();
+    let (handle, read) = (Handle::current(), Arc::clone(&site));
     let kept = tokio::task::spawn_blocking(move || {
-        let rest = Rest::new(LoginReads::new(&site, handle, now()), &site, 0, None);
+        let rest = Rest::new(LoginReads::new(&read, handle, now()), &read, 0, None);
         let rest: &dyn hyscribe_rest::Site = &rest;
         (rest.registered_user_meta(), rest.registered_meta())
     })
@@ -1735,6 +1757,27 @@ async fn the_users_routes_are_given_the_user_meta_extensions_registered() {
     assert_eq!(keys, ["_ext_bio"]);
     assert_eq!(users[0].subtype, "");
     assert!(posts.iter().all(|meta| meta.key != "_ext_bio"));
+    // A write that names it is not ported, for a new user and a stored one.
+    let new = r#"{"username":"nick","email":"nick@example.test","password":"pw","meta":{"_ext_bio":"Ada"}}"#;
+    for (method, target, body) in [
+        ("POST", "/?rest_route=/wp/v2/users", new),
+        (
+            "PUT",
+            "/?rest_route=/wp/v2/users/1",
+            r#"{"meta":{"_ext_bio":"Ada"}}"#,
+        ),
+    ] {
+        let status = as_admin(
+            &site,
+            (method, target, body),
+            (b"", None),
+            |rest, request| {
+                let answered = hyscribe_rest::answer(rest, request).served();
+                answered.map(|served| served.status)
+            },
+        );
+        assert_eq!(status.await, Some(501), "{method}");
+    }
 }
 
 /// Core's meta whose value is NULL, read and written over

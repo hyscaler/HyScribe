@@ -434,6 +434,9 @@ impl Site for Empty {
     fn superglobals(&self) -> Arc<Superglobals> {
         Arc::default()
     }
+    fn superglobals_alike(&self) -> Arc<Superglobals> {
+        Arc::default()
+    }
     fn uploaded(&self, _: &str) -> Option<Vec<u8>> {
         None
     }

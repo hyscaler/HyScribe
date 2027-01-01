@@ -28,7 +28,7 @@ Only full responses to visitors' `GET` requests, stored when every one of these 
 - The route marks the response as cacheable: only a rendered front end page, a posts feed or a sitemap, answered to a visitor with none of the cookies above (checked again as the page is rendered, so a commenter's view is never kept); never `robots.txt`, a comment feed, the REST API, the admin, login, uploads or theme files, `wp-comments-post.php`, a trackback, a redirect or an extension's own answer on `template_redirect`
 - The status is 200; a 404 is not stored, as any path makes one and the cache would fill with them
 - The response sets no cookie, carries no `Cache-Control`, `Expires` or `Pragma` (an extension's, or `nocache_headers()`) and varies on nothing but the encoding
-- No extension asked not to cache the page: the filter `donotcachepage` (WordPress's `DONOTCACHEPAGE` constant, as a filter since extensions define no constants) answered true, or an extension read the request's superglobals (`$_SERVER`'s address, user agent and referer), which a page may vary on
+- No extension asked not to cache the page: the filter `donotcachepage` (WordPress's `DONOTCACHEPAGE` constant, as a filter since extensions define no constants) answered true, or an extension read a superglobal a page may vary on (`$_SERVER`'s address, user agent, referer and the like, `$_GET`, `$_REQUEST`, a cookie). `$_SERVER['REQUEST_URI']`, which the key holds, and `$_POST` and `$_FILES`, which are empty but in a `POST`, are alike in every request the cache takes as one, so reading them keeps no page out
 - The body, with its compressed copy, is at most 8 MiB
 
 ### The key

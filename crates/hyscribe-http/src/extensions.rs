@@ -649,8 +649,8 @@ fn sent_entry(files: &Value, tmp_name: &str) -> Option<(Vec<u8>, Vec<u8>)> {
 }
 
 /// The superglobals and files of the page view or REST request being
-/// served; empty elsewhere. Whether an extension read them, which keeps
-/// the page out of the page cache (ADR 0027).
+/// served; empty elsewhere. Whether an extension read one that requests for
+/// the same page differ in, which keeps it out of the page cache (ADR 0027).
 #[derive(Default)]
 pub(crate) struct Held(
     std::sync::Mutex<(Arc<Superglobals>, Uploads)>,
@@ -722,8 +722,8 @@ impl Held {
 }
 
 /// Whether the extensions of the page view on `site` keep it out of the
-/// page cache: one read the request's superglobals, which a page may vary
-/// on, or answered true to `donotcachepage`, `DONOTCACHEPAGE` as a filter.
+/// page cache: one read a superglobal requests for one page differ in, or
+/// answered true to `donotcachepage`, `DONOTCACHEPAGE` as a filter.
 pub(crate) fn refuse_cache(site: &Site) -> bool {
     site.running.as_ref().is_some_and(|running| {
         running
@@ -3066,6 +3066,10 @@ impl hyscribe_ext::Site for Live {
 
     fn superglobals(&self) -> Arc<Superglobals> {
         self.7.1.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.superglobals_alike()
+    }
+
+    fn superglobals_alike(&self) -> Arc<Superglobals> {
         lock(&self.7.0).0.clone()
     }
 

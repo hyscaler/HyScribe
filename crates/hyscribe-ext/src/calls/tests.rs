@@ -6382,6 +6382,33 @@ fn a_meta_box_save_is_read_by_the_extension_with_boxes_there() {
     assert_eq!(superglobal(store.data(), Global::Files), Ok("[]".into()));
 }
 
+/// A read of what two requests for one page may differ in marks the page;
+/// one of its address, or of a form only a `POST` sends, does not.
+#[test]
+fn reads_alike_in_every_request_for_a_page_do_not_mark_it() {
+    type Read = fn(&State) -> bool;
+    let reads: [(Read, bool); 7] = [
+        (|s| superglobal(s, Global::Post).is_ok(), false),
+        (|s| superglobal(s, Global::Files).is_ok(), false),
+        (|s| server(s, "REQUEST_URI").is_ok(), false),
+        (|s| superglobal(s, Global::Get).is_ok(), true),
+        (|s| superglobal(s, Global::Request).is_ok(), true),
+        (|s| server(s, "REQUEST_METHOD").is_ok(), true),
+        (|s| server(s, "HTTP_USER_AGENT").is_ok(), true),
+    ];
+    for (at, (read, marks)) in reads.into_iter().enumerate() {
+        let site = crate::tests::TestSite::new();
+        let granted = crate::Grants {
+            client: true,
+            ..crate::Grants::default()
+        };
+        let (store, _request, _site) = live_over(granted, site.clone());
+        assert!(read(store.data()), "{at}");
+        let marked = site.read_superglobals.load(Ordering::Relaxed);
+        assert_eq!(marked, marks, "{at}");
+    }
+}
+
 /// `add_post_type_support()` and `remove_post_type_support()` change a type
 /// the extension registered, in `init`: not one of core's, one not yet
 /// registered, a withheld one, a name that is none or too long, nor past

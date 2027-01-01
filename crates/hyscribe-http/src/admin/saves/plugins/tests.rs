@@ -1927,8 +1927,9 @@ async fn the_extension_runs_as_its_hooks_say() {
         let response = response.unwrap();
         (response.status(), page_of(response).await)
     };
-    // The page cache keeps a page no extension runs on, not one whose
-    // extension read the request's superglobals (ADR 0027).
+    // The page cache keeps a page no extension runs on, and one whose
+    // extension read `$_POST` and `$_FILES`, empty in every `GET`; not one
+    // whose extension read `$_GET` (ADR 0027).
     let cacheable = async |path: &str| {
         let response = live(&site, path, "").await;
         response
@@ -1950,8 +1951,10 @@ async fn the_extension_runs_as_its_hooks_say() {
     assert_eq!(write.post(1).await.unwrap().unwrap().title, b"Kept");
     drop(write);
     assert_eq!(front("/").await, php_body("x13fail", "/"));
-    hooks("on").await;
+    hooks("asks").await;
     assert!(!cacheable("/").await);
+    hooks("on").await;
+    assert!(cacheable("/").await);
     for path in ["/", "/?p=1"] {
         assert_eq!(front(path).await, php_body("x13hooks", path), "{path}");
         // Its priority 9 filter runs after do_blocks() and before the 10s, and

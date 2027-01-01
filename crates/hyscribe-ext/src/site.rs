@@ -907,8 +907,13 @@ pub trait Site: Send + Sync {
     /// Whether no save's hooks run and no extension's transaction is open, so
     /// what commits at once undoes with nothing else.
     fn settled(&self) -> bool;
-    /// The superglobals of the request being served.
+    /// The superglobals of the request being served, for a read its answer
+    /// may vary on, which keeps the page out of the page cache.
     fn superglobals(&self) -> std::sync::Arc<Superglobals>;
+    /// The same for a read of what is alike in every request the page cache
+    /// takes as one: `REQUEST_URI`, which its key holds, and `$_POST` and
+    /// `$_FILES`, which are empty but in a `POST`.
+    fn superglobals_alike(&self) -> std::sync::Arc<Superglobals>;
     /// The bytes of the request's file that arrived as `tmp_name`: no file
     /// is written.
     fn uploaded(&self, tmp_name: &str) -> Option<Vec<u8>>;

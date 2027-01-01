@@ -430,6 +430,9 @@ impl Site for Quiet {
     fn superglobals(&self) -> std::sync::Arc<Superglobals> {
         std::sync::Arc::default()
     }
+    fn superglobals_alike(&self) -> std::sync::Arc<Superglobals> {
+        std::sync::Arc::default()
+    }
     fn uploaded(&self, _: &str) -> Option<Vec<u8>> {
         None
     }

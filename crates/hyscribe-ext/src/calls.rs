@@ -7136,7 +7136,10 @@ fn server(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
     if CLIENT.contains(&name) {
         shared.personal();
     }
-    let superglobals = site.superglobals();
+    let superglobals = match name {
+        "REQUEST_URI" => site.superglobals_alike(),
+        _ => site.superglobals(),
+    };
     let set = superglobals.server.iter().find(|(key, _)| key == name);
     Ok(set.map(|(_, value)| value.clone()))
 }
@@ -7153,7 +7156,10 @@ enum Global {
 /// `$_GET`, `$_POST`, `$_REQUEST` or `$_FILES` as JSON.
 fn superglobal(state: &State, global: Global) -> Result<String, SdkError> {
     let (site, shared, _) = state.live()?;
-    let superglobals = site.superglobals();
+    let superglobals = match global {
+        Global::Post | Global::Files => site.superglobals_alike(),
+        Global::Get | Global::Request => site.superglobals(),
+    };
     // A save of the meta box fields reaches the extensions with boxes there.
     let saving = shared.saving_boxes();
     let reads = |kind: &String| state.grants.meta_box(kind).is_ok();

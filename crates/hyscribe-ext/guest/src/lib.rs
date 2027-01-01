@@ -2466,6 +2466,10 @@ fn body_class(args: Vec<Value>) -> Answer {
                 vec![format!("ext-bios-{}", bios())]
             } else if on == "userlist" {
                 vec![format!("ext-list-{}", who_lists())]
+            } else if on == "asks" {
+                // `$_GET`, which one page's requests may differ in.
+                let get = superglobals::get().map_err(why)?;
+                vec![format!("ext-asks-{}", get.len())]
             } else if matches!(
                 on,
                 "keep"

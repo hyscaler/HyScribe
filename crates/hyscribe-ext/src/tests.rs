@@ -63,7 +63,7 @@ pub(crate) struct TestSite {
     pub(crate) writes: AtomicU64,
     mods: Mutex<BTreeMap<String, Value>>,
     pub(crate) superglobals: Mutex<Arc<Superglobals>>,
-    read_superglobals: AtomicBool,
+    pub(crate) read_superglobals: AtomicBool,
     /// An action, whose cookies and headers go nowhere.
     pub(crate) unanswered: AtomicBool,
     /// The one open handle its download answers retain.
@@ -1216,6 +1216,10 @@ impl Site for TestSite {
 
     fn superglobals(&self) -> Arc<Superglobals> {
         self.read_superglobals.store(true, Ordering::Relaxed);
+        self.superglobals_alike()
+    }
+
+    fn superglobals_alike(&self) -> Arc<Superglobals> {
         held(&self.superglobals).clone()
     }
 

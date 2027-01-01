@@ -33,6 +33,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-31: A menu under the mark
 
+- The page cache keeps a page whose extension read only `$_POST`, `$_FILES` or `$_SERVER['REQUEST_URI']`, which no two requests for that page differ in. Before, a form plugin that looks for a posted form on every page kept every page out of the cache
 - Extensions hear `pre_update_option_{$option}` and `pre_update_option` at every option save, after `sanitize_option()`, for options their grants let them read (never a secret one); an answer is stored only where they may write the option, and a filter that fails keeps the value the save had
 - An extension's own post type takes the status `private` in `posts::insert` and `posts::update`, its password emptied as `wp_insert_post()` empties it; visitors and users without the type's `read_private_posts` never see such a post
 - `posts::insert` and `posts::update` take `to_ping`, cleaned as `sanitize_trackback_urls()` cleans it

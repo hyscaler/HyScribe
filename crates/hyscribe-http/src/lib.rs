@@ -1655,6 +1655,7 @@ async fn switched(site: State<Arc<Site>>, running: extensions::Running) -> State
     let registered = hyscribe_write::themes::Registered {
         menus: &menus,
         sidebars: &sidebars,
+        block_theme: !running.theme.is_classic(),
     };
     let Some(fresh) = admin::saves::themes::set_up(&site.0, registered).await else {
         return site;

@@ -13,12 +13,13 @@ use hyscribe_ext::decisions::{self, State};
 use hyscribe_ext::installed::{self, Installed};
 use hyscribe_ext::manifest::Kind;
 use hyscribe_phpser::{Key, Value, lookup};
-use hyscribe_render::classic::Sidebar;
 use hyscribe_render::kses::wp_kses_plugin_data;
 use hyscribe_render::theme;
 use hyscribe_write::Error;
 use hyscribe_write::options::get_option;
-use hyscribe_write::themes::{Registered, after_switch_theme, switch_theme, theme_switch_done};
+use hyscribe_write::themes::{
+    Registered, after_switch_theme, switch_theme, theme_switch_done, with_classic_sidebars,
+};
 
 use super::options::flush_rewrite_rules;
 use super::{Acting, Saving, Stop, read, text};
@@ -101,14 +102,44 @@ fn gone(themes: Option<&Path>, stylesheet: &[u8]) -> Option<Known> {
     })
 }
 
-/// `$wp_registered_sidebars` of the request's active theme, as a block
-/// theme keeps them in `wp_classic_sidebars`.
-fn registered_sidebars(sidebars: Vec<Sidebar>) -> Value {
-    let kept = sidebars.into_iter().map(|sidebar| {
+/// The follow up of a switch to an embedded theme: it registers no menus or
+/// sidebars of its own, and is a block theme.
+const EMBEDDED: Registered<'static> = Registered {
+    menus: &[],
+    sidebars: &[],
+    block_theme: true,
+};
+
+/// `wp_is_block_theme()` of the request's active theme `old`: an embedded
+/// one, or a package that gave no classic templates.
+fn block_theme(site: &dyn Acting, old: &Known) -> bool {
+    match old.installed {
+        None => theme::slugs().any(|slug| slug == old.slug),
+        Some(_) => {
+            let running = site.running();
+            running.is_some_and(|running| !running.theme.is_classic())
+        }
+    }
+}
+
+/// `$wp_registered_sidebars` of the request's active theme `old`, as a block
+/// theme keeps them in `wp_classic_sidebars`: for a block theme the ones it
+/// keeps itself, then those registered.
+async fn registered_sidebars(
+    write: &mut Write<'_>,
+    site: &dyn Acting,
+    old: &Known,
+) -> Result<Value, Error> {
+    let registered = site.registered_sidebars().into_iter().map(|sidebar| {
         let id = Key::from_php_string(sidebar.id);
         (id, Value::Array(sidebar.args))
     });
-    Value::Array(kept.collect())
+    let mut sidebars: Vec<(Key, Value)> = registered.collect();
+    if block_theme(site, old) {
+        let names = (old.slug.as_str(), old.name.as_str());
+        sidebars = with_classic_sidebars(write, names, sidebars).await?;
+    }
+    Ok(Value::Array(sidebars))
 }
 
 /// `switch_theme()` of the theme `stylesheet` names, for a user who may
@@ -155,10 +186,11 @@ pub(super) fn activate<'a>(
             return Err(Error::Unported("a switch from a theme the site cannot read").into());
         };
         // A block theme keeps the sidebars registered when it replaces the active theme.
-        let classic = new
-            .installed
-            .is_none()
-            .then(|| registered_sidebars(site.registered_sidebars()));
+        let classic = if new.installed.is_none() {
+            Some(registered_sidebars(write, site, &old).await?)
+        } else {
+            None
+        };
         let names = (
             (new.slug.as_str(), new.name.as_str()),
             (old.slug.as_str(), old.name.as_str()),
@@ -228,7 +260,7 @@ pub(crate) async fn followed_up(site: Site) -> Site {
     let stylesheet = site.options.get("stylesheet").cloned().unwrap_or_default();
     match known(themes, &stylesheet) {
         Some(theme) if theme.installed.is_none() => {
-            let ran = run(&site, &theme, Registered::default()).await;
+            let ran = run(&site, &theme, EMBEDDED).await;
             match ran {
                 true => site.reloaded().await.unwrap_or(site),
                 false => site,
@@ -247,11 +279,10 @@ pub(crate) async fn set_up(site: &Site, registered: Registered<'_>) -> Option<Si
         .map(hyscribe_ext::Runtime::themes);
     let stylesheet = site.options.get("stylesheet").cloned().unwrap_or_default();
     let theme = known(themes, &stylesheet)?;
-    // An embedded theme registers no menus or sidebars of its own.
     let registered = if theme.installed.is_some() {
         registered
     } else {
-        Registered::default()
+        EMBEDDED
     };
     if !run(site, &theme, registered).await {
         return None;

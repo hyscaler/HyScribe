@@ -38,6 +38,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `posts::insert` and `posts::update` take `to_ping`, cleaned as `sanitize_trackback_urls()` cleans it
 - An extension's kept files may lie one sub folder down, `<folder>/<sub>/<name>`, made with the first file and deleted with the last; names are plain ASCII as before or any UTF-8 `sanitize_file_name()` leaves, and a folder's 512 files and 512 sub folders count its sub folders together
 - The HyScribe mark in the toolbar, on admin screens and on pages of the site, opens a menu as the WordPress logo does: About HyScribe and Get Involved (for who may read), and links to the site, the documentation and the issue tracker. The mark still links to the Dashboard ([ADR 0008](docs/adr/0008-hs-admin-emulates-wp-admin.md), amendment of 2026-12-31)
+- Fixed: a block theme that replaced a classic one dropped the classic theme's sidebars on its first load, moving the widgets placed under the classic theme back to the block theme's old layout or to Inactive Widgets. As WordPress does, a block theme now registers again the sidebars it keeps in `wp_classic_sidebars`, and passes them on to the next block theme. The trip through a block theme and back is recorded from PHP 7.2
 
 ## 2026-12-31: Fixes after v0.2.15
 

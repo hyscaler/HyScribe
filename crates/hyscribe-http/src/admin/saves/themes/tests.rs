@@ -370,6 +370,15 @@ async fn a_switch_from_a_missing_theme_completes() {
                 let refused = from(conn, odd).await;
                 assert!(matches!(refused, Err(hyscribe_write::Error::Unported(_))));
             }
+            // A missing theme is no block theme: the sidebars it keeps are not passed on.
+            let kept =
+                b"a:1:{s:19:\"wp_classic_sidebars\";a:1:{i:0;a:1:{s:2:\"id\";s:4:\"side\";}}}";
+            let kept = hyscribe_phpser::unserialize(kept).unwrap();
+            let mut write = writer.begin_on(conn).await.unwrap();
+            update_option(&mut write, "theme_mods_gone", &kept, None)
+                .await
+                .unwrap();
+            write.commit().await.unwrap();
             let done = from(conn, "gone").await;
             assert!(matches!(
                 done,
@@ -381,6 +390,11 @@ async fn a_switch_from_a_missing_theme_completes() {
             let (mods, autoload) = stored(conn, "theme_mods_gone").await.unwrap();
             assert!(mods.contains("sidebars_widgets"));
             assert_eq!(autoload, "off");
+            let (mods, _) = stored(conn, "theme_mods_twentytwentyfour").await.unwrap();
+            assert!(
+                mods.contains("s:19:\"wp_classic_sidebars\";a:0:{}"),
+                "{mods}"
+            );
             let current = stored(conn, "current_theme").await;
             assert_eq!(current.unwrap().0, "Twenty Twenty-Four");
             Ok(())
@@ -498,7 +512,8 @@ fn shown_package(dir: &std::path::Path, slug: &str) -> String {
 
 /// Switching to an installed classic theme approves it, its first load
 /// carries the widgets to the sidebar it registered, and switching back to
-/// a block theme keeps that sidebar as PHP keeps it.
+/// a block theme keeps that sidebar as PHP keeps it, with the widgets placed
+/// in it, there and back.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_installed_theme_is_switched_to_and_from() {
     let _saves = SAVES.lock().await;
@@ -605,6 +620,31 @@ async fn an_installed_theme_is_switched_to_and_from() {
         .await
         .unwrap();
     assert_eq!(saved.status(), axum::http::StatusCode::FORBIDDEN);
+    // Widgets placed under the classic theme (`admin-themes-classic-through-block`).
+    let placed = "a:3:{s:19:\"wp_inactive_widgets\";a:1:{i:0;s:7:\"block-2\";}s:9:\"sidebar-1\";a:4:{i:0;s:7:\"block-6\";i:1;s:7:\"block-5\";i:2;s:7:\"block-3\";i:3;s:7:\"block-4\";}s:13:\"array_version\";i:3;}";
+    let mut write = site.writer.as_ref().unwrap().begin().await.unwrap();
+    let value = hyscribe_phpser::unserialize(placed.as_bytes()).unwrap();
+    update_option(&mut write, "sidebars_widgets", &value, None)
+        .await
+        .unwrap();
+    // A classic theme registers no sidebar its mods keep, there or back.
+    let mods = site.db.option("theme_mods_hyscribe-theme").await.unwrap();
+    let mods = mods.map(|mods| hyscribe_phpser::unserialize(&mods).unwrap());
+    let Value::Array(mut mods) = mods.unwrap_or(Value::Array(Vec::new())) else {
+        panic!("mods");
+    };
+    let id = (Key::String(b"id".to_vec()), Value::String(b"kept".to_vec()));
+    let kept = Value::Array(vec![(Key::Int(0), Value::Array(vec![id]))]);
+    mods.push((Key::String(b"wp_classic_sidebars".to_vec()), kept));
+    update_option(
+        &mut write,
+        "theme_mods_hyscribe-theme",
+        &Value::Array(mods),
+        None,
+    )
+    .await
+    .unwrap();
+    write.commit().await.unwrap();
     activate("twentytwentyfive").await;
     live("/hs-admin/themes").await;
     let mods = option("theme_mods_twentytwentyfive").await;
@@ -618,6 +658,19 @@ async fn an_installed_theme_is_switched_to_and_from() {
     // The mods' own closing brace left out: the next load adds menu locations.
     let classic = classic.strip_suffix('}').unwrap();
     assert!(mods.contains(classic), "{mods}");
+    // The block theme registers the kept sidebar again: the widgets stay.
+    assert_eq!(option("theme_switched").await, "");
+    assert_eq!(option("sidebars_widgets").await, placed);
+    // Another block theme keeps it from this one, with the widgets.
+    activate("twentytwentyfour").await;
+    live("/hs-admin/themes").await;
+    let mods = option("theme_mods_twentytwentyfour").await;
+    assert!(mods.contains(classic), "{mods}");
+    assert_eq!(option("sidebars_widgets").await, placed);
+    activate("hyscribe-theme").await;
+    live("/").await;
+    assert_eq!(option("theme_switched").await, "");
+    assert_eq!(option("sidebars_widgets").await, placed);
 }
 
 /// The Themes screen lists an installed theme with its screenshot.
@@ -925,6 +978,31 @@ async fn a_switch_to_a_theme_that_is_not_here_is_not_followed_up() {
     let site = site.reloaded().await.unwrap();
     let followed = super::set_up(&site, Registered::default()).await;
     assert!(followed.is_none());
+    let pending = site.db.option("theme_switched").await.unwrap();
+    assert_eq!(pending.as_deref(), Some(&b"twentytwentyfive"[..]));
+}
+
+/// A switch to an installed theme is left to its setup: the follow up made
+/// without the extensions writes nothing for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_switch_to_an_installed_theme_waits_for_its_setup() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    install_theme(dir.path());
+    let (site, _) = site(dir.path()).await;
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let site = site.with_extensions(&dir.path().join("plugins"), &dir.path().join("themes"));
+    let mut write = site.writer.as_ref().unwrap().begin().await.unwrap();
+    for (name, value) in [
+        ("stylesheet", "hyscribe-theme"),
+        ("template", "hyscribe-theme"),
+        ("theme_switched", "twentytwentyfive"),
+    ] {
+        let value = Value::String(value.as_bytes().to_vec());
+        update_option(&mut write, name, &value, None).await.unwrap();
+    }
+    write.commit().await.unwrap();
+    let site = super::followed_up(site.reloaded().await.unwrap()).await;
     let pending = site.db.option("theme_switched").await.unwrap();
     assert_eq!(pending.as_deref(), Some(&b"twentytwentyfive"[..]));
 }

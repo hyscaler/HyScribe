@@ -471,6 +471,49 @@ pub struct Registered<'a> {
     pub menus: &'a [String],
     /// The sidebars.
     pub sidebars: &'a [String],
+    /// `wp_is_block_theme()`: the sidebars it keeps in `wp_classic_sidebars`
+    /// are registered before these.
+    pub block_theme: bool,
+}
+
+/// `_wp_block_theme_register_classic_sidebars()`: the sidebars the active
+/// theme `stylesheet` (named `name`) keeps in `wp_classic_sidebars`, each
+/// under its `id` in the order kept, a later one of the same `id` in the
+/// place of the first. An entry that is no array, or whose `id` is neither
+/// a string nor an integer, is left out.
+async fn classic_sidebars(
+    write: &mut Write<'_>,
+    (stylesheet, name): (&str, &str),
+) -> Result<Vec<(Key, Value)>, Error> {
+    let mods = theme_mods_lookup(write, stylesheet, name, false).await?;
+    let mods = mods.unwrap_or_default();
+    let kept = entry(&mods, "wp_classic_sidebars");
+    let kept = kept.and_then(Value::as_array).unwrap_or_default();
+    let mut sidebars = Vec::new();
+    for (_, sidebar) in kept {
+        let id = match sidebar.as_array().and_then(|args| entry(args, "id")) {
+            Some(Value::String(id)) => Key::from_php_string(id.clone()),
+            Some(Value::Int(id)) => Key::Int(*id),
+            _ => continue,
+        };
+        set(&mut sidebars, id, sidebar.clone());
+    }
+    Ok(sidebars)
+}
+
+/// `$wp_registered_sidebars` of the active block theme `theme`: the
+/// sidebars it keeps, registered first, then `registered`, its own, one of
+/// the same `id` in the place of the kept one.
+pub async fn with_classic_sidebars(
+    write: &mut Write<'_>,
+    theme: (&str, &str),
+    registered: Vec<(Key, Value)>,
+) -> Result<Vec<(Key, Value)>, Error> {
+    let mut sidebars = classic_sidebars(write, theme).await?;
+    for (id, sidebar) in registered {
+        set(&mut sidebars, id, sidebar);
+    }
+    Ok(sidebars)
 }
 
 /// An entry's place in an ordered map.
@@ -873,9 +916,14 @@ pub async fn after_switch_theme(
         .is_empty()
     {
         menus_changed(write, (stylesheet, name), &keys(registered.menus)).await?;
+        let mut ids = keys(registered.sidebars);
+        if registered.block_theme {
+            let own = ids.into_iter().map(|id| (id, Value::Null)).collect();
+            let all = with_classic_sidebars(write, (stylesheet, name), own).await?;
+            ids = all.into_iter().map(|(id, _)| id).collect();
+        }
         let sidebars = sidebars_widgets(write).await?;
-        let registered = keys(registered.sidebars);
-        retrieve_widgets(write, (stylesheet, name), &registered, sidebars, false).await?;
+        retrieve_widgets(write, (stylesheet, name), &ids, sidebars, false).await?;
     } else {
         update_option(
             write,

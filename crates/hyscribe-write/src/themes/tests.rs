@@ -551,7 +551,7 @@ async fn no_switch_leaves_the_next_load_alone() {
 #[tokio::test(flavor = "multi_thread")]
 async fn each_statement_can_fail() {
     let load = async |write: &mut Write<'_>, theme: (&str, &str)| -> Result<(), crate::Error> {
-        if after_switch_theme(write, theme.0, theme.1, Registered::default(), None).await? {
+        if after_switch_theme(write, theme.0, theme.1, BLOCK, None).await? {
             theme_switch_done(write).await?;
         }
         Ok(())
@@ -812,6 +812,7 @@ async fn only_individual_sidebars_are_repaired() {
         let registered = Registered {
             menus: &[],
             sidebars: &["sidebar-1".into(), "sidebar-2".into()],
+            block_theme: false,
         };
         let finish = after_switch_theme(write, FOUR.0, FOUR.1, registered, None).await;
         assert!(finish.unwrap());
@@ -899,8 +900,30 @@ async fn next_load_of(
     menus: &[String],
     sidebars: &[String],
 ) {
-    let registered = Registered { menus, sidebars };
+    let registered = Registered {
+        menus,
+        sidebars,
+        block_theme: false,
+    };
     if after_switch_theme(write, theme.0, theme.1, registered, None)
+        .await
+        .unwrap()
+    {
+        theme_switch_done(write).await.unwrap();
+    }
+}
+
+/// `Registered` of an embedded block theme, which registers nothing itself.
+const BLOCK: Registered<'static> = Registered {
+    menus: &[],
+    sidebars: &[],
+    block_theme: true,
+};
+
+/// The next load of a site whose active theme is the block theme `theme`,
+/// with the sidebars it keeps registered.
+async fn next_block_load(write: &mut Write<'_>, theme: (&str, &str)) {
+    if after_switch_theme(write, theme.0, theme.1, BLOCK, None)
         .await
         .unwrap()
     {
@@ -974,10 +997,138 @@ async fn a_classic_theme_is_switched_to_and_from_as_php_does() {
         "admin-themes-next-load-classic-to-block",
         back,
         async |write, ()| {
-            next_load_of(write, FIVE, &[], &[]).await;
+            next_block_load(write, FIVE).await;
         },
     )
     .await;
+    // Widgets placed under the classic theme stay in its sidebar through the
+    // block theme, which registers it again, and back.
+    let through = async |write: &mut Write<'_>| {
+        loaded(write).await;
+        let placed: [(&str, &[&str]); 2] = [
+            ("wp_inactive_widgets", &["block-2"]),
+            ("sidebar-1", &["block-6", "block-5", "block-3", "block-4"]),
+        ];
+        sidebars(write, &placed).await;
+        to_block(write).await;
+        next_block_load(write, FIVE).await;
+    };
+    check_case(
+        "admin-themes-classic-through-block",
+        through,
+        async |write, ()| {
+            to_classic(write).await;
+            next_load_of(write, CLASSIC, &[], &classic_sidebars()).await;
+        },
+    )
+    .await;
+}
+
+/// The kept sidebars are read by their `id`: entries that are no array or
+/// have no string or integer `id` left out, a repeated `id` in the place of
+/// the first; none for a theme that keeps none or keeps something else.
+#[tokio::test(flavor = "multi_thread")]
+async fn kept_sidebars_are_read_by_their_id() {
+    rolled_back(async |write| {
+        assert!(
+            super::classic_sidebars(write, FOUR)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        set_theme_mod(write, FOUR, "wp_classic_sidebars", text("x"))
+            .await
+            .unwrap();
+        assert!(
+            super::classic_sidebars(write, FOUR)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let args =
+            |id: Value, name: &str| Value::Array(vec![(key("id"), id), (key("name"), text(name))]);
+        let kept = Value::Array(vec![
+            (Key::Int(0), text("not an array")),
+            (
+                key("none"),
+                Value::Array(vec![(key("name"), text("no id"))]),
+            ),
+            (key("odd"), args(Value::Bool(true), "odd")),
+            (key("a"), args(text("zzz"), "first")),
+            (key("b"), args(Value::Int(7), "seven")),
+            (key("c"), args(text("8"), "eight")),
+            (key("d"), args(text("zzz"), "last")),
+        ]);
+        set_theme_mod(write, FOUR, "wp_classic_sidebars", kept)
+            .await
+            .unwrap();
+        let read = super::classic_sidebars(write, FOUR).await.unwrap();
+        let expected = vec![
+            (key("zzz"), args(text("zzz"), "last")),
+            (Key::Int(7), args(Value::Int(7), "seven")),
+            (Key::Int(8), args(text("8"), "eight")),
+        ];
+        assert_eq!(read, expected);
+        // PHP registers the kept ones first (`widgets_init` priority 1), the
+        // theme's own after, over a kept one of the same id.
+        let own = vec![(key("new"), text("new")), (Key::Int(7), text("own"))];
+        let all = super::with_classic_sidebars(write, FOUR, own)
+            .await
+            .unwrap();
+        let expected = vec![
+            (key("zzz"), args(text("zzz"), "last")),
+            (Key::Int(7), text("own")),
+            (Key::Int(8), args(text("8"), "eight")),
+            (key("new"), text("new")),
+        ];
+        assert_eq!(all, expected);
+    })
+    .await;
+}
+
+/// A block theme's kept sidebars join those the site registered, once
+/// each; a classic theme's are not read.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_block_theme_registers_its_kept_sidebars() {
+    for block_theme in [true, false] {
+        rolled_back(async |write| {
+            let zzz = Value::Array(vec![(key("id"), text("zzz"))]);
+            let kept = Value::Array(vec![(Key::Int(0), zzz)]);
+            set_theme_mod(write, FOUR, "wp_classic_sidebars", kept)
+                .await
+                .unwrap();
+            let all: [(&str, &[&str]); 2] = [
+                ("wp_inactive_widgets", &[]),
+                ("somewhere-else", &["block-2"]),
+            ];
+            sidebars(write, &all).await;
+            update_option(write, "theme_switched", &text(FIVE.0), None)
+                .await
+                .unwrap();
+            let own = ["zzz".to_string()];
+            let registered = Registered {
+                menus: &[],
+                sidebars: if block_theme { &own[..] } else { &[] },
+                block_theme,
+            };
+            let switched = after_switch_theme(write, FOUR.0, FOUR.1, registered, None).await;
+            assert!(switched.unwrap());
+            let stored = get_option(write, "sidebars_widgets").await.unwrap();
+            let inactive = stored.get_str("wp_inactive_widgets").unwrap();
+            let inactive = inactive.as_array().unwrap();
+            let moved = inactive
+                .iter()
+                .any(|(_, widget)| *widget == text("block-2"));
+            // The one sidebar left is mapped to the one registered.
+            let mapped = stored.get_str("zzz") == Some(&Value::Array(listed(&["block-2"])));
+            assert_eq!(
+                (mapped, moved),
+                (block_theme, !block_theme),
+                "{block_theme}"
+            );
+        })
+        .await;
+    }
 }
 
 /// Between classic themes: widgets and menu locations mapped by the phrases

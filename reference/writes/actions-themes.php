@@ -65,8 +65,8 @@ $themes_next_load = function () use ( &$themes_register ) {
 };
 
 // What a request's active theme registered: `$wp_registered_sidebars` and
-// `$_wp_registered_nav_menus` as the theme's setup leaves them, none for a
-// block theme. The classic themes of reference/writes/themes register what
+// `$_wp_registered_nav_menus` as the theme's setup leaves them, for a block
+// theme the sidebars its `wp_classic_sidebars` mod kept. The classic themes of reference/writes/themes register what
 // the test theme package does (its `widgets_init`), `hyscribe-theme-two`
 // more, to map menus and widgets between classic themes.
 $themes_register = function ( $stylesheet ) {
@@ -96,6 +96,7 @@ $themes_register = function ( $stylesheet ) {
 		register_sidebar( array( 'id' => 'footer-area' ) );
 		register_sidebar( array( 'id' => 'top' ) );
 	}
+	_wp_block_theme_register_classic_sidebars();
 };
 
 // A case: its setup after the site every case starts from, and its action.
@@ -388,6 +389,28 @@ return array(
 			$themes_activate( 'twentytwentyfive' );
 		},
 		$themes_next_load
+	),
+	// Widgets placed under the classic theme, through a block theme and back.
+	'admin-themes-classic-through-block'      => $themes_case(
+		function () use ( $themes_kept, $themes_activate, $themes_next_load ) {
+			$themes_kept();
+			$themes_activate( 'hyscribe-theme' );
+			$themes_next_load();
+			update_option(
+				'sidebars_widgets',
+				array(
+					'wp_inactive_widgets' => array( 'block-2' ),
+					'sidebar-1'           => array( 'block-6', 'block-5', 'block-3', 'block-4' ),
+					'array_version'       => 3,
+				)
+			);
+			$themes_activate( 'twentytwentyfive' );
+			$themes_next_load();
+		},
+		function () use ( $themes_activate, $themes_next_load ) {
+			$themes_activate( 'hyscribe-theme' );
+			$themes_next_load();
+		}
 	),
 	'admin-themes-classic-to-classic'         => $themes_case(
 		function () use ( $themes_widgets, $themes_activate, $themes_next_load ) {

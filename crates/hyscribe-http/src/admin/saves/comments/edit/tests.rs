@@ -266,6 +266,43 @@ async fn a_failed_statement_leaves_the_comment_on_its_post() {
     panic!("every statement budget failed");
 }
 
+/// A kept parent's read and a note's reply count fail with the statement,
+/// each budget in turn, until the refusal they lead to is the answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_read_of_the_kept_parent_or_replies_is_an_error() {
+    let writer = writer().await;
+    let answered = "A note with replies or reactions cannot be moved to another post.";
+    for (refusal, note) in [(INVALID, false), (answered, true)] {
+        let mut settled = false;
+        for budget in 0..100 {
+            let mut write = writer.begin().await.unwrap();
+            let kind = |kind: &str, parent: u64| CommentFields {
+                comment_type: kind.into(),
+                ..reply(parent, "1")
+            };
+            let moved = match note {
+                true => {
+                    let moved = write.insert_comment(&kind("note", 0)).await.unwrap();
+                    write.insert_comment(&kind("note", moved)).await.unwrap();
+                    moved
+                }
+                false => write.insert_comment(&reply(1, "1")).await.unwrap(),
+            };
+            write.fail_after(budget);
+            let post = fields(&format!("comment_ID={moved}&comment_post_ID=2"));
+            match edit_comment(&mut write, &asked(&post), &FILTERED, None).await {
+                Err(Error::Db(_)) => {}
+                edited => {
+                    assert_eq!(edited.unwrap(), Err(refusal), "{note}");
+                    settled = true;
+                    break;
+                }
+            }
+        }
+        assert!(settled, "every statement budget failed");
+    }
+}
+
 /// With `DISALLOW_UNFILTERED_HTML` false, an administrator's edit is saved
 /// unfiltered when the comment's author may post unfiltered HTML too, else
 /// through kses, as `wp_update_comment()` adds `wp_filter_kses`.

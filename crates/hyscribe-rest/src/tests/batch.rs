@@ -4,6 +4,8 @@
 //! the batches that write answered 501 by a site without a writer, and
 //! what answers a batch 501 before anything is written.
 
+use hyscribe_phpser::{Key, Value};
+
 use super::*;
 
 #[test]
@@ -90,6 +92,54 @@ fn requests_not_ported_answer_the_batch_501() {
     assert_eq!(refused.status, 207);
     let body = String::from_utf8_lossy(&refused.body).into_owned();
     assert!(body.contains("rest_cannot_create") && body.contains("rest_cannot_manage_widgets"));
+}
+
+/// The batch of the checked parameter `requests`, as `serve` answers it:
+/// a status and data, `None` when it halts.
+fn served_requests(requests: Option<Value>) -> Option<(u16, Value)> {
+    let oracle = Oracle::over(content::default_install(), false);
+    let context = crate::Context {
+        catalog: Default::default(),
+        site: &oracle,
+        user: 1,
+        head: false,
+        uri: b"/",
+        parameters: false,
+        remote_addr: b"",
+        postpass: None,
+        postpass_checks: Default::default(),
+        user_agent: None,
+        host: b"",
+        now: 0,
+        given: (None, None),
+    };
+    let mut params = crate::request::Params::default();
+    if let Some(requests) = requests {
+        params.set("requests", requests);
+    }
+    let answered = crate::batch::serve(&context, &mut params).ok();
+    answered.map(|response| (response.status, response.data))
+}
+
+/// Parameters the route's arguments would have refused, requests that are no
+/// array or hold what is no request, are read as none and as a request that
+/// gives nothing.
+#[test]
+fn requests_that_are_no_array_are_read_as_none() {
+    let none = Some((
+        207,
+        crate::response::object([("responses", crate::response::list(Vec::new()))]),
+    ));
+    assert_eq!(served_requests(None), none);
+    for requests in [Value::Int(1), Value::String(b"x".to_vec())] {
+        assert_eq!(served_requests(Some(requests)), none);
+    }
+    let held = |request: Value| Value::Array(vec![(Key::Int(0), request)]);
+    let nothing = served_requests(Some(held(Value::Array(Vec::new()))));
+    assert_ne!(nothing, none);
+    for request in [Value::Null, Value::Int(1), Value::String(b"x".to_vec())] {
+        assert_eq!(served_requests(Some(held(request))), nothing);
+    }
 }
 
 /// A batch's writes are planned one at a time, each resumed with what the

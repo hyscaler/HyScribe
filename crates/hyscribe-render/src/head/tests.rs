@@ -1825,6 +1825,65 @@ fn the_favicon_filters_the_default_too() {
     assert_eq!(calls[1].2, [Value::Int(32), Value::Int(0)]);
 }
 
+/// A site whose Site Icon is attachment 951, of no stored file, with the
+/// `guid` of its first field and the metadata of its second.
+struct Icon(&'static str, &'static [u8]);
+
+impl Site for Icon {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        match name {
+            "site_icon" => Some(b"951".to_vec()),
+            "siteurl" => Some(b"http://127.0.0.1:8081".to_vec()),
+            _ => None,
+        }
+    }
+    fn home_url(&self) -> Vec<u8> {
+        b"http://127.0.0.1:8081".to_vec()
+    }
+    fn post(&self, id: u64) -> Option<hyscribe_model::Post> {
+        (id == ICON).then(|| hyscribe_model::Post {
+            id,
+            post_type: "attachment".into(),
+            guid: self.0.as_bytes().to_vec(),
+            ..hyscribe_model::Post::default()
+        })
+    }
+    fn post_terms(&self, _: u64, _: &str) -> Vec<hyscribe_model::Term> {
+        Vec::new()
+    }
+    fn post_meta(&self, id: u64, key: &str) -> Option<Vec<u8>> {
+        (id == ICON && key == "_wp_attachment_metadata").then(|| self.1.to_vec())
+    }
+    fn query(&self, _: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
+        Vec::new()
+    }
+}
+
+/// An icon that cannot be read or has no address leaves the grey logo; one
+/// on an HTTPS home is sent over HTTPS, though the uploads are under an
+/// HTTP address.
+#[test]
+fn an_unreadable_icon_is_the_logo_and_an_https_home_sends_the_icon_over_https() {
+    let logo = "http://127.0.0.1:8081/wp-includes/images/w-logo-gray-white-bg.png";
+    let mut site = oracle_site();
+    site.options.push(("site_icon", b"952"));
+    assert_eq!(favicon_url(&site), logo.as_bytes());
+    // The full size's file is `0`, which PHP counts as empty: so is the address.
+    let meta = br#"a:1:{s:5:"sizes";a:1:{s:4:"full";a:1:{s:4:"file";s:1:"0";}}}"#;
+    assert_eq!(favicon_url(&Icon("a.png", meta)), logo.as_bytes());
+    // The same attachment with a file of its own is the icon.
+    let meta = br#"a:1:{s:5:"sizes";a:1:{s:4:"full";a:1:{s:4:"file";s:5:"b.png";}}}"#;
+    let icon = favicon_url(&Icon("http://127.0.0.1:8081/a.png", meta));
+    assert_eq!(icon, b"http://127.0.0.1:8081/b.png");
+    let mut secure = oracle_site();
+    secure.base.home = b"https://127.0.0.1:8081".to_vec();
+    secure.options.push(("site_icon", b"951"));
+    assert_eq!(
+        favicon_url(&secure),
+        b"https://127.0.0.1:8081/wp-content/uploads/2026/11/icon-32x32.png"
+    );
+}
+
 /// general-template.php:1244, 3952. Even an unset icon goes through the
 /// URL filter. The tag filter sees escaped strings without their newlines.
 #[test]

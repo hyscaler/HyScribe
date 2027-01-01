@@ -1267,6 +1267,78 @@ async fn bodies_are_read_in_one_piece() {
     assert!(whole(failed, 9).await.is_none());
 }
 
+/// A body that names `exact` bytes and sends `pieces`, last first.
+struct Named {
+    exact: u64,
+    pieces: Vec<Bytes>,
+}
+
+impl hyper::body::Body for Named {
+    type Data = Bytes;
+    type Error = std::io::Error;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<hyper::body::Frame<Bytes>, std::io::Error>>> {
+        let piece = self.pieces.pop();
+        std::task::Poll::Ready(piece.map(|piece| Ok(hyper::body::Frame::data(piece))))
+    }
+
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        hyper::body::SizeHint::with_exact(self.exact)
+    }
+}
+
+/// A length the client names that memory cannot hold is refused, not
+/// allocated.
+#[tokio::test]
+async fn a_named_length_that_cannot_be_reserved_is_refused() {
+    let huge = Named {
+        exact: u64::MAX,
+        pieces: Vec::new(),
+    };
+    let huge = axum::body::Body::new(huge);
+    assert!(crate::whole(huge, usize::MAX).await.is_none());
+}
+
+/// A body that fails while it is read is answered 413, as one past its limit.
+#[tokio::test]
+async fn a_body_that_fails_is_answered_413() {
+    use tower::ServiceExt;
+    let state = (
+        1 << 20,
+        crate::Turns::new(),
+        std::time::Duration::from_secs(9),
+    );
+    let app = axum::Router::new().fallback(|| async { "served" }).layer(
+        axum::middleware::from_fn_with_state(state, crate::body_limit),
+    );
+    let failed = [Ok(Bytes::from("a")), Err(std::io::Error::other("gone"))];
+    let body = axum::body::Body::from_stream(futures_util::stream::iter(failed));
+    let request = axum::http::Request::post("/").body(body).unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+/// A turn that is closed gives no permit, whichever of the two it is.
+#[tokio::test]
+async fn a_closed_turn_gives_an_upload_no_permit() {
+    let closed = Arc::new(tokio::sync::Semaphore::new(1));
+    closed.close();
+    let uploads = crate::Turns {
+        uploads: Arc::clone(&closed),
+        ..crate::Turns::new()
+    };
+    assert!(uploads.upload(1).await.is_none());
+    let room = crate::Turns {
+        room: closed,
+        ..crate::Turns::new()
+    };
+    assert!(room.upload(1).await.is_none());
+    assert!(crate::Turns::new().upload(1).await.is_some());
+}
+
 /// Served, an upload's body and any multipart body may pass 4 MiB, up to
 /// `UPLOAD_MAX_SIZE` and its form's allowance.
 #[tokio::test(flavor = "multi_thread")]

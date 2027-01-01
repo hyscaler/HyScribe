@@ -1283,10 +1283,11 @@ async fn whole(body: axum::body::Body, limit: usize) -> Option<axum::body::Bytes
     let mut pieces = body.into_data_stream();
     while let Some(piece) = pieces.next().await {
         let piece = piece.ok()?;
-        if piece.len() > limit - whole.len() {
+        let refused = piece.len() > limit - whole.len()
+            || make_room(&mut whole, piece.len(), limit).is_none();
+        if refused {
             return None;
         }
-        make_room(&mut whole, piece.len(), limit)?;
         whole.extend_from_slice(&piece);
     }
     Some(whole.into())

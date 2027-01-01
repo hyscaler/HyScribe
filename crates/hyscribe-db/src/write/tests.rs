@@ -611,6 +611,7 @@ async fn reads_posts_inside_an_action() {
     assert!(write.post(1).await.is_err());
     assert!(write.post_comments(1).await.is_err());
     assert!(write.object_terms(1, "category").await.is_err());
+    assert!(write.has_note_children(1).await.is_err());
 }
 
 const COMMENT: &str = "SELECT JSON_ARRAY(comment_post_ID, comment_author, \

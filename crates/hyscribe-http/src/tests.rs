@@ -458,10 +458,13 @@ async fn database_errors_show_no_details() {
         options.insert("permalink_structure".into(), b"/%postname%/".to_vec());
         options.insert("show_on_front".into(), b"page".to_vec());
         options.insert("page_for_posts".into(), b"2".to_vec());
+        // The favicon reads the site icon's attachment.
+        options.insert("site_icon".into(), b"1".to_vec());
     }
     broken.build_rewriter();
     let broken = Arc::new(broken);
     for uri in [
+        "/?favicon=1",
         "/random/",
         "/?random=1",
         "/?random=1&pagename=posts",

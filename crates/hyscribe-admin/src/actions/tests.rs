@@ -1132,6 +1132,9 @@ fn attachment_fields_that_are_no_list_are_not_ported() {
     };
     assert_eq!(sent("&attachments=x"), Some(501));
     assert_eq!(sent("&attachments[804][a]=b"), Some(501));
+    // No fields, or none of this attachment, change nothing.
+    assert_eq!(sent(""), Some(200));
+    assert_eq!(sent("&attachments[805][a]=b"), Some(200));
 }
 
 /// `wp_ajax_delete_post()`: its nonce, and a post the user may delete.

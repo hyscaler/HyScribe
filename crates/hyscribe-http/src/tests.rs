@@ -700,10 +700,12 @@ async fn an_address_past_its_share_is_closed() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let app = Router::new().route("/", axum::routing::get(|| async { "ok" }));
+    let many = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let shared = Arc::clone(&many);
     let limits = Limits {
         connections: 8,
         per_address: 1,
-        shared: Box::new(|_| false),
+        shared: Box::new(move |_| shared.load(std::sync::atomic::Ordering::SeqCst)),
     };
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let server = tokio::spawn(serve_connections(listener, app, limits, async {
@@ -722,9 +724,17 @@ async fn an_address_past_its_share_is_closed() {
     if let Ok(read) = second.read_to_end(&mut refused).await {
         assert_eq!(read, 0, "{refused:?}");
     }
+    // An address many clients share is not counted.
+    many.store(true, std::sync::atomic::Ordering::SeqCst);
+    let closing = b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    let mut third = tokio::net::TcpStream::connect(address).await.unwrap();
+    third.write_all(closing).await.unwrap();
+    let mut response = Vec::new();
+    third.read_to_end(&mut response).await.unwrap();
+    assert!(response.starts_with(b"HTTP/1.1 200 OK"));
+    many.store(false, std::sync::atomic::Ordering::SeqCst);
     drop(first);
     // Served again once the server has seen `first` close.
-    let closing = b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
     let mut served = false;
     for _ in 0..500 {
         let mut again = tokio::net::TcpStream::connect(address).await.unwrap();

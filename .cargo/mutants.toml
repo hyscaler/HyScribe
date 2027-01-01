@@ -67,5 +67,5 @@ exclude_re = [
     # hyscribe-ext items: the field check is a build-time check, its body only names fields.
     "hyscribe-ext/src/items\\.rs:.*replace every_field",
     # hyscribe-rest content-query: the query already lists only posts of the type asked for that the user may read, so the check of each post is a second guard no stored post reaches.
-    "hyscribe-rest/src/abilities/content\\.rs:\\d+:\\d+: replace && with \\|\\| in query",
+    "hyscribe-rest/src/abilities/content\\.rs:\\d+:52: replace && with \\|\\| in query",
 ]

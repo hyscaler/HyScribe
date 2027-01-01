@@ -243,7 +243,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-28: Extensions that take over an existing site's tables
 
 - An error an extension's activation returns is shown to the administrator on the Plugins screen, escaped and cut at 1,000 characters. An upgrade that fails keeps its reason for that screen and waits before the next attempt, from 5 minutes to a day, instead of running again on every request. A visitor sees neither
-- `[database] alter`, a permission of its own, lets an extension change the keys and columns of its own tables and drop them in its activation, its upgrade and an action whose checks passed ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), proposed amendment)
+- `[database] alter`, a permission of its own, lets an extension change the keys and columns of its own tables and drop them in its activation, its upgrade and an action whose checks passed ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), accepted amendment)
 - `wp_style_is()` and `wp_script_is()` answer on hs-admin's screens, `get_current_screen()` is served, and `load-{$pagenow}` fires on core's screens
 - The switch-back suite sends a visitor's cookies and headers, and a restart in it keeps the installed packages
 - Recorded from PHP: 19 `ALTER TABLE` cases on MariaDB and on MySQL (`reference/db/alter-golden.sh`), and the screens of `reference/shop-admin/golden.sh`
@@ -282,8 +282,8 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Recorded from PHP: 106 requests of `reference/shop-admin/golden.sh`
 ## 2026-12-28: Fewer database calls for extensions, and styles in WordPress's order
 
-- A statement of an extension takes one round trip on MariaDB, where it took four and two pings on a page view: its time limit goes with it, and a request holds its read connection between statements ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), proposed amendment). The limit, the read only session, the bounds on an answer and the separate accounts are as before
-- What the host reads for an extension or its page (options, posts, terms, metadata, lists and counts) is read once a request and again once a write changes it, whoever writes it ([ADR 0026](docs/adr/0026-object-cache.md), proposed amendment)
+- A statement of an extension takes one round trip on MariaDB, where it took four and two pings on a page view: its time limit goes with it, and a request holds its read connection between statements ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), accepted amendment). The limit, the read only session, the bounds on an answer and the separate accounts are as before
+- What the host reads for an extension or its page (options, posts, terms, metadata, lists and counts) is read once a request and again once a write changes it, whoever writes it ([ADR 0026](docs/adr/0026-object-cache.md), accepted amendment)
 - A category's or a page's link reads each parent once in a request. Links under a chain of 1,000 categories took a statement for each parent of each link
 - A stylesheet an extension enqueues while a block theme's template renders prints among the blocks' styles, before core's, as WordPress prints it (`render-styles` rows of `reference/plugins/content-golden.sh`)
 - Measured in a release build over the fixture databases, before and after. A statement on a page view: 140 µs and 34 µs on MariaDB 11.8, 147 µs and 30 µs on MySQL 8.4, with 4 questions and 2 pings (2 questions, 2 failed prepares and 2 pings on MySQL) before and 1 question after. The host's reads for a product list of 60: 720 statements before and 121 after, 115 ms and 16 ms on MariaDB, 97 ms and 15 ms on MySQL. The links of 1,000 categories in one chain: 500,500 statements in 46 s before and 1,000 in 0.15 s after on MariaDB, 37 s and 0.16 s on MySQL
@@ -293,7 +293,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Such a tag no longer makes the host build the theme's styles and templates at all; one that renders blocks on `init` finds what was registered before it
 ## 2026-12-28: Conditions another extension set
 
-- An extension that changes a meta argument or the order of the main query needs the grant of every meta key the query then names, those another extension set included. It could test the values of a key it may not read by setting `meta_value`, `meta_compare` or `orderby` over it ([ADR 0033](docs/adr/0033-main-query-hooks.md), proposed amendment)
+- An extension that changes a meta argument or the order of the main query needs the grant of every meta key the query then names, those another extension set included. It could test the values of a key it may not read by setting `meta_value`, `meta_compare` or `orderby` over it ([ADR 0033](docs/adr/0033-main-query-hooks.md), accepted amendment)
 - An answer to `wp_link_query_args` names only meta keys the extension may read
 - An extension whose page has the name of a file of WordPress's admin no longer hides WordPress's entry of that name without `[admin] hidden_items`
 - A clause of a main query's `tax_query` by `term_taxonomy_id` finds terms of the taxonomy it names only, as the `query` call does. WordPress takes an ID of any taxonomy, which no grant would cover
@@ -350,7 +350,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-28: Plugins on a user's capabilities and screens
 
-- `user_has_cap` fires where WordPress checks a user's capabilities, for the plugin's own capabilities: it gives and takes those and no other, runs only where one is asked for, never for a visitor, and refuses the check when it does not run to its end ([ADR 0022](docs/adr/0022-extension-host.md), proposed amendment). WordPress takes its answer for every capability
+- `user_has_cap` fires where WordPress checks a user's capabilities, for the plugin's own capabilities: it gives and takes those and no other, runs only where one is asked for, never for a visitor, and refuses the check when it does not run to its end ([ADR 0022](docs/adr/0022-extension-host.md), accepted amendment). WordPress takes its answer for every capability
 - `login_message` (sensitive), `personal_options`, `wp_meta`, `clear_auth_cookie` and `removable_query_args` fire as in WordPress 7.2
 - The name of a WordPress role is no longer a capability a plugin can own, map or give, whatever its manifest names
 - Fixed: the posts and pages lists answered 501 with a notice's argument in the address, such as `message` or one a plugin names in `removable_query_args`
@@ -400,7 +400,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-27: Admin screens under an installed theme
 
-- Appearance > Widgets opens for a classic theme installed from a package: the block widgets editor, as WordPress 7.2 shows it, reading and saving the theme's sidebars through the REST API (`wp/v2/sidebars`, `wp/v2/widgets` and `wp/v2/widget-types/<id>/encode`). It answered 501. The preview of a legacy widget in it is not ported (ADR 0023's amendment, Proposed)
+- Appearance > Widgets opens for a classic theme installed from a package: the block widgets editor, as WordPress 7.2 shows it, reading and saving the theme's sidebars through the REST API (`wp/v2/sidebars`, `wp/v2/widgets` and `wp/v2/widget-types/<id>/encode`). It answered 501 (ADR 0023's amendment, accepted)
 - Site Health's Info tab is served with an installed theme, its features, folder and parent listed
 - Fixed: a theme's Customizer callback that escapes a text or asks for an address failed with "no page is being rendered", so its controls were missing. The same holds for the other tags that read no query: formatting, the login, archive and author links, and a post named by its ID
 - Fixed: a theme's `excerpt_more` and `body_class` callbacks answer in the REST API, the feeds and embeds, where they failed: the tags of the post (`get_the_ID()`, `get_permalink()`, `get_the_title()` and their kin) read the post being rendered, and an embed's conditional tags its query. An embed's `body_class` names the installed theme
@@ -412,9 +412,9 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-28: Extensions in the cron, in titles and in personal data requests
 
 - A cron event of an extension reads the site as PHP's does, so the mail of an order cancelled by the cron goes out. It was made without the site: the site's name, links, text helpers and the user were refused, `wp_doing_cron()` was false and `is_admin()` true
-- An `UPDATE` or `DELETE` by condition on `wp_options` and the meta tables reads the rows its condition names, not the whole table (ADR 0025's amendment, proposed)
+- An `UPDATE` or `DELETE` by condition on `wp_options` and the meta tables reads the rows its condition names, not the whole table (ADR 0025's amendment, accepted)
 - `the_title` reaches extensions, with the title and the post's ID, wherever WordPress shows a title
-- Extensions add exporters and erasers of personal data (SDK 0.10), which the Export and Erase Personal Data screens call page by page beside WordPress's own. Both filters are sensitive hooks (ADR 0032's amendment, proposed). `privacy::add_policy_content` adds a section to the privacy policy guide
+- Extensions add exporters and erasers of personal data (SDK 0.10), which the Export and Erase Personal Data screens call page by page beside WordPress's own. Both filters are sensitive hooks (ADR 0032's amendment, accepted). `privacy::add_policy_content` adds a section to the privacy policy guide
 - `sanitize_title`, `remove_accents`, `sanitize_user` and `wp_privacy_anonymize_data` (SDK 0.10)
 - In `pre_get_posts` and the main query's other hooks, `wp_hash()`, the request's address and the conditional tags answer. `current_theme_supports( 'block-templates' )` answers for every theme before the head
 - Recorded from PHP: 33 requests of `reference/privacy/golden.sh extension`, 17 pages of `reference/plugins/titles-golden.sh`, one cron event, and the main query's hooks again
@@ -492,7 +492,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-27: Redirect hosts the site's owner names
 
-- `[http] redirect_dynamic` (SDK 0.10) lets the owner name hosts a plugin may send visitors to, such as the one a shop keeps its downloads on: on the Permissions screen with their password, or with `hyscribe plugin grants`. They are kept with the plugin's other decisions, apart from the hosts it sends requests to (ADR 0034's amendment, proposed)
+- `[http] redirect_dynamic` (SDK 0.10) lets the owner name hosts a plugin may send visitors to, such as the one a shop keeps its downloads on: on the Permissions screen with their password, or with `hyscribe plugin grants`. They are kept with the plugin's other decisions, apart from the hosts it sends requests to (ADR 0034's amendment, accepted)
 - `rewrite::redirect_approved` tells a plugin whether a URL's host is approved
 
 ## 2026-12-27: The range of a download and a page's referrer policy
@@ -508,7 +508,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-27: A customer's address and password changed by staff
 
-- `users::update_customer` (SDK 0.10) is `wp_update_user()` of another person's address and password, under the new permission `[users] customers`, a role at a time. The person acting must be signed in with `edit_users` and have sent a nonce of their own; the customer must hold that role and nothing else, a role that gives only `read` (ADR 0022's amendment, proposed)
+- `users::update_customer` (SDK 0.10) is `wp_update_user()` of another person's address and password, under the new permission `[users] customers`, a role at a time. The person acting must be signed in with `edit_users` and have sent a nonce of their own; the customer must hold that role and nothing else, a role that gives only `read` (ADR 0022's amendment, accepted)
 - WordPress's notices go to the address before the change, and a new password ends the customer's sessions
 - Recorded from PHP: 31 requests of `reference/shop-staff/golden.sh customers`
 
@@ -519,9 +519,9 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Recorded from PHP: 28 requests of `reference/shop-staff/golden.sh comments`
 ## 2026-12-27: Blocks rendered for each item
 
-- An extension's block can have its inner blocks rendered once for each item it lists, each with a context of its own, and the blocks of a text it holds (`blocks::compose`, SDK 0.10, the new permission `[capabilities] render_blocks`), as WooCommerce's product template, cart and checkout blocks do. The host prints a post only to a reader who may see it and bounds what a page composes (ADR 0022's amendment, Proposed)
+- An extension's block can have its inner blocks rendered once for each item it lists, each with a context of its own, and the blocks of a text it holds (`blocks::compose`, SDK 0.10, the new permission `[capabilities] render_blocks`), as WooCommerce's product template, cart and checkout blocks do. The host prints a post only to a reader who may see it and bounds what a page composes (ADR 0022's amendment, accepted)
 - `render_block_data` reaches extensions, and `get_block_wrapper_attributes()`, `safecss_filter_attr()`, `wp_get_typography_font_size_value()` and `post_password_required()` answer in a render callback
-- `pre_get_posts` takes a `tax_query` with `OR` and nested clauses, as the `query` call does (ADR 0033's amendment, Proposed)
+- `pre_get_posts` takes a `tax_query` with `OR` and nested clauses, as the `query` call does (ADR 0033's amendment, accepted)
 - Fixed: the link, button and heading colours of an extension's block with `color.link` support are printed, as for core's blocks
 - Fixed: a `render_block_context` callback that answered the ID of a draft or private post had core's blocks show it to anyone. The reader must be allowed to read the post
 - Recorded from PHP: five answers of `reference/plugins/compose-golden.sh` and six of `reference/main-query/golden.sh`
@@ -542,7 +542,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-27: The Site Editor with an installed classic theme
 
 - Fixed: Appearance > Editor answered 501 while a classic theme installed from a package was active, and the menu had no link to it. It opens as in WordPress 7.2, for patterns, styles and, where the theme supports them, template parts, and the menu has WordPress's Design or Patterns entry
-- Added to SDK 0.10: `theme::register_block_pattern_category`. `theme::register_block_pattern` is served, and a block style may carry `inline_style` or `style_handle`. The patterns show in the inserter and the patterns screen, and a style's CSS prints on the pages with its block (ADR 0023's amendment, Proposed)
+- Added to SDK 0.10: `theme::register_block_pattern_category`. `theme::register_block_pattern` is served, and a block style may carry `inline_style` or `style_handle`. The patterns show in the inserter and the patterns screen, and a style's CSS prints on the pages with its block (ADR 0023's amendment, accepted)
 - A post's pattern and template part blocks are the active package's on the site too. They rendered with the built-in theme's before
 - Recorded from PHP with six classic themes: the editor's pages, the menu, what each role is answered, 38 REST requests for three of them, and a post's page
 
@@ -552,7 +552,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-27: Long texts and rounded numbers in an extension's SQL
 
-- Fixed: on MySQL a text over 64 KB in a `UNION` or a derived table of an extension's statement was cut, and nothing said so. It comes back whole, its value bound as before (ADR 0025's amendment, Proposed). The one case left, such a text beside a `latin1` column, answers the server's error
+- Fixed: on MySQL a text over 64 KB in a `UNION` or a derived table of an extension's statement was cut, and nothing said so. It comes back whole, its value bound as before (ADR 0025's amendment, accepted). The one case left, such a text beside a `latin1` column, answers the server's error
 - Fixed: on MariaDB `ROUND(n / '3', 2)` answered `3` where WordPress answers `3.00`. A rounded number has the digits it was rounded to
 - Recorded from PHP on MariaDB and MySQL: eight statements of `reference/db/literals.list`
 
@@ -616,7 +616,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-27: Literals on MySQL, who comments, and terms in Bulk Edit
 
-- Fixed: on MySQL a quoted literal of an extension's SQL took the type of what stood beside it, so `IF(x = '', '', 12)` stored 0. The literal is bound as before and keeps its type (ADR 0025's amendment, Proposed)
+- Fixed: on MySQL a quoted literal of an extension's SQL took the type of what stood beside it, so `IF(x = '', '', 12)` stored 0. The literal is bound as before and keeps its type (ADR 0025's amendment, accepted)
 - Fixed: an extension's hooks of a comment posted with the form ran as no one, and so did those of a write of WordPress's own REST routes where the extension hooks neither `wp_loaded`, `parse_request` nor `rest_api_init`. They run as the person who sent it, with that person's capabilities and no more
 - Fixed: Bulk Edit of an extension's post type that has taxonomies of its own answered 501. The terms chosen are added to those each post has, as in WordPress, and so are the categories and tags of such a type, which were left out
 ## 2026-12-27: An upload's other fields
@@ -659,7 +659,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Theme mods are not kept from a failed read, and a query's first reads end with the request
 - A feed that failed is asked for once a page, and a page makes at most 50 outbound fetches
 - Fixed: `the_posts_pagination()` prints nothing where a theme's own `total` leaves one page, as WordPress does. It printed an empty `<nav>`
-- Fixed: an extension's post query is charged only the time its statements ran, as its other statements are. The wait for a database connection and the lookup of a query's terms counted too, so a busy site could answer 500 for a query that took a few milliseconds ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), amendment, Proposed)
+- Fixed: an extension's post query is charged only the time its statements ran, as its other statements are. The wait for a database connection and the lookup of a query's terms counted too, so a busy site could answer 500 for a query that took a few milliseconds ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), amendment, accepted)
 
 ## 2026-12-26: The hooks of the classic editor and of TinyMCE
 
@@ -673,7 +673,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-26: Post types registered again, and the filters of registrations
 
 - A post type an extension registers again keeps its features and taxonomies, as in PHP. A taxonomy registered again starts anew. An extension may register again and change features at most 256 times together
-- `register_post_type_args`, `register_{$post_type}_post_type_args`, `register_taxonomy_args` and `register_{$taxonomy}_taxonomy_args` are asked, of an extension only for the names it may register itself; core's types and those of others stay out of reach ([ADR 0022](docs/adr/0022-extension-host.md), amendment, Proposed). `rest_route_for_post_type_items` and `rest_route_for_taxonomy_items` change the links to a type's REST routes, never the routes
+- `register_post_type_args`, `register_{$post_type}_post_type_args`, `register_taxonomy_args` and `register_{$taxonomy}_taxonomy_args` are asked, of an extension only for the names it may register itself; core's types and those of others stay out of reach ([ADR 0022](docs/adr/0022-extension-host.md), amendment, accepted). `rest_route_for_post_type_items` and `rest_route_for_taxonomy_items` change the links to a type's REST routes, never the routes
 - A query by a status an extension registered finds its posts, and a post in a registered public status has the GUID PHP gives it
 - `update_post_term_count_statuses`, `update_term_count`, `edit_term_taxonomy` and `edited_term_taxonomy` run where terms are counted, `pre_untrash_post` and `wp_untrash_post_status` where the Trash restores, and `wp_insert_attachment_data` where an attachment is saved. The last two filters are sensitive hooks: a plugin on SDK 0.10 that names them as plain filters names them as sensitive instead
 - `wp_after_insert_post` fires twice where the REST API saves a template or a template part, as in PHP
@@ -699,7 +699,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-26: One click unsubscribe for a plugin's mail
 
-- Fixed: a plugin's message lost its `List-Unsubscribe` and `List-Unsubscribe-Post` headers, so mail apps showed no unsubscribe button. Both now reach the relay, from `mail::send` and from a `wp_mail` filter on a plugin's message ([ADR 0016](docs/adr/0016-mail-transport.md), amendment, Proposed)
+- Fixed: a plugin's message lost its `List-Unsubscribe` and `List-Unsubscribe-Post` headers, so mail apps showed no unsubscribe button. Both now reach the relay, from `mail::send` and from a `wp_mail` filter on a plugin's message ([ADR 0016](docs/adr/0016-mail-transport.md), amendment, accepted)
 - They are stricter than PHP's: https and mailto addresses only, at most 4, and `List-Unsubscribe=One-Click` only beside exactly one https address. Anything else is dropped and counted in the log, as every other custom header is
 - The relay must sign both headers with DKIM for one click unsubscribe to work; [the operators' guide](docs/operators/configuration.md#one-click-unsubscribe) says what to check
 
@@ -713,13 +713,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-26: Fewer database calls for extensions, and the tags a plugin's template uses
 
-- What an extension reads of options, transients, posts and metadata is read once a request, as PHP's object cache keeps it, and starts no action of its own ([ADR 0026](docs/adr/0026-object-cache.md), amendment, Proposed). Writes are seen at once
+- What an extension reads of options, transients, posts and metadata is read once a request, as PHP's object cache keeps it, and starts no action of its own ([ADR 0026](docs/adr/0026-object-cache.md), amendment, accepted). Writes are seen at once
 - An extension's own statement that writes a core table empties what the site keeps of it: before, a page could show the row as it was
 - On a test shop, a page of 16 products went from 6,357 statements to 728, and a product with variations from 3,069 to 225
 - Over TCP, a connection that had run more than 100 different statements waited about 40 ms for each new one, because the driver closed an old statement in a packet of its own. Connections keep more statements and are emptied between requests
 - A table's columns are read once a request, and inside a transaction the options, posts and metadata it did not write are not read again. A list of users inside a transaction shows what the transaction wrote
-- A statement counts in an extension's time budget with the time it ran, without the wait for a connection and the host's own round trips ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), amendment, Proposed)
-- An extension's mail in a request is queued and the visitor's answer does not wait for the relay. Past the limit of 60 messages a minute an order no longer answers 503 ([ADR 0016](docs/adr/0016-mail-transport.md), amendment, Proposed). A password reset leaves before queued notices
+- A statement counts in an extension's time budget with the time it ran, without the wait for a connection and the host's own round trips ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), amendment, accepted)
+- An extension's mail in a request is queued and the visitor's answer does not wait for the relay. Past the limit of 60 messages a minute an order no longer answers 503 ([ADR 0016](docs/adr/0016-mail-transport.md), amendment, accepted). A password reset leaves before queued notices
 - `comments::insert` and `comments::new` are served in page views and REST routes, as documented. They answered "not served" there
 - In a REST namespace with a nonce of its own, only the site's own origins get an answer with credentials, as WooCommerce answers for its Store API. Core's routes answer as WordPress does
 - A classic theme may call `post_password_required`, `get_the_password_form`, `has_block`, `wp_get_attachment_caption`, `wp_get_post_parent_id`, `wp_get_attachment_metadata`, `get_query_var( 'order' )`, `get_the_archive_title`, `get_the_archive_description`, `wptexturize`, `make_clickable`, `wp_kses`, `wp_is_json_request` and `$is_IE`. A page asked for as JSON or by Internet Explorer is never a shared copy. `add_editor_style()` takes a file named from `./`
@@ -727,11 +727,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The `{$type}_template_hierarchy` filters run, so a plugin names its own template for a search
 ## 2026-12-26: What a shop's staff, notes, lists and attributes need of the host
 
-- An extension trashes and deletes comments of its own types, for a signed in user who may edit them, under the new permission `[comments] delete` ([ADR 0034](docs/adr/0034-host-patterns-redirects-and-comment-filters.md), Proposed)
-- A shop's staff see the customers they serve without the right to list the site's users: `[users] served` names a role and a capability of the extension's own, and no administrator, editor or member of staff is ever shown ([ADR 0022](docs/adr/0022-extension-host.md), amendment, Proposed). User lists compare the meta an extension is granted
+- An extension trashes and deletes comments of its own types, for a signed in user who may edit them, under the new permission `[comments] delete` ([ADR 0034](docs/adr/0034-host-patterns-redirects-and-comment-filters.md))
+- A shop's staff see the customers they serve without the right to list the site's users: `[users] served` names a role and a capability of the extension's own, and no administrator, editor or member of staff is ever shown ([ADR 0022](docs/adr/0022-extension-host.md), amendment, accepted). User lists compare the meta an extension is granted
 - `[users] own_email` gives an extension the address of the person signed in, and `get_user_by( 'id', 0 )` answers false
-- Inside an extension's open transaction WordPress's own functions see what it wrote ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), amendment, Proposed)
-- The filters an extension prints over the list of its own post type change the list ([ADR 0033](docs/adr/0033-main-query-hooks.md), amendment, Proposed). Before, a list asked with an argument of a plugin's own answered 501
+- Inside an extension's open transaction WordPress's own functions see what it wrote ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), amendment, accepted)
+- The filters an extension prints over the list of its own post type change the list ([ADR 0033](docs/adr/0033-main-query-hooks.md), amendment, accepted). Before, a list asked with an argument of a plugin's own answered 501
 - `[taxonomies] write` takes a prefix such as `pa_*` for the taxonomies a shop makes for its attributes, never one that reaches a taxonomy of WordPress's
 - `format::wptexturize` and `format::make_clickable` are functions of the SDK
 
@@ -760,7 +760,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - Decided by the owner: when a plugin's update adds hooks it did not have, an administrator approves them again. Each added action, filter or shortcode is a permission of its own, pending from the update on; the plugin runs without it until it is approved on the Permissions screen or with `hyscribe plugin grants`. Before, an update only named them (ADR 0032, amended)
 - The hooks of the versions installed now count as approved, so updating HyScribe stops and asks nothing. A hook decided once is not asked again; one that an update drops and a later one brings back is
-- An installed theme's permissions are decided as a plugin's after its activation: on `/hs-admin/theme-permissions`, linked from the Themes screen, or with `hyscribe theme grants`. A hook that became sensitive can be approved for a theme, and a theme's update that asks for something it can do without no longer stops it (proposed in ADR 0032)
+- An installed theme's permissions are decided as a plugin's after its activation: on `/hs-admin/theme-permissions`, linked from the Themes screen, or with `hyscribe theme grants`. A hook that became sensitive can be approved for a theme, and a theme's update that asks for something it can do without no longer stops it (ADR 0032)
 - Fixed: the update of a plugin approved whole by an earlier version wrote down the hooks made sensitive since as approved; they stay undecided
 - `grants.txt` is never written larger than it is read
 - Fixed: activating a plugin whose `grants.txt` does not read opens its Permissions screen and leaves the file as it is, as for a theme; it could run with everything refused, its earlier approvals written over
@@ -825,7 +825,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-25: Extensions check uploaded files
 
-- [ADR 0034](docs/adr/0034-host-patterns-redirects-and-comment-filters.md) (proposed): `wp_handle_upload` reaches extensions as a sensitive hook that refuses a file or renames it in its folder, the host checking the new name against the file's bytes. `[uploads] contents`, a permission of its own, reads those bytes in the callback, bounded. SVG stays refused
+- [ADR 0034](docs/adr/0034-host-patterns-redirects-and-comment-filters.md): `wp_handle_upload` reaches extensions as a sensitive hook that refuses a file or renames it in its folder, the host checking the new name against the file's bytes. `[uploads] contents`, a permission of its own, reads those bytes in the callback, bounded. SVG stays refused
 
 ## 2026-12-25: Search and replace in a plugin's table
 
@@ -833,7 +833,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-25: Extensions change posts of other types
 
-- [ADR 0036](docs/adr/0036-posts-of-other-types.md) (proposed) gains two permissions of SDK 0.10, each approved by name and apart from copying: `[capabilities] change_posts` updates, trashes, restores and deletes posts of a type for the person using the extension, and `[taxonomies] assign` gives a post the terms of another extension's taxonomies. A post that person may not edit answers as one that is not there. Checked against PHP for each role
+- [ADR 0036](docs/adr/0036-posts-of-other-types.md) gains two permissions of SDK 0.10, each approved by name and apart from copying: `[capabilities] change_posts` updates, trashes, restores and deletes posts of a type for the person using the extension, and `[taxonomies] assign` gives a post the terms of another extension's taxonomies. A post that person may not edit answers as one that is not there. Checked against PHP for each role
 
 ## 2026-12-26: Page lists, avatars and archives by their arguments, and the preview flag, for classic themes
 
@@ -1084,7 +1084,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-24: Extensions that extend extensions
 
 - Checked against what the host does: hooks already cross between extensions as text, numbers and JSON, each callee under its own grants, time and memory, never entered twice (so a loop ends at its first repeat), with its faults reported under its own slug. A parent's port applies a filter named after each component (a form tag, a widget's controls and render) and an add-on's port answers it, which covers the shapes of Contact Form 7, Elementor and Divi add-ons without a new call
-- [ADR 0035](docs/adr/0035-extensions-extending-extensions.md) (Proposed) records this and the limits (no callables, discovery at request time, two add-ons answering one name). The test extension and a second small extension (`guest/addon`) show a tag and a widget in `an_add_on_extends_its_parent_through_hooks`. The SDK and its WIT are unchanged
+- [ADR 0035](docs/adr/0035-extensions-extending-extensions.md) records this and the limits (no callables, discovery at request time, two add-ons answering one name). The test extension and a second small extension (`guest/addon`) show a tag and a widget in `an_add_on_extends_its_parent_through_hooks`. The SDK and its WIT are unchanged
 
 ## 2026-12-24: Eight page differences of classic themes and extensions
 
@@ -1112,7 +1112,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-24: Posts of other types for extensions
 
-- Duplication plugins insert a copy of a post, a page or another extension's type. [ADR 0036](docs/adr/0036-posts-of-other-types.md) (proposed) names each type in `[capabilities] other_posts`, approved per type, and runs the write only for a signed in person in a request, with the checks their own screens make; reading the source follows `edit_post`. Checked against PHP's duplicate action for each role.
+- Duplication plugins insert a copy of a post, a page or another extension's type. [ADR 0036](docs/adr/0036-posts-of-other-types.md) names each type in `[capabilities] other_posts`, approved per type, and runs the write only for a signed in person in a request, with the checks their own screens make; reading the source follows `edit_post`. Checked against PHP's duplicate action for each role.
 
 ## 2026-12-25: Admin screens of an extension's post types
 
@@ -1146,13 +1146,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-24: Searches in the page cache, and BMP sizes
 
-- A visitor's search (`?s=` alone, up to 200 bytes, or `/search/<term>/`) is kept in a share of the page cache of its own, 5 percent of its size and entries, for the first page of results only and only once it was asked twice within a minute; the table of first asks is bounded at 4096 keys, and a shared CDN is never told to keep a search. Every private-page and purge rule applies as to other pages. Measured over the default install's oracle site in a release build: a search costs 3912 us rendered and 40 us from the cache (a cached page 29 us), and 3000 different searches asked twice leave 150 entries (13.5 MB of a 256 MB cache) and an empty first-ask table. ADR 0027 carries the amendment, marked Proposed
+- A visitor's search (`?s=` alone, up to 200 bytes, or `/search/<term>/`) is kept in a share of the page cache of its own, 5 percent of its size and entries, for the first page of results only and only once it was asked twice within a minute; the table of first asks is bounded at 4096 keys, and a shared CDN is never told to keep a search. Every private-page and purge rule applies as to other pages. Measured over the default install's oracle site in a release build: a search costs 3912 us rendered and 40 us from the cache (a cached page 29 us), and 3000 different searches asked twice leave 150 entries (13.5 MB of a 256 MB cache) and an empty first-ask table. ADR 0027 carries the amendment
 - BMP uploads get their sizes: a decoder and an encoder of our own in `hyscribe-image` (no new dependency, a fuzz target `image_bmp`), checked against ImageMagick's pixels and PHP's files over 20 BMPs of every form it reads (1, 4, 8, 16, 24 and 32 bit, masks, RLE4 and RLE8, top-down, OS/2). As PHP does, a version 4 or 5 file gets BMP sizes and any other JPEG sizes. AVIF and HEIC are still kept without sizes; edits of a BMP still answer 501
 
 ## 2026-12-25: Block assets and block hooks for extensions
 
 - The files an extension theme's `add_editor_style()` names, with the theme's `editor-styles` support, are the block editor's theme styles as `get_block_editor_theme_styles()` gives them, the theme's before its parent's (`reference/editor-style/golden.sh`).
-- An extension may load scripts and styles of another site over https from the hosts of `[assets] remote_hosts` (hs-admin: `remote_admin_hosts`, an item of its own), each an unchecked item the administrator approves, with the URL read as a redirect location is and an unapproved one refused at the call (ADR 0040, Proposed).
+- An extension may load scripts and styles of another site over https from the hosts of `[assets] remote_hosts` (hs-admin: `remote_admin_hosts`, an item of its own), each an unchecked item the administrator approves, with the URL read as a redirect location is and an unapproved one refused at the call (ADR 0040).
 - A block type from an extension's `block.json` registers its `file:` styles, scripts and modules under the handles PHP generates and enqueues them where the block renders, dropping them when the block prints nothing; small block styles are inlined up to 40000 bytes, smallest first. A script's `.asset.php` is code and is not read, so a file has no dependencies of its own.
 - `wp_print_styles( $handles )` prints an extension's styles where a template calls it, once each, as PHP does (`reference/inline-styles/print-golden.php`).
 - `enqueue_block_assets` runs after the block library's styles on every front end page view and `pre_render_block` runs for each block with its parent, both recorded against PHP over six block theme pages.
@@ -1166,7 +1166,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-24: Host patterns, redirect hosts and comment filters for extensions
 
-- `[http] hosts` accepts `*.` and a domain of two labels or more (one label deep, never a public suffix or a known shared hosting domain), `[http] redirect_hosts` names the hosts an extension may send a visitor to (https only, no user information, port, address or control character, each its own item the administrator approves), and `pre_comment_approved` reaches extensions as a sensitive hook, with the commenter's IP address given to it and `preprocess_comment` only under `[comments] client`. Each is an item of ADR 0032, described in ADR 0034 (Proposed). `reference/rest` and the other goldens are unchanged; the comment filter follows `wp_allow_comment()`'s end as PHP orders it.
+- `[http] hosts` accepts `*.` and a domain of two labels or more (one label deep, never a public suffix or a known shared hosting domain), `[http] redirect_hosts` names the hosts an extension may send a visitor to (https only, no user information, port, address or control character, each its own item the administrator approves), and `pre_comment_approved` reaches extensions as a sensitive hook, with the commenter's IP address given to it and `preprocess_comment` only under `[comments] client`. Each is an item of ADR 0032, described in ADR 0034. `reference/rest` and the other goldens are unchanged; the comment filter follows `wp_allow_comment()`'s end as PHP orders it.
 - SDK 0.10 is the world these keys need; earlier packages keep loading and the refusal names the versions. It adds `comments::set_status` (a signed in user who may edit that comment, with `transition_comment_status`), `uploads::sideload` (the upload path of an extension's bytes, with the sideload prefilter), `uploads::put_file` and `uploads::delete_file` (`[uploads] write`, types css, js, json, txt, csv and map, each an item, js unchecked while pending; 4 MiB a file, 256 files and 32 MiB in all; served with their own type and nosniff) and `upload_mimes` and `wp_check_filetype_and_ext` as filters that narrow an upload (one type may be added, `epub`; SVG is not). The recordings against PHP (`reference/upload-mimes`, `reference/pre-comment-approved`, the redirect maps of `reference/front-routes`) note where the host stores or lets through less than PHP does.
 
 ## 2026-12-24: Media trash, featured images and attachment references over REST

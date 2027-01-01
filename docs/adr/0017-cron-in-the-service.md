@@ -41,8 +41,8 @@ Accepted on 2026-11-16 as proposed, with the setup wizard copying both constants
 - Each event is one action (ADR 0012): reschedule, unschedule and the job commit together. A job that fails (a database error, or a row HyScribe does not port, such as an attachment in the trash) rolls back, so its event stays as it was, is logged, and is not retried by the same process until it restarts
 - Every other event is left in the `cron` option exactly as it is, never run, rescheduled or dropped, so a PHP WordPress on the database still finds it:
   - The update checks `wp_version_check`, `wp_update_plugins`, `wp_update_themes` and `wp_maybe_auto_update` call wordpress.org; they are not run, as such calls stay out until a decision is made
-  - `wp_site_health_scheduled_check`, `do_pings` (outbound HTTP, waiting for the HTTP client), `recovery_mode_clean_expired_keys` (HyScribe has no recovery mode), the upgrade batches (`wp_split_shared_term_batch`, `wp_update_comment_type_batch`), PHP's installer clean ups and `wp_update_user_counts`
-  - Plugins' hooks, and any event of a recurrence a plugin adds (`cron_schedules`), which HyScribe cannot reschedule
+  - `do_pings` (no ping is sent), `recovery_mode_clean_expired_keys` (HyScribe has no recovery mode), the upgrade batches (`wp_split_shared_term_batch`, `wp_update_comment_type_batch`), PHP's installer clean ups and `wp_update_user_counts`
+  - The hooks of PHP plugins, and any event of a recurrence they add (`cron_schedules`), which HyScribe cannot reschedule
 - HyScribe adds a hook to the list only with its job ported and matched with the write oracle
 
 ### Hooks and scheduling functions

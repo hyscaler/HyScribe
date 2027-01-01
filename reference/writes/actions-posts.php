@@ -781,7 +781,7 @@ return array(
 					'post_title'     => 'Picture',
 					'post_mime_type' => 'image/jpeg',
 				),
-				'2026/12/picture.jpg'
+				gmdate( 'Y/m' ) . '/picture.jpg'
 			);
 			update_post_meta( 1, '_thumbnail_id', $media );
 			return $id;

@@ -2990,6 +2990,13 @@ async fn a_users_posts_go_with_it_as_in_php() {
     .await;
 }
 
+/// A picture in the uploads' folder of this month, which the goldens mask.
+async fn picture(w: &mut Write<'_>, ctx: &Context) -> Result<String> {
+    let now = super::current_time(w, ctx.now).await?;
+    let (year, month) = (&now[..4], &now[5..7]);
+    Ok(format!("{year}/{month}/picture.jpg"))
+}
+
 /// A user with a picture, which is post 1's featured image.
 async fn photographer(w: &mut Write<'_>, ctx: &Context) -> Result<u64> {
     let data = crate::users::UserData {
@@ -2999,13 +3006,14 @@ async fn photographer(w: &mut Write<'_>, ctx: &Context) -> Result<u64> {
         ..crate::users::UserData::default()
     };
     let id = crate::users::wp_insert_user(w, &data).await?;
+    let file = picture(w, ctx).await?;
     let picture = PostArgs {
         author: Some(id),
         title: b"Picture".to_vec(),
         mime_type: "image/jpeg".into(),
         ..PostArgs::default()
     };
-    let media = wp_insert_attachment(w, ctx, picture, "2026/12/picture.jpg").await?;
+    let media = wp_insert_attachment(w, ctx, picture, &file).await?;
     let media = Value::Int(media.cast_signed());
     update_metadata(w, Meta::Post, 1, "_thumbnail_id", &media, &Value::Null).await?;
     Ok(id)
@@ -3022,8 +3030,8 @@ async fn a_users_media_goes_with_it_as_in_php() {
         async |conn, id| {
             act(writer, conn, &admin(), async |w, ctx| {
                 let files = crate::users::wp_delete_user(w, id, None, ctx).await?;
-                let picture = (b"2026/12/picture.jpg".to_vec(), Vec::new());
-                assert_eq!(files, Some(vec![picture]));
+                let picture = picture(w, ctx).await?.into_bytes();
+                assert_eq!(files, Some(vec![(picture, Vec::new())]));
                 Ok(())
             })
             .await

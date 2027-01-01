@@ -24,6 +24,14 @@ fn a_lock_compares_text_and_uses_the_filtered_window() {
     assert_eq!(fired, [(window.into(), Value::Int(150), vec![])]);
 }
 
+/// `get_theme_mods()` without `theme_mods_{$stylesheet}` reads the mods
+/// stored under the deprecated `mods_{$current_theme}`.
+#[test]
+fn theme_mods_fall_back_to_the_deprecated_option() {
+    let mods = Role("oldmods:administrator").theme_mods();
+    assert_eq!(mods.get_str("custom_logo"), Some(&Value::Int(5)));
+}
+
 #[test]
 fn post_states_go_through_the_filter_with_php_s_keys() {
     let site = Role("administrator");

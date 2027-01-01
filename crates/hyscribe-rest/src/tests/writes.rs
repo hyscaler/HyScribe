@@ -243,6 +243,19 @@ fn changed(options: Vec<(&'static str, &'static [u8])>, posts: Vec<Post>) -> Cha
     }
 }
 
+/// `get_theme_mods()` without `theme_mods_{$stylesheet}` reads the mods
+/// stored under the deprecated `mods_{$current_theme}`.
+#[test]
+fn theme_mods_fall_back_to_the_deprecated_option() {
+    let options: Vec<(&str, &[u8])> = vec![
+        ("current_theme", b"Old Name"),
+        ("mods_Old Name", b"a:1:{s:1:\"a\";i:1;}"),
+    ];
+    let site = changed(options, Vec::new());
+    let mods = site.theme_mods("hyscribe-none");
+    assert_eq!(mods.get_str("a"), Some(&Value::Int(1)));
+}
+
 /// A request of `user` for `target` with `body` of the content type `kind`.
 pub(super) struct Asked {
     method: &'static str,
@@ -1837,6 +1850,9 @@ fn a_menu_item_create_is_checked() {
     assert!(text.contains("rest_post_invalid_id"), "{text}");
     let text = refused(r#"{"type":"taxonomy","object_id":987654}"#);
     assert!(text.contains("rest_term_invalid_id"), "{text}");
+    // `get_term( 0 )` is an error too.
+    let text = refused(r#"{"type":"taxonomy"}"#);
+    assert!(text.contains("rest_term_invalid_id"), "{text}");
     let text = refused(r#"{"title":"x","url":"javascript:"}"#);
     assert!(text.contains("rest_invalid_param"), "{text}");
     assert!(text.contains("Invalid URL."), "{text}");
@@ -1976,6 +1992,43 @@ fn a_menu_item_update_keeps_what_it_is_not_given() {
     );
     let (plan, served) = on(&site, &missing, Outcome::Written(701));
     assert_eq!((plan, served.status), (None, 404));
+    // The first item's position is 1; classes stored as no array are
+    // `(array)` cast; a raw title that is empty keeps the stored one.
+    let mut site = changed(Vec::new(), vec![menu_item(1, b"Old", "publish", 0)]);
+    site.meta = vec![
+        (1, "_menu_item_type", b"custom"),
+        (1, "_menu_item_url", b"http://example.org/old"),
+        (1, "_menu_item_classes", b"plain"),
+    ];
+    let untitled = Asked::new(
+        "administrator",
+        "POST",
+        "/wp/v2/menu-items/1",
+        r#"{"title":{"raw":""}}"#,
+    );
+    let (plan, served) = on(&site, &untitled, Outcome::Written(1));
+    assert_eq!(served.status, 200, "{}", text_of(&served));
+    let Some(Write::MenuItem(save)) = plan.map(|plan| plan.write) else {
+        panic!("not planned");
+    };
+    let kept = (save.position, save.classes, save.title);
+    assert_eq!(kept, (1, b"plain".to_vec(), b"Old".to_vec()));
+}
+
+/// A `rest_pre_insert_nav_menu_item` callback that does not run to its end
+/// refuses the write before it is planned.
+#[test]
+fn a_menu_item_whose_pre_insert_filter_fails_is_refused() {
+    let hook = "rest_pre_insert_nav_menu_item";
+    let broken: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        hyscribe_testkit::hooks::unrun(&[hook], None);
+    let site = oracle("administrator", &[]);
+    let body = r#"{"title":"x","url":"/x"}"#;
+    let asked = Asked::new("administrator", "POST", "/wp/v2/menu-items", body);
+    let (plan, served) =
+        hyscribe_model::hooks::scoped(&broken, || on(&site, &asked, Outcome::Written(1)));
+    assert!(plan.is_none());
+    assert_eq!(served.status, 403, "{}", text_of(&served));
 }
 
 /// Who may write: not a visitor, nor one without `edit_theme_options`, nor
@@ -2967,6 +3020,22 @@ fn an_extension_may_allow_an_empty_comment() {
     assert_eq!(check_field(check, "comment_type"), string("comment"));
     assert_eq!(check_field(check, "comment_author"), Some(Value::Null));
     assert_eq!(check_field(check, "user_id"), Some(Value::Int(0)));
+    // Content the request does not give is set empty after the type.
+    let bare = r#"{"post":1}"#;
+    let ((plan, status, text), asked) = ask("POST", post, bare, Value::Bool(true));
+    assert!(plan.is_some() && status == 201, "{status} {text}");
+    let check = &asked[0].2[0];
+    let expected = [
+        "comment_post_ID",
+        "comment_parent",
+        "comment_type",
+        "comment_content",
+        "comment_author",
+        "comment_author_url",
+        "user_id",
+    ];
+    assert_eq!(check_keys(check), expected);
+    assert_eq!(check_field(check, "comment_content"), string(""));
     // Anything but `true`, or a callback that did not run, refuses it.
     for answer in [Value::Bool(false), Value::Int(1)] {
         let ((plan, status, text), asked) = ask("POST", post, create, answer);

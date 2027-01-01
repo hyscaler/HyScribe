@@ -198,9 +198,10 @@ async fn added(
         Err(err) => return Err(err),
         Ok(0) => result.notice(WHO, false, "Unable to initiate confirmation request."),
         Ok(id) if pending => {
-            if let Some(mail) = confirmation(write, ctx, id).await? {
-                site.outbox().queue(Queued::Background(KIND, mail));
-            }
+            // The request was just added, so it is there to be mailed.
+            let mail = confirmation(write, ctx, id).await?;
+            let queue = |mail| site.outbox().queue(Queued::Background(KIND, mail));
+            mail.into_iter().for_each(queue);
             result.notice(WHO, true, "Confirmation request initiated successfully.");
         }
         Ok(_) => result.notice(WHO, true, "Request added successfully."),

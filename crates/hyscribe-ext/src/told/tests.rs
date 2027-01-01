@@ -707,4 +707,16 @@ fn flood_checks_keep_the_address_slots_and_cookie_users_keep_their_grants() {
     assert_eq!(given[1], user(&grants, args[1].clone(), false));
     assert_ne!(given[1], args[1]);
     assert_eq!(given[2], args[2]);
+    // Arguments that stop before the slot are handed on as they are.
+    let short = [text("comment")];
+    let given = told(&grants, "set_comment_cookies", &short).unwrap();
+    assert_eq!(given.as_ref(), short);
+    grants.comment_client = false;
+    for (hook, short) in [
+        ("check_comment_flood", Vec::new()),
+        ("wp_is_comment_flood", vec![Value::Bool(false)]),
+    ] {
+        let given = told(&grants, hook, &short).unwrap();
+        assert_eq!(given.as_ref(), short, "{hook}");
+    }
 }

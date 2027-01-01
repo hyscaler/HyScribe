@@ -90,10 +90,18 @@ fn every_read_of_the_posts_leaves_the_requests_out() {
         "{inner}"
     );
     // An outer join without ON has nowhere to keep them out.
-    assert_eq!(
-        run("SELECT 1 FROM wp_log LEFT JOIN wp_posts USING (ID)", false),
-        Err(not_allowed("an outer join over the posts table without ON"))
-    );
+    for sql in [
+        "SELECT 1 FROM wp_log LEFT JOIN wp_posts USING (ID)",
+        "UPDATE wp_log l LEFT JOIN wp_posts p USING (ID) SET l.a = 1",
+        "DELETE l FROM wp_log l LEFT JOIN wp_posts p USING (ID)",
+        "DELETE FROM l USING wp_log l LEFT JOIN wp_posts p USING (ID)",
+    ] {
+        assert_eq!(
+            run(sql, false),
+            Err(not_allowed("an outer join over the posts table without ON")),
+            "{sql}"
+        );
+    }
 }
 
 #[test]
@@ -118,6 +126,7 @@ fn no_write_gives_a_post_the_requests_type() {
         "INSERT INTO wp_posts (post_title, post_type) SELECT * FROM wp_log",
         "INSERT INTO wp_posts (post_title, post_type) SELECT 'a', x.y.post_type FROM wp_posts",
         "INSERT INTO wp_posts (post_title, post_type) SELECT 'a', 'page' UNION SELECT 'b', 'page'",
+        "INSERT INTO wp_posts (post_title, post_type) SELECT 'a', 'user_request' AS t",
     ] {
         assert_eq!(run(sql, false), Err(made.clone()), "{sql}");
     }
@@ -143,6 +152,7 @@ fn no_write_gives_a_post_the_requests_type() {
         rows.as_str(),
         "INSERT INTO wp_posts (post_title, post_type) SELECT p.post_title, p.post_type FROM wp_posts p JOIN wp_log l ON 1",
         "INSERT INTO wp_posts (post_title, post_type) SELECT 'a', 'page'",
+        "INSERT INTO wp_posts (post_title, post_type) SELECT 'a' AS t, 'page' AS u",
         "REPLACE INTO wp_posts (post_title) VALUES ('a')",
         "REPLACE INTO wp_posts SET post_title = 'a'",
         "INSERT INTO wp_posts (post_title) VALUES ('a') ON DUPLICATE KEY UPDATE post_title = 'b'",

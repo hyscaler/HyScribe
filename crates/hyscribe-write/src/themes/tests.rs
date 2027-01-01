@@ -1347,6 +1347,42 @@ fn sidebars_map_as_php_maps_them() {
     assert_eq!(restored, expected);
 }
 
+/// A sidebar that is not a list is cleared; only a registered one with
+/// widgets also leaves the theme's earlier sidebars, and only where they are
+/// a list.
+#[test]
+fn sidebars_that_are_not_lists_are_cleared() {
+    let mut previous = Some(Value::Array(vec![
+        (key("s1"), Value::Array(listed(&["w1"]))),
+        (key("s2"), Value::Array(listed(&["w2"]))),
+    ]));
+    let lists = mapped_lists(
+        vec![
+            (key("s1"), text("w1")),
+            (key("s2"), text("")),
+            (key("gone"), text("w3")),
+            (key("orphaned_widgets_1"), text("w4")),
+        ],
+        &[key("s1"), key("s2")],
+        &mut previous,
+    );
+    let expected = vec![
+        (key("s1"), Widgets::new()),
+        (key("s2"), Widgets::new()),
+        (key("gone"), Widgets::new()),
+        (key("orphaned_widgets_1"), vec![(Key::Int(0), text("w4"))]),
+    ];
+    assert_eq!(lists, expected);
+    let kept = Value::Array(vec![(key("s2"), Value::Array(listed(&["w2"])))]);
+    assert_eq!(previous, Some(kept));
+    for mut previous in [None, Some(text("s1"))] {
+        let was = previous.clone();
+        let lists = mapped_lists(vec![(key("s1"), text("w1"))], &[key("s1")], &mut previous);
+        assert_eq!(lists, vec![(key("s1"), Widgets::new())]);
+        assert_eq!(previous, was);
+    }
+}
+
 /// Sidebars already the ones the theme registered, or none, are left as
 /// they are by `retrieve_widgets()`, the widgets they lack not gathered.
 #[tokio::test(flavor = "multi_thread")]

@@ -281,6 +281,26 @@ fn a_sub_folder_is_made_for_its_first_file_and_goes_with_its_last() {
     assert!(!dir.path().join("wc-logs/a").exists());
 }
 
+/// A sub folder that cannot be opened is neither listed nor written in.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_sub_folder_is_not_listed_or_written() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    let file = ("locked", "2027/a.log");
+    assert_eq!(uploads.kept_append(file, b"abc", false).unwrap(), 3);
+    let sub = dir.path().join("locked/2027");
+    std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o300)).unwrap();
+    let listed = uploads.kept_list("locked", Some("2027"));
+    let appended = uploads.kept_append(("locked", "2027/b.log"), b"x", false);
+    std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(listed.is_err());
+    assert!(appended.is_err());
+    assert!(!sub.join("b.log").exists());
+}
+
 /// The files of a folder and its sub folders count together, a name a sub
 /// folder may have that is a file counting as one.
 #[test]

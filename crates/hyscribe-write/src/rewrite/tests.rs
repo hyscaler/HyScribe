@@ -564,4 +564,25 @@ async fn a_flush_without_the_extensions_leaves_no_list_without_their_rules() {
         Ok(())
     });
     within(Some(dispatch), run).await.unwrap();
+    // Each failed statement of the deletion fails the flush.
+    let mut budget = 0;
+    loop {
+        let result = rolled_back(async |w, _| {
+            set(w, "permalink_structure", "/%postname%/").await;
+            flush_rewrite_rules(w).await?;
+            let active = Value::Array(vec![(Key::Int(0), Value::String(b"a/a.php".to_vec()))]);
+            update_option(w, "active_plugins", &active, None).await?;
+            w.fail_after(budget);
+            flush_rewrite_rules(w).await
+        })
+        .await;
+        match result {
+            Err(Error::Db(_)) => budget += 1,
+            done => {
+                done.unwrap();
+                break;
+            }
+        }
+    }
+    assert!(budget > 1, "{budget}");
 }

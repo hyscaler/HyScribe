@@ -279,6 +279,23 @@ fn the_pages_are_php_s() {
     assert_eq!(cases.len(), 38);
 }
 
+/// Settings a `block_editor_settings_all` answer leaves without
+/// `blockCategories` give `wp.blocks.setCategories()` an empty list, as
+/// `$editor_settings['blockCategories'] ?? array()` does.
+#[test]
+fn settings_without_categories_set_none() {
+    let site = crate::tests::Role("default:administrator");
+    let uri = "/hs-admin/site-editor";
+    let canonical = format!("{}{uri}", crate::tests::SITE);
+    let request = crate::tests::request(&canonical, uri, &crate::tests::BROWSER);
+    let answers = [("block_editor_settings_all", Value::Array(Vec::new()))];
+    let page = || site_editor_page(&site, None, &Value::Null, &request).unwrap();
+    let (page, _) = hyscribe_testkit::hooks::recorded(&answers, page);
+    assert!(page.contains("wp.blocks.setCategories( [] );"));
+    let plain = site_editor_page(&site, None, &Value::Null, &request).unwrap();
+    assert!(!plain.contains("wp.blocks.setCategories( [] );"));
+}
+
 /// The settings `site-editor.php` adds are PHP's, in its order.
 #[test]
 fn custom_settings_are_php_s() {

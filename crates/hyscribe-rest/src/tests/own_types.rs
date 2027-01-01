@@ -18,6 +18,21 @@ fn json(raw: &str) -> Value {
     json_decode(raw.as_bytes()).unwrap()
 }
 
+/// A type listed in one of core's taxonomies other than the categories and
+/// tags is not written here: its delete takes the ID alone, and no `force`.
+#[test]
+fn a_type_not_written_deletes_by_id_alone() {
+    use crate::posts::{Kind, Own, type_endpoints};
+
+    let taxonomies = vec![("post_format".to_string(), "post_format".to_string())];
+    let own = Own::of("ext_formats", &json("{}"), taxonomies).unwrap();
+    assert!(!Kind::Own(own).writes());
+    let endpoints = type_endpoints(Kind::Own(own), true);
+    let delete = endpoints.last().unwrap();
+    let names: Vec<&str> = delete.args.iter().map(|arg| arg.name).collect();
+    assert_eq!(names, ["id"]);
+}
+
 pub(super) fn post_type(name: &str, args: &str) -> Registered {
     Registered::PostType {
         name: name.into(),

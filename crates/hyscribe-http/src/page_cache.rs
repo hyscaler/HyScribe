@@ -965,9 +965,11 @@ fn vary_by_encoding(headers: &mut HeaderMap) {
         .chain(std::iter::once(b"Accept-Encoding".as_slice()))
         .collect::<Vec<_>>()
         .join(b", ".as_slice());
-    if let Ok(vary) = HeaderValue::from_bytes(&names) {
+    // Pieces of header values joined by commas are a header value.
+    let vary = HeaderValue::from_bytes(&names).into_iter();
+    vary.for_each(|vary| {
         headers.insert(header::VARY, vary);
-    }
+    });
 }
 
 /// `body` read whole when it is at most `limit` bytes, else a body that

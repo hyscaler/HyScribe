@@ -1978,10 +1978,7 @@ impl Theme {
     ) -> Result<T, String> {
         let (site, handle, apart) = self.mods_apart(stored)?;
         tokio::task::block_in_place(|| {
-            let mut reads = Reads::new(&site, handle);
-            if self.admin() {
-                reads.in_admin();
-            }
+            let reads = self.mods_reads(&site, handle);
             let answered = match self.held(&site, &reads, apart) {
                 Some(mods) => answer(&mods, &reads),
                 None => Err(Unserved),
@@ -1989,6 +1986,16 @@ impl Theme {
             reads.finish().map_err(super::failed)?;
             answered.map_err(|Unserved| UNSERVED.to_string())
         })
+    }
+
+    /// Reads of `site` for the mods, in the admin where the theme answers
+    /// for a screen of it.
+    fn mods_reads<'a>(&self, site: &'a Site, handle: Handle) -> Reads<'a> {
+        let mut reads = Reads::new(site, handle);
+        if self.admin() {
+            reads.in_admin();
+        }
+        reads
     }
 
     /// The site to read the mods with, and whether it leaves out a live

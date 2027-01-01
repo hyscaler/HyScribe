@@ -992,6 +992,25 @@ fn a_widget_without_a_form_answers_none() -> Result<(), Fault> {
     Ok(())
 }
 
+/// A form callback that answers no text prints no form: here the widget's
+/// `update()`, which answers an instance, stands in for its `form()`.
+#[test]
+fn a_form_that_answers_no_text_prints_none() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+
+    let mut loaded = load(&["ext"], Limits::default())?;
+    let extensions = Arc::get_mut(&mut loaded.extensions).unwrap();
+    let extension = Arc::get_mut(&mut extensions.list[0]).unwrap();
+    let widget = &mut extension.registered.widgets[0];
+    let (_, update) = widget.form.unwrap();
+    widget.form = Some((update, update));
+    let request = loaded.request(&TestSite::new());
+    assert_eq!(request.widget_form("ext_widget", "3", &Value::Null), None);
+    let instances = [Value::Null, Value::Null];
+    assert!(request.update_widget("ext_widget", instances).is_some());
+    Ok(())
+}
+
 #[test]
 fn missing_block_registrations_answer_none() -> Result<(), Fault> {
     use hyscribe_model::hooks::Dispatch;

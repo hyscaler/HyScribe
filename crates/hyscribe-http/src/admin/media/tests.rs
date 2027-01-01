@@ -933,6 +933,35 @@ impl hyscribe_model::hooks::Dispatch for Choose {
     }
 }
 
+/// After a site icon's crop, `WP_Site_Icon::additional_sizes()` runs after
+/// the plugins: it keeps the sizes they answer with a `crop` that is set,
+/// drops labels and the rest, and adds the icon's own sizes.
+#[test]
+fn a_site_icon_chooses_cropped_sizes_and_its_own() {
+    use hyscribe_model::hooks::{Dispatch, scoped};
+
+    let key = |name: &str| Key::String(name.into());
+    let crop = |crop: Value| Value::Array(vec![(key("crop"), crop)]);
+    let answer = Value::Array(vec![
+        (key("thumbnail"), Value::String(b"Thumbnail".to_vec())),
+        (key("mine"), crop(Value::Bool(false))),
+        (key("loose"), crop(Value::Null)),
+        (key("full"), Value::String(b"Full Size".to_vec())),
+    ]);
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Choose(answer));
+    let names = ["site_icon-270", "site_icon-32"];
+    let chosen = scoped(&dispatch, || super::chosen_sizes(&names));
+    let expected = ["mine", "site_icon-270", "site_icon-32"].map(String::from);
+    assert_eq!(chosen, Some(expected.to_vec()));
+    // A size whose name is no text leaves the sizes unchosen.
+    let answer = Value::Array(vec![(
+        Key::String(b"\xff".to_vec()),
+        crop(Value::Bool(true)),
+    )]);
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Choose(answer));
+    assert_eq!(scoped(&dispatch, || super::chosen_sizes(&names)), None);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_media_dialog_uses_the_filtered_keys_then_adds_full() {
     use hyscribe_model::hooks::{Dispatch, scoped};

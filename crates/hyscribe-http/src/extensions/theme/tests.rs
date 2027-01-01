@@ -4898,6 +4898,49 @@ async fn a_preview_s_calls_see_who_asked_for_it() {
     assert!(administrator.contains("Log out"), "{administrator}");
 }
 
+/// A tag that reads the mods fails with the page where they cannot be read:
+/// the body classes and the head of a theme with a custom background, and
+/// the header image.
+#[tokio::test(flavor = "multi_thread")]
+async fn tags_over_mods_that_cannot_be_read_fail() {
+    let (site, request) = hello_page("/").await;
+    let mut broken = Arc::try_unwrap(site).ok().unwrap();
+    let mut config = hyscribe_testkit::fixture_database();
+    config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
+    broken.db = hyscribe_db::Db::connect(&config).await.unwrap();
+    let broken = Arc::new(broken);
+    tokio::task::spawn_blocking(move || {
+        let support = ThemeCall::AddSupport("custom-background".into(), Vec::new());
+        let calls = [
+            ThemeCall::Print("body_class".into(), Vec::new()),
+            ThemeCall::Get("get_header_image".into(), Vec::new()),
+        ];
+        for call in calls {
+            let theme = Theme::default();
+            assert_eq!(theme.answer(&support), Ok(Value::Null));
+            theme.begin((&broken, &request), &hello_files(), (&untitled(), None));
+            let failed = theme.answer(&call);
+            assert!(
+                failed.is_err_and(|why| why.contains("missing_")),
+                "{call:?}"
+            );
+        }
+        let theme = Theme::default();
+        assert_eq!(theme.answer(&support), Ok(Value::Null));
+        let global = hyscribe_render::theme::classic_global_styles(
+            (Some(HELLO_THEME_JSON), None),
+            None,
+            &no_supports,
+        );
+        let page = (&untitled(), Some(Arc::new(global)));
+        theme.begin((&broken, &request), &[], page);
+        let head = theme.answer(&ThemeCall::Print("wp_head".into(), Vec::new()));
+        assert!(head.is_err());
+    })
+    .await
+    .unwrap();
+}
+
 /// A tag's database error fails the page, as a theme's fault does, and
 /// a tag that is not served says so.
 #[tokio::test(flavor = "multi_thread")]

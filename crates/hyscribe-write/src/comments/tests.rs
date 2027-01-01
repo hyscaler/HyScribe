@@ -859,6 +859,12 @@ async fn every_failed_statement_fails_the_action() {
         let id = insert_comment(write, context(), &reply).await?;
         let _ = new_comment(write, context(), submitted(), ADMIN).await?;
         let _ = allow_and_insert_comment(write, context(), reader(""), ADMIN).await?;
+        // A visitor's comment reads the last one for the flood check.
+        let visitor = NewComment {
+            content: b"A visitor's comment.".to_vec(),
+            ..submitted()
+        };
+        let _ = new_comment(write, context(), visitor, Commenter::default()).await?;
         let edit = CommentEdit {
             id,
             content: Some(b"Edited.".to_vec()),

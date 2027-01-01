@@ -81,7 +81,20 @@ pub async fn generate_user_request_key(
     ctx: &Context,
     id: u64,
 ) -> Result<String, Error> {
-    let key = hyscribe_auth::generate_password(20, false).map_err(Error::Random)?;
+    request_key(write, ctx, id, || {
+        hyscribe_auth::generate_password(20, false)
+    })
+    .await
+}
+
+/// [`generate_user_request_key`] with the key drawn by `fresh`.
+async fn request_key(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    id: u64,
+    fresh: fn() -> std::io::Result<String>,
+) -> Result<String, Error> {
+    let key = fresh().map_err(Error::Random)?;
     let pending = |args: &mut crate::posts::PostArgs| {
         args.status = "request-pending".into();
         args.password = hyscribe_auth::wp_fast_hash(key.as_bytes()).into_bytes();

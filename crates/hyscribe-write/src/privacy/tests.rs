@@ -385,6 +385,14 @@ async fn a_request_is_created_and_keyed_as_php_does() {
         keyed.password,
         hyscribe_auth::wp_fast_hash(key.as_bytes()).as_bytes()
     );
+    // A key that cannot be drawn leaves the request as it was.
+    let none = || Err(std::io::Error::other("no randomness"));
+    let failed = request_key(&mut write, &ctx, id, none).await;
+    assert!(matches!(failed, Err(Error::Random(_))));
+    assert_eq!(
+        write.post(id).await.unwrap().unwrap().password,
+        keyed.password
+    );
     completed_request(&mut write, &ctx, id).await.unwrap();
     let admin = b"admin@default-install.test";
     let owned = create_user_request(&mut write, &ctx, admin, export, false)

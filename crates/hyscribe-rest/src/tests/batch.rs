@@ -56,6 +56,9 @@ fn requests_not_ported_answer_the_batch_501() {
     let body = String::from_utf8_lossy(&refused.body).into_owned();
     assert!(body.contains("rest_cannot_manage_widgets") && body.contains("401"));
     assert_eq!(batch(default, "administrator", delete_widget).status, 501);
+    // A term's meta is not ported, so a request giving it is not answered.
+    let meta = r#"{"path":"/wp/v2/categories","body":{"name":"x","meta":{}}}"#;
+    assert_eq!(batch(default, "administrator", meta).status, 501);
     let unported = r#"{"path":"/wp/v2/posts","body":{"title":"x"}},{"path":"/wp/v2/plugins"}"#;
     // Answered before the post is planned, let alone written.
     let body = format!(r#"{{"requests":[{unported}]}}"#);

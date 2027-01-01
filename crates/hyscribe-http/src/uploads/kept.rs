@@ -124,7 +124,7 @@ impl Uploads {
         let (path, names) = match sub {
             None => (folder.to_string(), names),
             Some(sub) if names.iter().any(|name| name == sub) => {
-                let names = sub_folder(local, folder, sub)?.names()?;
+                let names = sub_folder(local, folder, sub).and_then(|sub| sub.names())?;
                 (format!("{folder}/{sub}"), names)
             }
             Some(_) => return Ok(Vec::new()),
@@ -161,8 +161,9 @@ impl Uploads {
             }
             room(files)?;
         }
-        let inner = sub_folder(local, folder, sub)?;
-        if !inner.names()?.iter().any(|kept| kept == name) {
+        let opened = sub_folder(local, folder, sub);
+        let (inner, there) = opened.and_then(|inner| inner.names().map(|names| (inner, names)))?;
+        if !there.iter().any(|kept| kept == name) {
             room(files)?;
         }
         Ok((inner, name))

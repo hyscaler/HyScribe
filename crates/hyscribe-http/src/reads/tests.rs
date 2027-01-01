@@ -105,6 +105,33 @@ async fn a_query_primes_its_posts_meta_and_terms() {
     .unwrap();
 }
 
+/// In hs-admin the mods stored under the theme's name are read as they are
+/// when the write that moves them fails, and that is no read's error.
+#[tokio::test(flavor = "multi_thread")]
+async fn old_mods_that_cannot_be_moved_are_still_read() {
+    let db = hyscribe_db::Db::connect(&fixture_config()).await.unwrap();
+    let mut site = Site::load(db, None, None).await.unwrap();
+    let options = Arc::make_mut(&mut site.options);
+    options.insert("current_theme".into(), b"Old".to_vec());
+    let stored = b"a:1:{s:1:\"a\";i:1;}".to_vec();
+    options.insert("mods_Old".into(), stored.clone());
+    let mut missing = fixture_config();
+    missing.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
+    let writer = hyscribe_db::Writer::open(&missing, hyscribe_config::Mode::Primary).await;
+    site.writer = Some(Arc::new(writer.unwrap().unwrap()));
+    let handle = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let reads = Reads::new(&site, handle);
+        let mods = reads.mods("hyscribe-none", true);
+        assert_eq!(mods.get_str("a"), Some(&Value::Int(1)));
+        assert_eq!(reads.mods("hyscribe-none", true), mods);
+        assert!(reads.finish().is_ok());
+        assert_eq!(site.options.get("mods_Old"), Some(&stored));
+    })
+    .await
+    .unwrap();
+}
+
 /// The Additional CSS post is the one the theme's mod names while it is
 /// there, none when the mod says so without asking the database, else the
 /// newest `custom_css` post named for the theme.

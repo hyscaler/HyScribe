@@ -252,27 +252,27 @@ fn query_attachments(admin: &Admin, asked: &Asked) -> Option<Response> {
 pub(super) const SIZES: [&str; 3] = ["thumbnail", "medium", "large"];
 
 /// The site icon cropper attaches its callback after the plugins at 10.
-fn icon_sizes(mut value: Value, names: &[&str]) -> Value {
-    if let Value::Array(entries) = &mut value {
-        entries.retain(|(_, label)| {
-            label
-                .get_str("crop")
-                .is_some_and(|crop| *crop != Value::Null)
-        });
-        for name in names {
-            let side = name
-                .trim_start_matches("site_icon-")
-                .parse()
-                .unwrap_or_default();
-            let size = object(vec![
-                ("width", Value::Int(side)),
-                ("height", Value::Int(side)),
-                ("crop", Value::Bool(true)),
-            ]);
-            put(entries, name, size);
-        }
+/// The filter's answers are arrays, as one of another type is not taken.
+fn icon_sizes(value: &Value, names: &[&str]) -> Value {
+    let mut entries = value.as_array().unwrap_or_default().to_vec();
+    entries.retain(|(_, label)| {
+        label
+            .get_str("crop")
+            .is_some_and(|crop| *crop != Value::Null)
+    });
+    for name in names {
+        let side = name
+            .trim_start_matches("site_icon-")
+            .parse()
+            .unwrap_or_default();
+        let size = object(vec![
+            ("width", Value::Int(side)),
+            ("height", Value::Int(side)),
+            ("crop", Value::Bool(true)),
+        ]);
+        put(&mut entries, name, size);
     }
-    value
+    Value::Array(entries)
 }
 
 /// Only the keys select metadata. PHP adds the full size separately.
@@ -289,10 +289,10 @@ fn chosen_sizes(names: &[&str]) -> Option<Vec<String>> {
     ]);
     let mut core: Vec<hooks::CoreFilter<'_>> = Vec::new();
     if names != SIZES {
-        core.push((11, Box::new(|value| icon_sizes(value, names))));
+        core.push((11, Box::new(|value| icon_sizes(&value, names))));
     }
     let (answer, ran) = hooks::checked(hook, || hooks::apply_filters_among(hook, sizes, &[], core));
-    let entries = answer.as_array()?;
+    let entries = answer.as_array().unwrap_or_default();
     if ran.is_err() || entries.len() > MAX_ADDED + 4 {
         return None;
     }

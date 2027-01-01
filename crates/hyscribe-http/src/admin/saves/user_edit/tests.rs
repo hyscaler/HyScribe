@@ -971,6 +971,15 @@ async fn only_the_current_users_pending_address_is_confirmed_or_dismissed() {
             .unwrap()
             .is_none()
     );
+    // A pending address stored as no array has no hash to match.
+    let plain = Value::String(b"plain".to_vec());
+    add_metadata(&mut write, Meta::User, 1, "_new_email", &plain, true)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    link("profile", "newuseremail=plain", bad).await;
+    let mut write = saves.writer.begin().await.unwrap();
+    assert_eq!(write.user(1).await.unwrap().unwrap().1.email, user.email);
 }
 
 /// A form that cannot be shown again writes and mails nothing: the address

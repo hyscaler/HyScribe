@@ -2713,6 +2713,11 @@ impl crate::posts::PostsSite for Role {
             ("m4both" | "m4sitelogo" | "m4ttdstates", "theme_mods_twentytwentyfive") => {
                 return Some(b"a:1:{s:11:\"custom_logo\";i:1692;}".to_vec());
             }
+            ("oldmods", "theme_mods_twentytwentyfive") => return None,
+            ("oldmods", "current_theme") => return Some(b"Old Name".to_vec()),
+            ("oldmods", "mods_Old Name") => {
+                return Some(b"a:1:{s:11:\"custom_logo\";i:5;}".to_vec());
+            }
             ("o35", "users_can_register" | "gmt_offset") => return Some(b"1".to_vec()),
             ("o35", "blog_public") => return Some(b"0".to_vec()),
             ("o35", "default_comment_status") => return Some(b"closed".to_vec()),

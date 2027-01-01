@@ -1172,12 +1172,20 @@ async fn menu_items_are_written_as_the_menus_screen_writes_them() {
     assert_eq!(menus, [870]);
     assert!(meta.contains(&("_menu_item_target".into(), "_blank".into())));
     assert!(meta.contains(&("_menu_item_url".into(), "http://example.org/".into())));
+    // A statement that fails part way leaves the item as it was.
+    let again = format!("/?rest_route=/wp/v2/menu-items/{id}&title=Again");
+    let pending = planned(&site, "POST", &again, "").await;
+    let ctx = crate::rest::writes::context(&site, &pending.plan, now());
+    let outcome = acted(&mut saves_conn().await, &pending.plan, &ctx).await;
+    assert!(matches!(outcome, Outcome::Written(written) if written == id));
+    assert_eq!(item_rows(id).await.0, "Again|publish|1|Tip|");
     // Menu items have no Trash.
     let delete = format!("/?rest_route=/wp/v2/menu-items/{id}");
     let (status, text) = as_administrator(&site, "DELETE", &delete).await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{text}");
     assert!(text.contains("rest_trash_not_supported"), "{text}");
     assert_eq!(items_left().await, 1);
+    let stale = planned(&site, "POST", &again, "").await;
     let forced = format!("{delete}&force=true");
     let (status, text) = as_administrator(&site, "DELETE", &forced).await;
     assert_eq!(status, StatusCode::OK, "{text}");
@@ -1189,6 +1197,28 @@ async fn menu_items_are_written_as_the_menus_screen_writes_them() {
     let left = "SELECT COUNT(*) FROM wp_postmeta WHERE post_id = ?";
     let left = sqlx::query_scalar::<_, i64>(left).bind(id);
     assert_eq!(left.fetch_one(&mut saves_conn().await).await.unwrap(), 0);
+    // An update planned before the item went is refused as no item's.
+    let ctx = crate::rest::writes::context(&site, &stale.plan, now());
+    let outcome = acted(&mut saves_conn().await, &stale.plan, &ctx).await;
+    let code = "update_nav_menu_item_failed";
+    assert!(matches!(outcome, Outcome::Failed(refused, _, 400) if refused == code));
+    assert_eq!(items_left().await, 0);
+}
+
+/// A comment said twice is refused as `comment_duplicate` with a 409, as
+/// the comments controller answers `wp_allow_comment()`'s error.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comment_said_twice_is_a_conflict() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    fresh().await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = saves_site(dir.path()).await;
+    let create = "/?rest_route=/wp/v2/comments&post=1&content=Said%20twice";
+    let (status, text) = as_administrator(&site, "POST", create).await;
+    assert_eq!(status, StatusCode::CREATED, "{text}");
+    let (status, text) = as_administrator(&site, "POST", create).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{text}");
+    assert!(text.contains("\"code\":\"comment_duplicate\""), "{text}");
 }
 
 /// A media delete's files go once its rows are committed, those of the

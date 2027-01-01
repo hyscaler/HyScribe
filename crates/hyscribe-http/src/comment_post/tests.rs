@@ -1443,6 +1443,43 @@ async fn submission_actions_stop_at_the_first_refusal() {
     }
 }
 
+/// With an extension on `set_comment_cookies`, the read of the commenter it
+/// is handed is in the action too: a statement that fails keeps nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_read_for_the_cookie_action_keeps_nothing() {
+    let _turn = crate::admin::saves::tests::turn().await;
+    let _writes = crate::admin::tests::COMMENT_ROWS.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = logged_in("wordpress", dir.path()).await;
+    let writer = Writer::open(&fixture_database(), Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let body = "comment_post_ID=1&author=Ann&email=ann%40example.test&comment=Hello";
+    let mut conn = connect().await;
+    let mut tx = conn.begin().await.unwrap();
+    let before = comment_count(&mut tx).await;
+    let mut budget = 0;
+    loop {
+        let hooks = Arc::new(FormHooks {
+            location: b"/done".to_vec(),
+            ..FormHooks::default()
+        });
+        let save = post((&site, &writer), &mut tx, (body, ""), Some(budget));
+        let response = hyscribe_model::hooks::within(Some(hooks.clone()), save).await;
+        if response.status() == StatusCode::FOUND {
+            let seen = hooks.seen.lock().unwrap();
+            assert!(seen.iter().any(|(name, _)| name == "set_comment_cookies"));
+            break;
+        }
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(comment_count(&mut tx).await, before, "{budget}");
+        budget += 1;
+    }
+    assert_eq!(comment_count(&mut tx).await, before + 1);
+    tx.rollback().await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn cookie_action_precedes_the_redirect_and_the_destination_is_checked_last() {
     let _turn = crate::admin::saves::tests::turn().await;

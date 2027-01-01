@@ -244,10 +244,13 @@ pub fn comment_form(body: &[u8], boundary: &[u8]) -> Option<Value> {
             while let Some((line, after)) = split(rest, b"\n") {
                 rest = after;
                 if line.is_empty() || line == b"\r" {
-                    let head = head.get(..head.len() - rest.len())?;
+                    // `rest` ends `head` and begins with the part's bytes:
+                    // both slices are in bounds.
+                    let head = head.get(..head.len() - rest.len()).unwrap_or_default();
                     let bytes = match split(rest, &separator) {
                         Some((bytes, _)) => {
-                            rest = rest.get(bytes.len() + 1..)?;
+                            // The separator's newline is then an empty line, passed over.
+                            rest = rest.get(bytes.len()..).unwrap_or_default();
                             bytes.strip_suffix(b"\r").unwrap_or(bytes)
                         }
                         None => std::mem::take(&mut rest),

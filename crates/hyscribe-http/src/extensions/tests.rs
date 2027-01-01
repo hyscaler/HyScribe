@@ -5620,6 +5620,23 @@ async fn a_route_reads_the_excerpt_of_posts_the_person_may_read() {
     asked.await.unwrap();
 }
 
+/// A read that fails is an error of the call, not a post that is not there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_route_s_excerpt_read_that_fails_is_an_error() {
+    let broken = crate::tests::missing_tables(Default::default()).await;
+    let viewer = Viewer::default();
+    viewer.set(1, Arc::new(|_: &str, _: &[Value]| false));
+    let admin = reading(viewer, None, None).await;
+    admin.2.read_from(&broken);
+    let asked = tokio::task::spawn_blocking(move || {
+        let name = "get_the_excerpt".to_string();
+        let call = hyscribe_ext::ContextCall::Get(name, vec![Value::Int(1)]);
+        let got = admin.context(&call, &|_| true);
+        assert!(got.is_err_and(|err| err != UNSERVED), "a failed read");
+    });
+    asked.await.unwrap();
+}
+
 /// Only a REST route reads an excerpt this way: with no REST user, as on a
 /// screen or a front end page that is not being rendered, it is not served
 /// even for a published post.

@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2027-01-02: v0.2.18
+
+- The largest release since v0.2.9: v0.2.17 with everything built since v0.2.9 that no release held yet. It is described in the entries below, dated 2026-12-24 to 2026-12-31, among the entries of the releases up to v0.2.17, which held single fixes only
+- HyScribe SDK 0.10. Packages built for SDK 0.1 to 0.9 still load, and v0.2.17 does not load a package built for 0.10
+- The Customizer for the active theme, the classic editor where a plugin turns the block editor off, updating and deleting plugins and themes from hs-admin, the classic image editor, `hyscribe search-replace`, user switching (off by default) and the forms of personal data requests
+- An extension's reads start no write action, so a page under a theme package asks the database for much less, and the page cache keeps more of the pages an extension took part in
+
 ## 2027-01-01: v0.2.17
 
 - A security release: v0.2.16 with the fixes below

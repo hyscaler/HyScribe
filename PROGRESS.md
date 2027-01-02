@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2027-01-01
+Last updated: 2027-01-02
 
 ## Current phase
 
@@ -194,6 +194,8 @@ Last updated: 2027-01-01
 
 **Bounds on what a request hands to an extension (2026-12-26).** A form, a query, a file or a callback's arguments larger than an extension's memory and time limits leave room for is an error it can handle, and no fault. A fault in a visitor's request ends the extension's part of it, is counted on the Plugins screen and never disables the extension (ADR 0022, proposed).
 
+**v0.2.18 (2027-01-02).** Everything built since v0.2.9 that no release held: HyScribe SDK 0.10, the Customizer for the active theme, the classic editor where a plugin turns the block editor off, plugins and themes updated and deleted from hs-admin, the classic image editor, `hyscribe search-replace`, user switching, personal data requests, and extension reads that start no write action.
+
 **v0.2.17 (2027-01-01).** A security release. A request body is held once and its parts are bounded, titles of posts a user may not read are kept from them, and the reads, connections and lookups of one request are bounded. The front end prints the Site Icon, mail leaves out an address that is none, options stored with autoload off are read, a plugin's admin page is served after its settings are saved, and Site Health opens under an installed theme.
 
 **v0.2.16 (2026-12-31).** A view of the Plugins screen leaves active the plugins no installed extension stands in for, and the Menus screen saves under an installed theme. Nothing else changed since v0.2.15.
@@ -333,7 +335,7 @@ M1 continues. Everything is at 100% line and region coverage with no surviving m
 | M3 | Read-only front end (routing, templates, content rendering) | In progress |
 | M4 | Authentication and users | In progress |
 | M5 | Write path (REST API, admin, media) | In progress (REST writes, admin actions, the editors' saves, the media library and uploads of every type PHP allows are done; so are the Trash for media and the theme and plugin actions; PDF previews and some audio and video metadata are not) |
-| M6 | Extension SDK and runtime | In progress (the runtime ships SDK 0.9 since v0.2.9, 0.8 from v0.2.4 to v0.2.8 and 0.7 in v0.2.3: the WordPress basics, post writes, save actions, content reads, own capabilities and roles, random values and the clock, granted constants and files placed in the uploads folder, admin pages, the settings API, REST routes, uploads, a plugin's own tables and SQL under grants and a database account per extension; in 0.9 the grant items of ADR 0032, approved or refused one by one on a plugin's Permissions screen or with `hyscribe plugin grants`, the runtime running the approved ones only, and calls for post types, taxonomies, comments, users, templates, widgets, the main query, headers, files, cron and images; eleven popular plugins ported in part and published in the registry) |
+| M6 | Extension SDK and runtime | In progress (the runtime ships SDK 0.10 since v0.2.18, 0.9 from v0.2.9 to v0.2.17, 0.8 from v0.2.4 to v0.2.8 and 0.7 in v0.2.3: the WordPress basics, post writes, save actions, content reads, own capabilities and roles, random values and the clock, granted constants and files placed in the uploads folder, admin pages, the settings API, REST routes, uploads, a plugin's own tables and SQL under grants and a database account per extension; in 0.9 the grant items of ADR 0032, approved or refused one by one on a plugin's Permissions screen or with `hyscribe plugin grants`, the runtime running the approved ones only, and calls for post types, taxonomies, comments, users, templates, widgets, the main query, headers, files, cron and images; eleven popular plugins ported in part and published in the registry) |
 | M7 | Theme system (block and classic ports) | In progress |
 | M8 | Agent porting pipeline | Not started |
 | M9 | Breadth (multisite, cron, XML-RPC, i18n) | In progress (cron runs in the service, ADR 0017; the rest not started) |
@@ -600,7 +602,7 @@ Done 2026-12-05: the Edit link of `core/comment-edit-link` for those who may edi
 
 Done 2026-12-02 and 2026-12-03 (ADR 0025 amendment): extensions' SQL reads and writes of the options, meta tables and users as row scoped tables limited to their grants, secrets in no scope, the scopes filtering before an extension's expressions, writes to core tables as granted; checked on the fixture over MariaDB and MySQL.
 
-Done 2026-12-02: v0.2.0 and v0.2.1 released; 2026-12-04: v0.2.2; 2026-12-05: v0.2.3; 2026-12-08: v0.2.4; 2026-12-10: v0.2.5; 2026-12-14: v0.2.6; 2026-12-17: v0.2.7; 2026-12-18: v0.2.8; 2026-12-25: v0.2.9 and v0.2.10; 2026-12-27: v0.2.11; 2026-12-29: v0.2.12 and v0.2.13; 2026-12-31: v0.2.14, v0.2.15 and v0.2.16; 2027-01-01: v0.2.17 (see Current phase).
+Done 2026-12-02: v0.2.0 and v0.2.1 released; 2026-12-04: v0.2.2; 2026-12-05: v0.2.3; 2026-12-08: v0.2.4; 2026-12-10: v0.2.5; 2026-12-14: v0.2.6; 2026-12-17: v0.2.7; 2026-12-18: v0.2.8; 2026-12-25: v0.2.9 and v0.2.10; 2026-12-27: v0.2.11; 2026-12-29: v0.2.12 and v0.2.13; 2026-12-31: v0.2.14, v0.2.15 and v0.2.16; 2027-01-01: v0.2.17; 2027-01-02: v0.2.18 (see Current phase).
 
 Done 2026-12-02: MySQL 8.4 tested as MariaDB's equal. `HYSCRIBE_DB_ENGINE=mysql` makes `db.sh` start MySQL 8.4 with the same fixtures; CI runs the whole suite over each engine in parallel. Fixed on the way: integer columns decoded by the server's own type with range checks (the posts list failed on MySQL), TLS when the server offers it (a fresh MySQL 8.4 refused the login), with `DB_SSL_MODE` and `DB_SSL_CA` to require it or check the certificate, the extension statements' kill on MySQL, the `dbDelta()` golden recorded over MySQL too. Next: PHP goldens over MySQL for the tests whose answers depend on how the engine breaks ties.
 

@@ -8,6 +8,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - HyScribe SDK 0.10. Packages built for SDK 0.1 to 0.9 still load, and v0.2.17 does not load a package built for 0.10
 - The Customizer for the active theme, the classic editor where a plugin turns the block editor off, updating and deleting plugins and themes from hs-admin, the classic image editor, `hyscribe search-replace`, user switching (off by default) and the forms of personal data requests
 - Fixed: an extension's time limits stretched where the machine wakes a sleeping thread late, as macOS and Windows do. The thread that counts a call's milliseconds counted its own sleeps of one millisecond, so a call that never ends ran about seven times its limit on a loaded Mac and about four times on Windows; on Linux it kept its limit. It now counts the time that passed (ADR 0022)
+- Fixed: where Apple silicon runs the Intel build under Rosetta, the time an extension ran was read 41.7 times too low, so one that never ends was stopped only at its wall time ceiling, ten times its budget, and never counted towards disabling it. Wall time stands in there, as on Windows
 - An extension's reads start no write action, so a page under a theme package asks the database for much less, and the page cache keeps more of the pages an extension took part in
 
 ## 2027-01-01: v0.2.17

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 # Test threads get the stack the server's threads have: hyscribe_ext::THREAD_STACK.
 [env]
 RUST_MIN_STACK = "33030144"

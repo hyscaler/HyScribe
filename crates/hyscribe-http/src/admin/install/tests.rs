@@ -2714,6 +2714,7 @@ async fn a_deletion_reads_the_active_plugins_as_the_command_does() {
 /// A deletion that cannot be made says why and leaves the plugin: an
 /// `active_plugins` that is no list, an `uninstall` that fails, a lock that
 /// cannot be taken and a table that cannot be read.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_deletion_that_cannot_be_made_says_why() {
     let _saves = SAVES.lock().await;
@@ -2772,6 +2773,7 @@ async fn a_deletion_that_cannot_be_made_says_why() {
 
 /// A theme's deletion that cannot be made says why, and the Ajax answer
 /// names what the user may not do.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_theme_deletion_that_cannot_be_made_says_why() {
     let _saves = SAVES.lock().await;

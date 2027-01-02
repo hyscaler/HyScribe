@@ -367,6 +367,7 @@ fn a_slower_writer_does_not_go_back() {
 
 /// A serial that is higher than the kept one is refused, as its state cannot
 /// be written, where the folder takes no lock file.
+#[cfg(unix)]
 #[test]
 fn a_serial_is_not_kept_where_no_lock_can_be_taken() {
     let folder = tempfile::tempdir().unwrap();

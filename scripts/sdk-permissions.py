@@ -58,6 +58,7 @@ KEYS = {
     "image_size": "`[capabilities] image_sizes`",
     "images": "`[capabilities] images`",
     "kept": "`[uploads] folders`",
+    "kept_folder": "`[uploads] folders`",
     "loads_from": "`[assets] remote_hosts` or `remote_admin_hosts` for another site's file",
     "log_out": "`[users] log_out`",
     "login_write": "`[users] login_write`",

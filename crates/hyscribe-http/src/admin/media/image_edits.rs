@@ -535,9 +535,11 @@ async fn a_file_outside_the_uploads_is_not_edited() {
         &secret,
     )
     .unwrap();
-    let link = dir.path().join("uploads").join(month()).join("link.jpg");
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&secret, &link).unwrap();
+    {
+        let link = dir.path().join("uploads").join(month()).join("link.jpg");
+        std::os::unix::fs::symlink(&secret, &link).unwrap();
+    }
     let before = listing(dir.path());
     for file in [
         "../../secret.jpg".to_string(),

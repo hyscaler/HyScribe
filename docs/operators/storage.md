@@ -20,6 +20,7 @@ All keys go in `.env` (see [configuration.md](configuration.md)). A missing or b
 | `STORAGE_REGION` | | The region, such as `us-east-1`. Required for S3, not used for Azure. R2 takes `auto` |
 | `STORAGE_ENDPOINT` | | The store's address, `https://host[:port]` and nothing after it. Empty for AWS, or for Azure `https://<account>.blob.core.windows.net` |
 | `STORAGE_PATH_STYLE` | `no`, `yes` with an endpoint | Address the bucket in the path (`host/bucket/key`), as most S3 compatible stores want, not in the host name |
+| `STORAGE_CONDITIONAL_PUT` | `yes` | Send `If-None-Match: *` with each new object on S3 so two uploads of one name never replace each other. `no` checks with `HEAD` under an in-process lock instead, for stores such as Backblaze B2 that answer 501; only one instance, and no `storage push` beside it, may write to the bucket. `STORAGE=s3` only (`STORAGE=azure` refuses `no`) |
 | `STORAGE_CREDENTIALS` | `keys` | `keys`, or `instance` for the host's role |
 | `STORAGE_ACCESS_KEY_ID` | | S3: the access key id. Azure: the storage account's name |
 | `STORAGE_SECRET_ACCESS_KEY` | | S3: the secret. Azure: the account key as the portal shows it (base64) |
@@ -40,7 +41,7 @@ All keys go in `.env` (see [configuration.md](configuration.md)). A missing or b
 ./hyscribe storage check
 ```
 
-writes a probe object twice (the second put must be refused, which shows the store honours `If-None-Match`, as uploads need so that two of one name never replace each other), reads (a range), lists and deletes it, and asks the public URL for it when there is one. It prints each step's result and never a secret. It exits 1 when a step fails.
+writes a probe object twice, reads (a range), lists and deletes it, and asks the public URL for it when there is one. With `STORAGE_CONDITIONAL_PUT=yes` (the default), the second put must be refused by the store, which shows it honours `If-None-Match`, as uploads need so that two of one name never replace each other; if the first write answers 501, the report notes that the store may not know conditional writes and points to `STORAGE_CONDITIONAL_PUT=no`. With `STORAGE_CONDITIONAL_PUT=no`, HyScribe itself looks whether the name is free before writing and the second step prints the single writer limit. It prints each step's result and never a secret. It exits 1 when a step fails.
 
 ## Moving a site
 
@@ -99,9 +100,12 @@ STORAGE_BUCKET=my-site-media
 STORAGE_REGION=us-west-004
 STORAGE_ENDPOINT=https://s3.us-west-004.backblazeb2.com
 STORAGE_PATH_STYLE=yes
+STORAGE_CONDITIONAL_PUT=no
 ```
 
-Use an application key limited to the bucket, with the region in the endpoint of the bucket's S3 API. For a public bucket use the friendly URL (`https://f004.backblazeb2.com/file/my-site-media`) or a CDN as `STORAGE_PUBLIC_URL`; the prefix goes after it.
+Backblaze B2 answers 501 `NotImplemented` to `PutObject` with `If-None-Match: *`, so set `STORAGE_CONDITIONAL_PUT=no` to let HyScribe check whether a key exists with `HEAD` under an in-process lock instead. That check guards against races within one process only, so run only one HyScribe instance writing to the bucket and do not run `hyscribe storage push` beside it.
+
+Use an application key limited to the bucket, with the region in the endpoint of the bucket's S3 API. For a public bucket use the friendly URL (`https://f004.backblazeb2.com/file/my-site-media`) or a CDN as `STORAGE_PUBLIC_URL`; the prefix goes after it. Backblaze B2 itself was not tested by us, so run `./hyscribe storage check` on your bucket before moving a site.
 
 ### DigitalOcean Spaces
 

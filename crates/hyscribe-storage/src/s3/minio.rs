@@ -197,3 +197,28 @@ fn a_wrong_secret_or_a_missing_bucket_is_refused_by_name() {
         );
     });
 }
+
+#[test]
+fn objects_round_trip_without_conditional_put() {
+    with_minio(|| {
+        let store = bucket().with_conditional_put(false);
+        let options = PutOptions {
+            content_type: "image/jpeg".into(),
+            cache_control: Some("public, max-age=31536000, immutable".into()),
+            acl: None,
+        };
+        let name = key("2027/01/plain.jpg");
+        assert_eq!(
+            store.put(&name, b"0123456789", &options, Condition::Absent),
+            Ok(Stored::Done)
+        );
+        assert_eq!(
+            store.put(&name, b"other", &options, Condition::Absent),
+            Ok(Stored::Taken)
+        );
+        let whole = store.get(&name, None, 100).unwrap().unwrap();
+        assert_eq!(whole.bytes, b"0123456789");
+        store.delete(&name).unwrap();
+        assert_eq!(store.head(&name), Ok(None));
+    });
+}

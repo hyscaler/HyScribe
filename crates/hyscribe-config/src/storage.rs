@@ -91,6 +91,10 @@ pub struct Bucket {
     /// `STORAGE_PATH_STYLE`: the bucket in the path, not the host. Default
     /// on when there is an endpoint, off for AWS.
     pub path_style: bool,
+    /// `STORAGE_CONDITIONAL_PUT`: whether S3 puts send `If-None-Match: *`.
+    /// On by default; off checks with `HEAD` under an in-process lock instead,
+    /// and is refused for Azure.
+    pub conditional_put: bool,
     /// `STORAGE_CREDENTIALS` and the keys.
     pub credentials: Credentials,
     /// `STORAGE_PUBLIC_URL`: where visitors fetch uploads from, none for
@@ -268,6 +272,17 @@ pub fn storage(values: &HashMap<String, String>) -> Result<Storage, ConfigError>
         "STORAGE_PATH_STYLE",
         endpoint.is_some() && !azure,
     )?;
+    let conditional_put = boolean(
+        get("STORAGE_CONDITIONAL_PUT"),
+        "STORAGE_CONDITIONAL_PUT",
+        true,
+    )?;
+    if azure && !conditional_put {
+        return Err(invalid(
+            "STORAGE_CONDITIONAL_PUT",
+            "must be yes: Azure always honours conditional writes",
+        ));
+    }
     let credentials = match get("STORAGE_CREDENTIALS") {
         None | Some("keys") if azure => azure_keys(&get)?,
         None | Some("keys") => s3_keys(&get)?,
@@ -328,6 +343,7 @@ pub fn storage(values: &HashMap<String, String>) -> Result<Storage, ConfigError>
         region: region.to_string(),
         endpoint: endpoint.map(String::from),
         path_style,
+        conditional_put,
         credentials,
         public_url,
         acl,

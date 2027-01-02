@@ -8,7 +8,7 @@ use hyscribe_fetch::RootCertStore;
 use super::*;
 use crate::http::Limits;
 use crate::sigv4::{Canonical, Secret, authorization};
-use crate::testing::{Fixed, Reply, Server, serve};
+use crate::testing::{Fixed, Reply, Server, serve, serve_with};
 use crate::{Prefix, xml};
 
 const SECRET: &str = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
@@ -522,4 +522,230 @@ fn what_fits_the_limits_exactly_is_read() {
     let store = bucket(&server, true);
     assert!(store.get(&key("a.jpg"), None, 3).unwrap().is_some());
     assert_eq!(store.list("p/", 2).unwrap().len(), 2);
+}
+
+fn parse_request(request: &[u8]) -> (String, String, Vec<u8>) {
+    let text = String::from_utf8_lossy(request);
+    let (head, body) = text.split_once("\r\n\r\n").unwrap();
+    let first = head.lines().next().unwrap();
+    let mut parts = first.split(' ');
+    let method = parts.next().unwrap().to_string();
+    let path = parts.next().unwrap().to_string();
+    (method, path, body.as_bytes().to_vec())
+}
+
+#[test]
+fn without_conditional_put_uses_head_and_leaves_out_the_header() {
+    let server = serve(vec![Reply::answer(200, &[], b"")], None);
+    let store = bucket(&server, true).with_conditional_put(true);
+    let options = PutOptions {
+        content_type: "image/jpeg".into(),
+        ..PutOptions::default()
+    };
+    let k = key("yes.jpg");
+    let done = store.put(&k, b"YES", &options, Condition::Absent);
+    assert_eq!(done, Ok(Stored::Done));
+    let req = seen(&server, 0);
+    assert_eq!(req.headers["if-none-match"], "*");
+    assert!(verified(&req));
+
+    let server = serve(
+        vec![
+            Reply::answer(404, &[], b""),
+            Reply::answer(200, &[], b""),
+            Reply::answer(200, &[], b""),
+        ],
+        None,
+    );
+    let store = bucket(&server, true).with_conditional_put(false);
+    let k = key("no.jpg");
+    let done = store.put(&k, b"NO", &options, Condition::Absent);
+    assert_eq!(done, Ok(Stored::Done));
+    let head = seen(&server, 0);
+    assert_eq!(head.line, "HEAD /my-bucket/uploads/no.jpg HTTP/1.1");
+    assert!(verified(&head));
+    let put = seen(&server, 1);
+    assert_eq!(put.line, "PUT /my-bucket/uploads/no.jpg HTTP/1.1");
+    assert!(!put.headers.contains_key("if-none-match"));
+    assert_eq!(put.body, "NO");
+    assert!(verified(&put));
+
+    // A replacing put sends no HEAD and no condition header.
+    let done = store.put(&k, b"NEW", &options, Condition::Replace);
+    assert_eq!(done, Ok(Stored::Done));
+    assert_eq!(server.seen().len(), 3);
+    let replace = seen(&server, 2);
+    assert_eq!(replace.line, "PUT /my-bucket/uploads/no.jpg HTTP/1.1");
+    assert!(!replace.headers.contains_key("if-none-match"));
+    assert!(verified(&replace));
+    assert!(store.locks.held().is_empty());
+}
+
+#[test]
+fn without_conditional_put_refuses_an_existing_object_and_head_errors() {
+    let options = PutOptions::default();
+    let k = key("a.jpg");
+
+    let server = serve(vec![Reply::answer(200, &[], b"")], None);
+    let store = bucket(&server, true).with_conditional_put(false);
+    let res = store.put(&k, b"x", &options, Condition::Absent);
+    assert_eq!(res, Ok(Stored::Taken));
+    assert_eq!(server.seen().len(), 1);
+    assert!(seen(&server, 0).line.starts_with("HEAD "));
+    assert!(store.locks.held().is_empty());
+
+    for status in [403_u16, 500_u16] {
+        let server = serve(vec![Reply::answer(status, &[], b"")], None);
+        let store = bucket(&server, true).with_conditional_put(false);
+        let res = store.put(&k, b"x", &options, Condition::Absent);
+        assert_eq!(res, Err(Error::Status(status, String::new())));
+        assert_eq!(server.seen().len(), 1);
+        assert!(seen(&server, 0).line.starts_with("HEAD "));
+        assert!(store.locks.held().is_empty());
+    }
+}
+
+#[test]
+fn without_conditional_put_frees_the_lock_after_an_error_or_panic() {
+    let options = PutOptions::default();
+    let k = key("a.jpg");
+    let server = serve(
+        vec![
+            Reply::answer(404, &[], b""),
+            Reply::answer(500, &[], b""),
+            Reply::answer(404, &[], b""),
+            Reply::answer(200, &[], b""),
+        ],
+        None,
+    );
+    let store = bucket(&server, true).with_conditional_put(false);
+    let err = store.put(&k, b"x", &options, Condition::Absent);
+    assert_eq!(err, Err(Error::Status(500, String::new())));
+    assert!(store.locks.held().is_empty());
+    let ok = store.put(&k, b"x", &options, Condition::Absent);
+    assert_eq!(ok, Ok(Stored::Done));
+    assert!(store.locks.held().is_empty());
+
+    struct Panics;
+    impl Provider for Panics {
+        fn credentials(&self) -> Result<Credentials, Error> {
+            panic!("boom");
+        }
+    }
+    let server = serve(
+        vec![Reply::answer(404, &[], b""), Reply::answer(200, &[], b"")],
+        None,
+    );
+    let mut store = bucket(&server, true).with_conditional_put(false);
+    store.credentials = Arc::new(Panics);
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = store.put(&k, b"x", &options, Condition::Absent);
+    }));
+    assert!(caught.is_err());
+    assert!(store.locks.held().is_empty());
+    store.credentials = Arc::new(credentials());
+    let ok = store.put(&k, b"x", &options, Condition::Absent);
+    assert_eq!(ok, Ok(Stored::Done));
+    assert!(store.locks.held().is_empty());
+}
+
+#[test]
+fn two_threads_putting_one_key_without_conditional_put_keep_the_first() {
+    let objects: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::new(Mutex::new(HashMap::new()));
+    let stored = Arc::clone(&objects);
+    let (put_started, wait_put) = std::sync::mpsc::channel();
+    let put_started = Mutex::new(Some(put_started));
+    let server = serve_with(move |raw| {
+        let (method, path, body) = parse_request(raw);
+        match method.as_str() {
+            "HEAD" => match stored.lock().unwrap().get(&path) {
+                Some(bytes) => {
+                    let len = bytes.len();
+                    let res = format!("HTTP/1.1 200 OK\r\nContent-Length: {len}\r\n\r\n");
+                    res.into_bytes()
+                }
+                None => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec(),
+            },
+            "PUT" => {
+                if let Some(tx) = put_started.lock().unwrap().take() {
+                    let _ = tx.send(());
+                    // Let the second thread reach the key lock while the first
+                    // put is still in flight on the server.
+                    std::thread::sleep(Duration::from_millis(80));
+                }
+                stored.lock().unwrap().insert(path, body);
+                b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec()
+            }
+            _ => b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n".to_vec(),
+        }
+    });
+    let store = Arc::new(bucket(&server, true).with_conditional_put(false));
+    let options = PutOptions::default();
+    let s1 = Arc::clone(&store);
+    let o1 = options.clone();
+    let first = std::thread::spawn(move || {
+        let k = key("same.jpg");
+        s1.put(&k, b"first", &o1, Condition::Absent)
+    });
+    wait_put.recv_timeout(Duration::from_secs(5)).unwrap();
+    let k = key("same.jpg");
+    let second = store.put(&k, b"second", &options, Condition::Absent);
+    let first = first.join().unwrap();
+    assert_eq!(first, Ok(Stored::Done));
+    assert_eq!(second, Ok(Stored::Taken));
+    let kept = objects.lock().unwrap();
+    let bytes = kept.get("/my-bucket/uploads/same.jpg").map(Vec::as_slice);
+    assert_eq!(bytes, Some(&b"first"[..]));
+    let methods: Vec<String> = server
+        .seen()
+        .iter()
+        .map(|req| req.split_once(' ').unwrap().0.to_string())
+        .collect();
+    assert_eq!(methods, ["HEAD", "PUT", "HEAD"]);
+    assert!(store.locks.held().is_empty());
+}
+
+#[test]
+fn different_keys_do_not_wait_for_each_other_without_conditional_put() {
+    let (a_in_put, wait_a) = std::sync::mpsc::channel();
+    let (release_a, wait_release) = std::sync::mpsc::channel();
+    let a_in_put = Mutex::new(Some(a_in_put));
+    let wait_release = Mutex::new(wait_release);
+    let server = serve_with(move |raw| {
+        let (method, path, _) = parse_request(raw);
+        match method.as_str() {
+            "HEAD" => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec(),
+            "PUT" => {
+                if path.ends_with("/a.jpg") {
+                    if let Some(tx) = a_in_put.lock().unwrap().take() {
+                        let _ = tx.send(());
+                    }
+                    let waited = wait_release
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(5));
+                    if waited.is_err() {
+                        return b"HTTP/1.1 500 X\r\nContent-Length: 0\r\n\r\n".to_vec();
+                    }
+                }
+                b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec()
+            }
+            _ => b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n".to_vec(),
+        }
+    });
+    let store = Arc::new(bucket(&server, true).with_conditional_put(false));
+    let options = PutOptions::default();
+    let s1 = Arc::clone(&store);
+    let o1 = options.clone();
+    let first = std::thread::spawn(move || {
+        let k = key("a.jpg");
+        s1.put(&k, b"one", &o1, Condition::Absent)
+    });
+    wait_a.recv_timeout(Duration::from_secs(5)).unwrap();
+    let k = key("b.jpg");
+    let second = store.put(&k, b"two", &options, Condition::Absent);
+    assert_eq!(second, Ok(Stored::Done));
+    let _ = release_a.send(());
+    assert_eq!(first.join().unwrap(), Ok(Stored::Done));
+    assert!(store.locks.held().is_empty());
 }

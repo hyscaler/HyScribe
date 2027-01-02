@@ -127,6 +127,7 @@ Where uploads are kept ([storage.md](storage.md)). The defaults keep them in the
 | `STORAGE_REGION` | not set | The region. Required with `s3`, not used with `azure` |
 | `STORAGE_ENDPOINT` | not set | The store's address. Empty for AWS and Azure |
 | `STORAGE_PATH_STYLE` | `no` | Address the bucket in the path. Turned on by `STORAGE_ENDPOINT` unless set, except with `STORAGE=azure` |
+| `STORAGE_CONDITIONAL_PUT` | `yes` | Send `If-None-Match: *` with each new object on S3. `no` checks with `HEAD` under an in-process lock instead, for stores such as Backblaze B2 that answer 501; only one instance, and no `storage push` beside it, may write to the bucket. Refused with `STORAGE=azure` |
 | `STORAGE_CREDENTIALS` | `keys` | `keys`, or `instance` for the host's role |
 | `STORAGE_ACCESS_KEY_ID` | not set | The access key id, for Azure the storage account's name |
 | `STORAGE_SECRET_ACCESS_KEY` | not set | The secret, for Azure the account key |

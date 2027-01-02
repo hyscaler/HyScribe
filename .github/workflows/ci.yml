@@ -713,7 +713,7 @@ jobs:
           # Natively for Apple Silicon, then the Intel build under Rosetta.
           arch -x86_64 /usr/bin/true || { echo "Rosetta is not installed on this runner" >&2; exit 1; }
           for target in aarch64-apple-darwin x86_64-apple-darwin; do
-            cargo test --locked --target "$target" \
+            cargo test --locked --target "$target" --no-fail-fast \
               -p hyscribe-assets -p hyscribe-auth -p hyscribe-config -p hyscribe-ext \
               -p hyscribe-fetch -p hyscribe-html -p hyscribe-image -p hyscribe-kses \
               -p hyscribe-mail -p hyscribe-model -p hyscribe-phpser -p hyscribe-registry \

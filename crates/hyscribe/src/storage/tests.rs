@@ -499,3 +499,160 @@ fn the_page_cache_is_emptied_when_the_uploads_address_moves() {
         "https://cdn.example.com"
     );
 }
+
+/// One request answered by [`b2_server`]: refuses `If-None-Match` with 501
+/// NotImplemented, and serves HEAD, PUT, GET and DELETE from `objects`.
+fn b2_reply(objects: &std::sync::Mutex<HashMap<String, Vec<u8>>>, raw: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(raw);
+    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+        return Vec::new();
+    };
+    let first = head.lines().next().unwrap_or_default();
+    let mut parts = first.split(' ');
+    let method = parts.next().unwrap_or_default();
+    let target = parts.next().unwrap_or_default();
+    let has_cond = head
+        .lines()
+        .any(|line| line.to_ascii_lowercase().starts_with("if-none-match:"));
+    let key = target.strip_prefix("/b2-bucket/").unwrap_or(target);
+    match method {
+        "PUT" if has_cond => {
+            let xml = "<Error><Code>NotImplemented</Code></Error>";
+            let len = xml.len();
+            let res = format!("HTTP/1.1 501 X\r\nContent-Length: {len}\r\n\r\n{xml}");
+            res.into_bytes()
+        }
+        "PUT" => {
+            let mut held = objects.lock().unwrap();
+            held.insert(key.to_string(), body.as_bytes().to_vec());
+            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec()
+        }
+        "HEAD" => match objects.lock().unwrap().get(key) {
+            Some(bytes) => {
+                let len = bytes.len();
+                let res = format!("HTTP/1.1 200 OK\r\nContent-Length: {len}\r\n\r\n");
+                res.into_bytes()
+            }
+            None => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec(),
+        },
+        "GET" if target.contains('?') => {
+            let held = objects.lock().unwrap();
+            let mut xml = String::from("<ListBucketResult>");
+            for (name, bytes) in held.iter() {
+                let size = bytes.len();
+                let item = format!("<Contents><Key>{name}</Key><Size>{size}</Size></Contents>");
+                xml.push_str(&item);
+            }
+            xml.push_str("<IsTruncated>false</IsTruncated></ListBucketResult>");
+            let len = xml.len();
+            let res = format!("HTTP/1.1 200 OK\r\nContent-Length: {len}\r\n\r\n{xml}");
+            res.into_bytes()
+        }
+        "GET" => match objects.lock().unwrap().get(key) {
+            Some(bytes) => {
+                let part = bytes.get(..8).unwrap_or(bytes);
+                let total = bytes.len();
+                let len = part.len();
+                let res = format!(
+                    "HTTP/1.1 206 Partial Content\r\n\
+                     Content-Range: bytes 0-7/{total}\r\n\
+                     Content-Length: {len}\r\n\r\n"
+                );
+                let mut out = res.into_bytes();
+                out.extend_from_slice(part);
+                out
+            }
+            None => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec(),
+        },
+        "DELETE" => {
+            objects.lock().unwrap().remove(key);
+            b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n".to_vec()
+        }
+        _ => b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n".to_vec(),
+    }
+}
+
+/// A minimal HTTP bucket that refuses `If-None-Match` with 501 NotImplemented,
+/// as Backblaze B2 does, and serves HEAD, PUT, GET and DELETE.
+fn b2_server() -> std::net::SocketAddr {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::Mutex;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let objects: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::new(Mutex::new(HashMap::new()));
+    std::thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            let objects = Arc::clone(&objects);
+            std::thread::spawn(move || {
+                let mut raw = Vec::new();
+                let mut buf = [0_u8; 4096];
+                let mut done = false;
+                while !done {
+                    let read = stream.read(&mut buf).unwrap_or(0);
+                    raw.extend_from_slice(&buf[..read]);
+                    let lower = String::from_utf8_lossy(&raw).to_ascii_lowercase();
+                    let len = lower
+                        .lines()
+                        .find_map(|line| line.strip_prefix("content-length:"))
+                        .and_then(|v| v.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    let whole = lower
+                        .find("\r\n\r\n")
+                        .is_some_and(|end| raw.len() >= end + 4 + len);
+                    done = whole || read == 0;
+                }
+                if raw.is_empty() {
+                    return;
+                }
+                let reply = b2_reply(&objects, &raw);
+                let _ = stream.write_all(&reply);
+                let _ = stream.flush();
+            });
+        }
+    });
+    address
+}
+
+#[test]
+fn a_501_store_guides_to_storage_conditional_put_and_passes_with_no() {
+    let endpoint = format!("http://{}", b2_server());
+    let base = [
+        ("STORAGE_BUCKET", "b2-bucket"),
+        ("STORAGE_ENDPOINT", endpoint.as_str()),
+        ("STORAGE_ALLOW_PRIVATE_ENDPOINT", "yes"),
+    ];
+    let yes = check(&offline(&base), 10).unwrap();
+    let text = &yes.text;
+    assert_eq!(yes.code, 1, "{text}");
+    assert!(text.contains("status 501, NotImplemented; "), "{text}");
+    assert!(text.contains("STORAGE_CONDITIONAL_PUT=no"), "{text}");
+    assert!(text.contains("docs/operators/storage.md"), "{text}");
+
+    let mut no_pairs = base.to_vec();
+    no_pairs.push(("STORAGE_CONDITIONAL_PUT", "no"));
+    let no = check(&offline(&no_pairs), 11).unwrap();
+    let text = &no.text;
+    assert_eq!(no.code, 0, "{text}");
+    let expected = "conditional write: ok (HyScribe itself looks whether the name is free; \
+        only one instance, and no storage push beside it, may write to the bucket)\n";
+    assert!(text.contains(expected), "{text}");
+    assert!(text.ends_with("The store works.\n"), "{text}");
+}
+
+#[test]
+fn a_working_bucket_passes_without_conditional_put() {
+    with_minio(|| {
+        let _ = bucket("check-plain");
+        let plain = config(&[
+            ("STORAGE_BUCKET", "check-plain"),
+            ("STORAGE_CONDITIONAL_PUT", "no"),
+        ]);
+        let reply = check(&plain, 12).unwrap();
+        let text = &reply.text;
+        assert_eq!(reply.code, 0, "{text}");
+        assert!(text.contains("HyScribe itself looks whether"), "{text}");
+        assert!(text.ends_with("The store works.\n"), "{text}");
+    });
+}

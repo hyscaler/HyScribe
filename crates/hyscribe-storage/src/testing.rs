@@ -134,6 +134,32 @@ pub(crate) fn serve(replies: Vec<Reply>, tls: Option<Arc<rustls::ServerConfig>>)
     Server { address, requests }
 }
 
+/// A server answering each request with the bytes `answer` returns, recording
+/// every request.
+pub(crate) fn serve_with(answer: impl Fn(&[u8]) -> Vec<u8> + Send + Sync + 'static) -> Server {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&requests);
+    let answer = Arc::new(answer);
+    std::thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            let (kept, answer) = (Arc::clone(&kept), Arc::clone(&answer));
+            std::thread::spawn(move || {
+                let request = read_request(&mut stream);
+                if request.is_empty() {
+                    return;
+                }
+                kept.lock().unwrap().push(request.clone());
+                let reply = answer(&request);
+                let _ = stream.write_all(&reply);
+                let _ = stream.flush();
+            });
+        }
+    });
+    Server { address, requests }
+}
+
 fn handle(
     stream: TcpStream,
     tls: Option<Arc<rustls::ServerConfig>>,

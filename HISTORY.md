@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2027-01-02: Searches and stores without conditional writes
+
+- A list that is a search reads its matching posts once: one statement gives the IDs in order (up to 10,000 matches), the page's posts are then read by ID, and the count comes from the same answer. Before, the page and the count each scanned every post. More matches than that are read as before
+- `STORAGE_CONDITIONAL_PUT=no` keeps uploads in S3 stores that refuse `If-None-Match: *`, such as Backblaze B2: HyScribe asks whether the name is free and lets only one put of a name run at a time, which holds for one writing instance ([ADR 0029](docs/adr/0029-object-storage-for-uploads.md), amendment of 2027-01-02)
+
 ## 2027-01-02: v0.2.18
 
 - The largest release since v0.2.9: v0.2.17 with everything built since v0.2.9 that no release held yet. It is described in the entries below, dated 2026-12-24 to 2026-12-31, among the entries of the releases up to v0.2.17, which held single fixes only
@@ -41,7 +46,6 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-31: A menu under the mark
 
-- Post searches that list and count together now scan the matching posts once by ID (up to 10,000 matches) and read the page's rows by ID, instead of scanning twice
 - The page cache keeps a page whose extension read only `$_POST`, `$_FILES` or `$_SERVER['REQUEST_URI']`, which no two requests for that page differ in. Before, a form plugin that looks for a posted form on every page kept every page out of the cache
 - Extensions hear `pre_update_option_{$option}` and `pre_update_option` at every option save, after `sanitize_option()`, for options their grants let them read (never a secret one); an answer is stored only where they may write the option, and a filter that fails keeps the value the save had
 - An extension's own post type takes the status `private` in `posts::insert` and `posts::update`, its password emptied as `wp_insert_post()` empties it; visitors and users without the type's `read_private_posts` never see such a post

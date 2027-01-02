@@ -5622,6 +5622,10 @@ fn the_terms_of_a_copy_are_bounded() {
 /// The host's work on shortcodes is the call's time, and no more content is
 /// read than may be made.
 #[test]
+#[cfg_attr(
+    all(target_os = "macos", target_arch = "x86_64"),
+    ignore = "Rosetta's thread clock reads too low for a timeout (ADR 0022)"
+)]
 fn shortcodes_are_bounded_and_timed() {
     let ms = Duration::from_millis;
     let budget = |ran| crate::limits::bounded(ms(ran));
@@ -5634,9 +5638,7 @@ fn shortcodes_are_bounded_and_timed() {
     assert_eq!(expand(store.data_mut(), "busy"), Some(Ok(done)));
     let used = store.data().meter.used();
     assert!(used.wall >= ms(20) && used.ran < ms(400), "{used:?}");
-    // Rosetta's thread clock reads too low (ADR 0022).
-    let rosetta = cfg!(all(target_os = "macos", target_arch = "x86_64"));
-    assert!(rosetta || used.ran > ms(2), "{used:?}");
+    assert!(used.ran > ms(2), "{used:?}");
     let most = "a".repeat(MAX_EXPANDED);
     let made = expand(store.data_mut(), &most);
     assert!(matches!(made, Some(Err(SdkError::Failed(why))) if why.contains("over 8 MiB")));

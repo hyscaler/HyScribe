@@ -54,6 +54,7 @@ fn a_bucket_with_its_defaults() {
     assert_eq!(bucket.prefix.as_str(), "uploads");
     assert_eq!(bucket.region, "eu-west-2");
     assert_eq!((bucket.endpoint, bucket.path_style), (None, false));
+    assert!(bucket.conditional_put);
     assert_eq!((bucket.public_url, bucket.acl), (None, None));
     assert_eq!(bucket.cache_control, DEFAULT_CACHE_CONTROL);
     assert!(!bucket.allow_private_endpoint);
@@ -103,6 +104,10 @@ fn every_key_is_read() {
     ]);
     assert!(!hosted.unwrap().path_style);
     assert!(s3(&[("STORAGE_PATH_STYLE", "yes")]).unwrap().path_style);
+    let plain = s3(&[("STORAGE_CONDITIONAL_PUT", "no")]).unwrap();
+    assert!(!plain.conditional_put);
+    let checked = s3(&[("STORAGE_CONDITIONAL_PUT", "yes")]).unwrap();
+    assert!(checked.conditional_put);
     assert_eq!(s3(&[("STORAGE_ACL", "none")]).unwrap().acl, None);
 }
 
@@ -205,6 +210,10 @@ fn bad_values_stop_the_start_and_never_show_the_value() {
         (
             ("STORAGE_PATH_STYLE", "maybe"),
             "STORAGE_PATH_STYLE is invalid: must be true or false",
+        ),
+        (
+            ("STORAGE_CONDITIONAL_PUT", "maybe"),
+            "STORAGE_CONDITIONAL_PUT is invalid: must be true or false",
         ),
         (
             ("STORAGE_ACCESS_KEY_ID", "has space"),
@@ -320,6 +329,9 @@ fn an_azure_container_with_its_defaults() {
     );
     assert_eq!(container.endpoint, None);
     assert!(!container.path_style);
+    assert!(container.conditional_put);
+    let kept = azure(&[("STORAGE_CONDITIONAL_PUT", "yes")]).unwrap();
+    assert!(kept.conditional_put);
     assert_eq!(
         container.credentials,
         Credentials::Keys {
@@ -389,6 +401,10 @@ fn azure_keys_that_cannot_be_used_are_named() {
         (
             ("STORAGE_ACL", "public-read"),
             "STORAGE_ACL is invalid: must be none: Azure has no ACL for a blob",
+        ),
+        (
+            ("STORAGE_CONDITIONAL_PUT", "no"),
+            "STORAGE_CONDITIONAL_PUT is invalid: must be yes: Azure always honours conditional writes",
         ),
     ] {
         assert_eq!(azure(&[more]).unwrap_err().to_string(), message, "{more:?}");

@@ -5,7 +5,8 @@
 //! Storage's interoperability API), path-style or virtual-hosted, every
 //! request signed with Signature Version 4.
 
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::UNIX_EPOCH;
 
 use crate::http::{Endpoint, EndpointError, Request, Response, Transport};
@@ -37,12 +38,55 @@ impl Provider for Credentials {
 /// The time requests are signed at, in seconds since the epoch.
 type Clock = Box<dyn Fn() -> i64 + Send + Sync>;
 
+/// Keys with a `Condition::Absent` put under way while
+/// `STORAGE_CONDITIONAL_PUT=no`. Only active puts stay in the set, freed on drop.
+#[derive(Default)]
+struct KeyLocks {
+    held: Mutex<HashSet<String>>,
+    freed: Condvar,
+}
+
+/// Removes its key from [`KeyLocks`] when dropped, on return, error or panic.
+struct KeyGuard<'a> {
+    locks: &'a KeyLocks,
+    key: String,
+}
+
+impl KeyLocks {
+    fn held(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits until no other put holds `key`, then holds it until the guard drops.
+    fn lock(&self, key: &str) -> KeyGuard<'_> {
+        let mut held = self.held();
+        while held.contains(key) {
+            let woken = self.freed.wait(held);
+            held = woken.unwrap_or_else(PoisonError::into_inner);
+        }
+        held.insert(key.to_string());
+        KeyGuard {
+            locks: self,
+            key: key.to_string(),
+        }
+    }
+}
+
+impl Drop for KeyGuard<'_> {
+    fn drop(&mut self) {
+        self.locks.held().remove(&self.key);
+        self.locks.freed.notify_all();
+    }
+}
+
 /// A bucket.
 pub struct S3 {
     transport: Transport,
     bucket: String,
     region: String,
     path_style: bool,
+    conditional_put: bool,
+    locks: KeyLocks,
     credentials: Arc<dyn Provider>,
     clock: Clock,
 }
@@ -106,9 +150,19 @@ impl S3 {
             bucket,
             region,
             path_style,
+            conditional_put: true,
+            locks: KeyLocks::default(),
             credentials,
             clock,
         }
+    }
+
+    /// Sets whether `Condition::Absent` sends `If-None-Match: *` (the default)
+    /// or checks with `HEAD` under an in-process per-key lock instead.
+    #[must_use]
+    pub fn with_conditional_put(mut self, conditional: bool) -> S3 {
+        self.conditional_put = conditional;
+        self
     }
 
     /// The bucket signed with the time `clock` gives.
@@ -244,14 +298,21 @@ impl Objects for S3 {
         options: &PutOptions,
         condition: Condition,
     ) -> Result<Stored, Error> {
+        let _guard = if condition == Condition::Absent && !self.conditional_put {
+            let guard = self.locks.lock(key.as_str());
+            if self.head(key)?.is_some() {
+                return Ok(Stored::Taken);
+            }
+            Some(guard)
+        } else {
+            None
+        };
+        let conditional = condition == Condition::Absent && self.conditional_put;
         let mut extra: Vec<(&str, &str)> = vec![("content-type", &options.content_type)];
         let optional = [
             ("cache-control", options.cache_control.as_deref()),
             ("x-amz-acl", options.acl.as_deref()),
-            (
-                "if-none-match",
-                (condition == Condition::Absent).then_some("*"),
-            ),
+            ("if-none-match", conditional.then_some("*")),
         ];
         extra.extend(
             optional

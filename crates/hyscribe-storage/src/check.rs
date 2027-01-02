@@ -11,6 +11,18 @@ use crate::{Condition, Error, Key, Objects, Prefix, PutOptions, Stored};
 /// The probe's bytes.
 const PROBE: &[u8] = b"HyScribe storage check\n";
 
+/// What a 501 on the first write suggests while conditional puts are on.
+const NOT_IMPLEMENTED: &str = "the store may not know conditional writes (If-None-Match: *). \
+    With STORAGE=s3, try STORAGE_CONDITIONAL_PUT=no (see docs/operators/storage.md)";
+
+/// What the second step reports when `STORAGE_CONDITIONAL_PUT=no`.
+const SINGLE_WRITER: &str = "HyScribe itself looks whether the name is free; only one instance, \
+    and no storage push beside it, may write to the bucket";
+
+/// What the second step reports when the store ignores `If-None-Match`.
+const IGNORED_CONDITION: &str = "the store overwrote an existing object: it ignores \
+    If-None-Match, which uploads need to never replace a file";
+
 /// How a step went: what it found, or why it failed.
 pub type Step = (&'static str, Result<String, String>);
 
@@ -81,12 +93,16 @@ fn step<T>(
 pub type Fetch<'a> = dyn Fn(&str) -> Result<Vec<u8>, Error> + 'a;
 
 /// The check of `objects` under `prefix`, the probe named after `stamp`.
-/// `public` fetches the probe's path below the public URL, when there is
-/// one, and gives the bytes served.
+/// `conditional_put` is `STORAGE_CONDITIONAL_PUT`: with `true`, a 501 on the
+/// first write names `STORAGE_CONDITIONAL_PUT=no` and the guide; with `false`,
+/// the second step notes that HyScribe checks the name itself and that only
+/// one writer may use the bucket. `public` fetches the probe's path below the
+/// public URL, when there is one, and gives the bytes served.
 pub fn run(
     objects: &dyn Objects,
     prefix: &Prefix,
     stamp: u64,
+    conditional_put: bool,
     public: Option<&Fetch<'_>>,
 ) -> Report {
     let name = probe_name(stamp);
@@ -97,22 +113,33 @@ pub fn run(
     };
     let mut steps = Vec::new();
     let put = objects.put(&key, PROBE, &options, Condition::Absent);
-    let stored = step("write", put, |stored| match stored {
-        Stored::Done => Ok(format!("{} bytes", PROBE.len())),
-        Stored::Taken => Err("the probe's name was taken".into()),
-    });
+    let stored = match (put, conditional_put) {
+        (Err(error @ Error::Status(501, _)), true) => {
+            let reason = format!("{}; {NOT_IMPLEMENTED}", why(&error));
+            ("write", Err(reason))
+        }
+        (put, _) => step("write", put, |stored| match stored {
+            Stored::Done => Ok(format!("{} bytes", PROBE.len())),
+            Stored::Taken => Err("the probe's name was taken".into()),
+        }),
+    };
     let written = stored.1.is_ok();
     steps.push(stored);
     if written {
         // A store that ignores `If-None-Match` would let two uploads of one
         // name overwrite each other, so the same put must now be refused.
         let again = objects.put(&key, PROBE, &options, Condition::Absent);
+        let kept = match conditional_put {
+            true => "an existing object is not overwritten",
+            false => SINGLE_WRITER,
+        };
+        let overwritten = match conditional_put {
+            true => IGNORED_CONDITION,
+            false => "an existing object was overwritten",
+        };
         steps.push(step("conditional write", again, |stored| match stored {
-            Stored::Taken => Ok("an existing object is not overwritten".into()),
-            Stored::Done => Err(
-                "the store overwrote an existing object: it ignores If-None-Match, which uploads need to never replace a file"
-                    .into(),
-            ),
+            Stored::Taken => Ok(kept.into()),
+            Stored::Done => Err(overwritten.into()),
         }));
         let head = objects.head(&key);
         steps.push(step("head", head, |meta| match meta {

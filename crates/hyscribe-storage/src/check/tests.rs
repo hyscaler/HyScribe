@@ -10,7 +10,7 @@ fn prefix() -> Prefix {
 #[test]
 fn a_working_store_passes_every_step() {
     let store = Memory::new();
-    let report = run(&store, &prefix(), 7, None);
+    let report = run(&store, &prefix(), 7, true, None);
     assert!(report.passed());
     assert_eq!(
         report.text(),
@@ -27,11 +27,11 @@ fn the_public_url_is_asked_for_the_probe() {
         assert_eq!(path, "uploads/hyscribe-storage-check-7.txt");
         Ok(PROBE.to_vec())
     };
-    let report = run(&store, &prefix(), 7, Some(&served));
+    let report = run(&store, &prefix(), 7, true, Some(&served));
     assert!(report.passed());
     assert!(report.text().contains("public URL: ok (serves the probe)"));
     let wrong = |_: &str| Ok(b"<html>".to_vec());
-    let report = run(&store, &prefix(), 7, Some(&wrong));
+    let report = run(&store, &prefix(), 7, true, Some(&wrong));
     assert!(
         report
             .text()
@@ -39,7 +39,7 @@ fn the_public_url_is_asked_for_the_probe() {
     );
     let down = |_: &str| Err(Error::Transport(crate::http::Error::Connect));
     assert!(
-        run(&store, &prefix(), 7, Some(&down))
+        run(&store, &prefix(), 7, true, Some(&down))
             .text()
             .contains("public URL: failed (could not connect)")
     );
@@ -50,12 +50,12 @@ fn the_public_url_is_asked_for_the_probe() {
 fn a_failed_write_stops_the_check() {
     let store = Memory::new();
     store.fail_when(|call, _| call == Call::Put);
-    let report = run(&store, &prefix(), 7, None);
+    let report = run(&store, &prefix(), 7, true, None);
     assert!(!report.passed());
     assert_eq!(report.text(), "write: failed (timed out)\n");
     store.recover();
     store.insert("uploads/hyscribe-storage-check-7.txt", b"x");
-    let taken = run(&store, &prefix(), 7, None);
+    let taken = run(&store, &prefix(), 7, true, None);
     assert_eq!(taken.text(), "write: failed (the probe's name was taken)\n");
 }
 
@@ -69,7 +69,7 @@ fn each_later_step_names_its_failure() {
     ] {
         let store = Memory::new();
         store.fail_when(move |call, _| call == failing);
-        let report = run(&store, &prefix(), 7, None);
+        let report = run(&store, &prefix(), 7, true, None);
         assert!(!report.passed());
         assert!(report.text().contains(step), "{}", report.text());
     }
@@ -129,7 +129,10 @@ fn a_store_that_loses_or_changes_the_probe_is_caught() {
             }
         }
     }
-    let text = |mode| run(&Forgetful(Memory::new(), mode), &prefix(), 7, None).text();
+    let text = |mode| {
+        let store = Forgetful(Memory::new(), mode);
+        run(&store, &prefix(), 7, true, None).text()
+    };
     assert!(text(0).contains("head: failed (the object is not there)"));
     assert!(text(0).contains("read: failed (the object is not there)"));
     assert!(text(1).contains("head: failed (the size differs)"));
@@ -203,7 +206,7 @@ impl Objects for Careless {
 #[test]
 fn a_store_that_ignores_the_condition_fails_the_check() {
     let store = Careless(Memory::new());
-    let report = run(&store, &prefix(), 7, None);
+    let report = run(&store, &prefix(), 7, true, None);
     assert!(!report.passed());
     assert!(
         report
@@ -212,6 +215,16 @@ fn a_store_that_ignores_the_condition_fails_the_check() {
     );
     assert!(report.text().contains("If-None-Match"));
     // The probe is still taken away.
+    assert!(store.0.objects().is_empty());
+
+    let plain = run(&store, &prefix(), 7, false, None);
+    assert!(!plain.passed());
+    assert!(
+        plain
+            .text()
+            .contains("conditional write: failed (an existing object was overwritten)")
+    );
+    assert!(!plain.text().contains("If-None-Match"));
     assert!(store.0.objects().is_empty());
 }
 
@@ -265,7 +278,66 @@ impl Objects for Typed {
 #[test]
 fn the_probe_is_put_as_plain_text() {
     let store = Typed(Memory::new(), std::sync::Mutex::new(Vec::new()));
-    assert!(run(&store, &prefix(), 7, None).passed());
+    assert!(run(&store, &prefix(), 7, true, None).passed());
     let types = store.1.lock().unwrap();
     assert!(!types.is_empty() && types.iter().all(|kind| kind == "text/plain"));
+}
+
+/// A store whose first put always answers with a fixed status error.
+struct FailingPut(u16, &'static str);
+
+impl Objects for FailingPut {
+    fn put(&self, _: &Key, _: &[u8], _: &PutOptions, _: Condition) -> Result<Stored, Error> {
+        Err(Error::Status(self.0, self.1.into()))
+    }
+
+    fn get(
+        &self,
+        _: &Key,
+        _: Option<(u64, u64)>,
+        _: usize,
+    ) -> Result<Option<crate::Object>, Error> {
+        Ok(None)
+    }
+
+    fn head(&self, _: &Key) -> Result<Option<crate::Meta>, Error> {
+        Ok(None)
+    }
+
+    fn list(&self, _: &str, _: usize) -> Result<Vec<crate::xml::Entry>, Error> {
+        Ok(Vec::new())
+    }
+
+    fn delete(&self, _: &Key) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_501_write_points_to_storage_conditional_put_and_no_states_the_limit() {
+    let not_impl = FailingPut(501, "NotImplemented");
+    let hinted = run(&not_impl, &prefix(), 7, true, None);
+    assert!(!hinted.passed());
+    let text = hinted.text();
+    assert!(text.contains("status 501, NotImplemented; "), "{text}");
+    assert!(text.contains("conditional writes"), "{text}");
+    assert!(text.contains("STORAGE_CONDITIONAL_PUT=no"), "{text}");
+    assert!(text.contains("docs/operators/storage.md"), "{text}");
+
+    let unhinted = run(&not_impl, &prefix(), 7, false, None);
+    assert!(!unhinted.passed());
+    let text = unhinted.text();
+    assert_eq!(text, "write: failed (status 501, NotImplemented)\n");
+
+    let denied = FailingPut(403, "AccessDenied");
+    let text = run(&denied, &prefix(), 7, true, None).text();
+    assert_eq!(text, "write: failed (status 403, AccessDenied)\n");
+
+    let store = Memory::new();
+    let plain = run(&store, &prefix(), 7, false, None);
+    assert!(plain.passed());
+    let expected = "conditional write: ok (HyScribe itself looks whether the name is free; \
+        only one instance, and no storage push beside it, may write to the bucket)\n";
+    assert!(plain.text().contains(expected), "{}", plain.text());
+    assert!(store.objects().is_empty());
 }

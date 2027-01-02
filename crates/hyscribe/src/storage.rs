@@ -40,7 +40,8 @@ pub(crate) fn client(bucket: &Bucket) -> Result<S3, String> {
         .map_err(|_| "STORAGE_ENDPOINT cannot be used".to_string())?;
     let transport = Transport::new(at, host_roots(), Arc::new(System), Limits::default());
     let names = (bucket.name.clone(), bucket.region.clone());
-    Ok(S3::new(transport, names, bucket.path_style, credentials))
+    let store = S3::new(transport, names, bucket.path_style, credentials);
+    Ok(store.with_conditional_put(bucket.conditional_put))
 }
 
 fn secret(secret: &hyscribe_config::Secret) -> hyscribe_storage::Secret {
@@ -263,7 +264,13 @@ pub(crate) fn check(config: &Config, stamp: u64) -> Result<Reply, String> {
         public::fetch(base, path, given, bucket.allow_private_endpoint)
     };
     let fetch: Option<&check::Fetch<'_>> = bucket.public_url.as_ref().map(|_| &asked as _);
-    let report = check::run(&*store, &bucket.prefix, stamp, fetch);
+    let report = check::run(
+        &*store,
+        &bucket.prefix,
+        stamp,
+        bucket.conditional_put,
+        fetch,
+    );
     let place = match &config.storage {
         Storage::Azure(_) => format!("azure: container {}", bucket.name),
         _ => format!("s3: bucket {} in {}", bucket.name, bucket.region),

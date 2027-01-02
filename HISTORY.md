@@ -53,6 +53,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A switch away from an active theme whose `style.css` cannot be read completes, the old theme named by its stylesheet as `WP_Theme` names a theme with errors
 - A script registered with a placement other than `true`, `false` or empty is refused by the call itself, on every kind of page, with an error that names the placements taken
 - docs/operators/not-supported.md says that no update service ping is sent and what becomes of the scheduled `do_pings` event
+- `STORAGE_CONDITIONAL_PUT=no` lets S3 stores that answer 501 to `If-None-Match: *` (such as Backblaze B2) check with `HEAD` under an in-process per-key lock instead, for one writing instance ([ADR 0029](docs/adr/0029-object-storage-for-uploads.md), amendment of 2027-01-02)
 
 ## 2026-12-31: Fixes after v0.2.15
 

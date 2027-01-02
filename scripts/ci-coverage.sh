@@ -85,9 +85,35 @@ merge() {
   mkdir -p "$profraw"
   find "$folder" -name '*.profraw' -exec cp {} "$profraw"/ \;
   cargo llvm-cov report --ignore-filename-regex "$ignore" --summary-only
-  cargo llvm-cov report --ignore-filename-regex "$ignore" \
+  if ! cargo llvm-cov report --ignore-filename-regex "$ignore" \
     --fail-under-lines 100 --fail-under-regions 100 \
-    --lcov --output-path target/lcov.info
+    --lcov --output-path target/lcov.info; then
+    missed
+    exit 1
+  fi
+}
+
+# Where no test came: each function's regions that even its best copy left
+# out, as the summary counts a generic function by its best copy.
+missed() {
+  cargo llvm-cov report --ignore-filename-regex "$ignore" --json \
+    --output-path target/coverage.json
+  python3 - target/coverage.json <<'PYTHON'
+import json, sys
+best = {}
+for function in json.load(open(sys.argv[1]))["data"][0]["functions"]:
+    # A region: line, column, end line, end column, count, file, expansion, kind.
+    code = [r for r in function["regions"] if r[5] == 0 and r[7] == 0]
+    if not code or "/tests" in function["filenames"][0]:
+        continue
+    key = (function["filenames"][0], *min((r[0], r[1]) for r in code))
+    left = [f"{r[0]}:{r[1]}" for r in code if r[4] == 0]
+    if key not in best or len(left) < len(best[key]):
+        best[key] = left
+for (name, line, _), left in sorted(best.items()):
+    if left:
+        print(f"no test reaches {name}, in the function at line {line}:", *left)
+PYTHON
 }
 
 case "${1:-}" in

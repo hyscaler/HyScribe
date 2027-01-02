@@ -75,18 +75,6 @@ pub(crate) trait Clock: Send + Sync {
 /// The machine's clocks.
 struct Machine(Instant);
 
-/// Whether Rosetta runs this Intel build on Apple silicon, whose processor
-/// then names itself `VirtualApple`.
-#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-pub(crate) static TRANSLATED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-    let brand = (0x8000_0002..=0x8000_0004).map(std::arch::x86_64::__cpuid);
-    let brand = brand.flat_map(|part| [part.eax, part.ebx, part.ecx, part.edx]);
-    brand
-        .flat_map(u32::to_le_bytes)
-        .take(12)
-        .eq(*b"VirtualApple")
-});
-
 impl Clock for Machine {
     fn wall(&self) -> Duration {
         self.0.elapsed()
@@ -95,12 +83,6 @@ impl Clock for Machine {
     /// The thread's CPU time, the kernel's work for it included.
     #[cfg(unix)]
     fn ran(&self) -> Duration {
-        // Under Rosetta the clock reads 41.7 times too low, so that a call
-        // that never ends counted as one kept waiting: wall time stands in.
-        #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-        if *TRANSLATED {
-            return self.wall();
-        }
         let at = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
         let seconds = Duration::from_secs(u64::try_from(at.tv_sec).unwrap_or_default());
         seconds + Duration::from_nanos(u64::try_from(at.tv_nsec).unwrap_or_default())

@@ -2088,6 +2088,10 @@ fn a_filter_before_an_update_changes_only_options_it_writes() {
 /// lasts across requests, keeps sign in open and records visitor faults for
 /// the Plugins screen without disabling it.
 #[test]
+#[cfg_attr(
+    all(target_os = "macos", target_arch = "x86_64"),
+    ignore = "Rosetta's thread clock reads too low for a timeout (ADR 0022)"
+)]
 fn a_failed_start_before_good_start_uses_granted_sensitive_hooks() {
     use hyscribe_model::hooks::Dispatch;
 
@@ -2196,6 +2200,10 @@ fn a_failed_start_before_good_start_uses_granted_sensitive_hooks() {
 /// deciding hooks it attached (never those of a failed run, never shrunk by
 /// a visitor's reload, and omitting `rest_prepare_user` without profiles).
 #[test]
+#[cfg_attr(
+    all(target_os = "macos", target_arch = "x86_64"),
+    ignore = "Rosetta's thread clock reads too low for a timeout (ADR 0022)"
+)]
 fn a_failed_start_remembers_attached_hooks_and_never_shrinks_for_visitors() {
     let (_dir, folder, runtime) = installed();
     let manifest = String::from_utf8(MANIFEST.to_vec()).unwrap();
@@ -2331,6 +2339,10 @@ fn a_failed_start_remembers_attached_hooks_and_never_shrinks_for_visitors() {
 /// Remembered hooks start anew on permission change, update and activation;
 /// an inactive plugin or one disabled by three manager faults is not asked.
 #[test]
+#[cfg_attr(
+    all(target_os = "macos", target_arch = "x86_64"),
+    ignore = "Rosetta's thread clock reads too low for a timeout (ADR 0022)"
+)]
 fn remembered_hooks_start_anew_and_turned_off_plugins_are_not_asked() {
     let (dir, folder, runtime) = installed();
     approve(&runtime);

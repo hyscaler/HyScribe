@@ -5634,7 +5634,9 @@ fn shortcodes_are_bounded_and_timed() {
     assert_eq!(expand(store.data_mut(), "busy"), Some(Ok(done)));
     let used = store.data().meter.used();
     assert!(used.wall >= ms(20) && used.ran < ms(400), "{used:?}");
-    assert!(used.ran > ms(2), "{used:?}");
+    // Rosetta's thread clock reads too low (ADR 0022).
+    let rosetta = cfg!(all(target_os = "macos", target_arch = "x86_64"));
+    assert!(rosetta || used.ran > ms(2), "{used:?}");
     let most = "a".repeat(MAX_EXPANDED);
     let made = expand(store.data_mut(), &most);
     assert!(matches!(made, Some(Err(SdkError::Failed(why))) if why.contains("over 8 MiB")));

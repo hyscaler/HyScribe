@@ -169,11 +169,6 @@ fn a_thread_that_works_runs() {
 #[cfg(unix)]
 #[test]
 fn a_thread_that_waits_does_not_run() {
-    // Wall time stands in there.
-    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-    if *TRANSLATED {
-        return;
-    }
     let clock = machine();
     let (began, wall) = (clock.ran(), clock.wall());
     std::thread::sleep(Duration::from_millis(100));

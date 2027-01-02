@@ -384,7 +384,7 @@ The call and request budgets counted wall time: the epoch ticker's milliseconds,
 - **Linux** (glibc and musl): `CLOCK_THREAD_CPUTIME_ID` through the system call, nanosecond resolution
 - **macOS**: the same clock through libc
 - **Windows**: `GetThreadTimes` counts in scheduler ticks of about 16 ms, too coarse for a 50 ms budget, and calling it needs `unsafe` or a new dependency. The budgets count wall time there, exactly as before this amendment: stricter than the other two, never looser, and the ceilings hold. A finer clock on Windows is left for when one can be had without `unsafe`
-- **The Intel build on Apple silicon** (since 2027-01-02): under Rosetta the thread's CPU clock reads 41.7 times too low, so the budgets count wall time there too. A real Intel Mac and the Apple silicon build read the CPU clock
+- **The Intel build on Apple silicon**: under Rosetta the thread's CPU clock reads 41.7 times too low (measured 2027-01-02: 0.499 ms for 20.8 ms of work), so there a call that never ends is stopped by its wall time ceiling and counted as stalled, not as a timeout. Wall time does not stand in: a start has 50 ms, and translating an extension's code for the first time takes longer, so working extensions would be stopped. The Apple silicon build counts as Linux does, and is the one to run on such a Mac
 
 ### The cost, measured
 

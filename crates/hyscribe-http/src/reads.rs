@@ -766,6 +766,13 @@ impl RenderSite for Reads<'_> {
         self.wait(self.site.db.count_posts(query))
     }
 
+    fn query_found(&self, query: &PostQuery) -> (Vec<Post>, u64) {
+        let (posts, found) = self.wait(self.site.db.posts_found(query));
+        self.prime(&posts);
+        self.keep(&posts);
+        (posts, found)
+    }
+
     fn adjacent_post(
         &self,
         post: &Post,

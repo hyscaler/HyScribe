@@ -217,13 +217,9 @@ fn posts(
         query.order.insert(0, (OrderBy::Relevance, false));
     }
     let reads = context.site.reads();
-    let posts = reads.query(&query);
+    let (posts, found) = reads.query_found(&query);
     // `found_posts` stays 0 for an empty page.
-    let total = if posts.is_empty() {
-        0
-    } else {
-        reads.count_posts(&query)
-    };
+    let total = if posts.is_empty() { 0 } else { found };
     (
         posts
             .into_iter()

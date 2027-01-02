@@ -1467,9 +1467,8 @@ impl Admin<'_> {
         query: &PostQuery,
         clauses: Option<&hyscribe_ext::sql::clauses::Clauses>,
     ) -> (Vec<Post>, u64) {
-        let db = &self.site.db;
-        let posts = self.reads.reads.wait(db.main_posts(query, clauses));
-        let found = self.reads.reads.wait(db.count_main_posts(query, clauses));
+        let listed = self.site.db.main_posts_found(query, clauses);
+        let (posts, found) = self.reads.reads.wait(listed);
         self.reads.reads.prime(&posts);
         self.reads.reads.keep(&posts);
         let ids: Vec<u64> = posts.iter().map(|post| post.id).collect();

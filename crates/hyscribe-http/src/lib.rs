@@ -5041,13 +5041,10 @@ async fn list(
             None => Ok(None),
         }
     };
-    let (posts, found, posts_page) = tokio::join!(
-        site.db.main_posts(&post_query, clauses.as_ref()),
-        site.db.count_main_posts(&post_query, clauses.as_ref()),
-        posts_page
-    );
-    let (posts, found, posts_page) = posts
-        .and_then(|posts| found.and_then(|found| posts_page.map(|page| (posts, found, page))))?;
+    let listed = site.db.main_posts_found(&post_query, clauses.as_ref());
+    let (listed, posts_page) = tokio::join!(listed, posts_page);
+    let ((posts, found), posts_page) =
+        listed.and_then(|listed| posts_page.map(|page| (listed, page)))?;
     let term = match &term_archive {
         Some(Archive::Term(_, term)) => term.as_ref(),
         _ => None,

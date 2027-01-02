@@ -280,7 +280,7 @@ fn revisions(context: &Context, params: &Params) -> Result<Response, RestError> 
     let query = query(params, &parent);
     let reads = context.site.reads();
     let (found, total) = match posts::keeps_revisions(&parent, kind.supports("revisions")) {
-        true => (reads.query(&query), reads.count_posts(&query)),
+        true => reads.query_found(&query),
         false => (Vec::new(), 0),
     };
     let page = params.get("page").map_or(1, Value::to_int).unsigned_abs();

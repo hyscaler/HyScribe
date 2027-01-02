@@ -1293,7 +1293,7 @@ fn items(context: &Context, params: &Params, kind: Kind) -> Result<Response, Res
         page = args.number("paged").unwrap_or(page);
     }
     let reads = context.site.reads();
-    let posts = reads.query(&query);
+    let (posts, found) = reads.query_found(&query);
     // An empty page leaves `found_posts` at zero. The recount drops
     // `paged` but keeps the explicit offset left by the filter.
     let total = if posts.is_empty() {
@@ -1306,14 +1306,10 @@ fn items(context: &Context, params: &Params, kind: Kind) -> Result<Response, Res
             offset: u32::try_from(offset).unwrap_or(u32::MAX),
             ..query.clone()
         };
-        let empty = reads.query(&recount).is_empty();
-        if empty {
-            0
-        } else {
-            reads.count_posts(&recount)
-        }
+        let (recounted, total) = reads.query_found(&recount);
+        if recounted.is_empty() { 0 } else { total }
     } else {
-        reads.count_posts(&query)
+        found
     };
     let pages = total.div_ceil(u64::from(per_page));
     if page > pages && total > 0 {

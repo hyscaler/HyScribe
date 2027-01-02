@@ -217,6 +217,11 @@ pub trait Site {
         self.query(&all).len() as u64
     }
 
+    /// The published posts `query` selects and `found_posts` across every page.
+    fn query_found(&self, query: &PostQuery) -> (Vec<Post>, u64) {
+        (self.query(query), self.count_posts(query))
+    }
+
     /// A post's approved comments, oldest first, then by ID. Sites without
     /// comment data have none.
     fn comments(&self, _post_id: u64) -> Vec<Comment> {

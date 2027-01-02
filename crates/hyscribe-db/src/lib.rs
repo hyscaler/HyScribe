@@ -895,13 +895,100 @@ impl Db {
         query: &PostQuery,
         clauses: Option<&Clauses>,
     ) -> Result<Vec<Post>, DbError> {
-        let found = self.select(posts_sql(query, clauses)).await?;
+        let found = self.select(posts_sql(query, clauses)).await;
+        self.with_sticky(query, found).await
+    }
+
+    /// [`Db::posts`] and [`Db::count_posts`] together.
+    pub async fn posts_found(&self, query: &PostQuery) -> Result<(Vec<Post>, u64), DbError> {
+        self.main_posts_found(query, None).await
+    }
+
+    /// [`Db::main_posts`] and [`Db::count_main_posts`] together. For a search,
+    /// one scan reads the matching IDs up to 10,000 rows and fetches the page's
+    /// posts by ID; without a search, or past that bound, the page and the
+    /// count run side by side.
+    pub async fn main_posts_found(
+        &self,
+        query: &PostQuery,
+        clauses: Option<&Clauses>,
+    ) -> Result<(Vec<Post>, u64), DbError> {
+        self.posts_within(query, clauses, SEARCH_MAX).await
+    }
+
+    async fn posts_within(
+        &self,
+        query: &PostQuery,
+        clauses: Option<&Clauses>,
+        max: usize,
+    ) -> Result<(Vec<Post>, u64), DbError> {
+        let offset = usize::try_from(query.offset).unwrap_or(usize::MAX);
+        if query.search.is_empty() || offset >= max {
+            return self.main_posts_pair(query, clauses).await;
+        }
+        let rows = self.all(search_ids_sql(query, clauses, max)).await?;
+        let ids = ids_of(&rows);
+        if ids.as_ref().is_ok_and(|ids| ids.len() > max) {
+            return self.main_posts_pair(query, clauses).await;
+        }
+        let limit = usize::try_from(query.limit).unwrap_or(usize::MAX);
+        let slice = ids.as_deref().unwrap_or_default();
+        let rest = slice.get(offset..).unwrap_or_default();
+        let page = rest.get(..limit).unwrap_or(rest);
+        let found = self.posts_by_ids(page).await;
+        let posts = self.with_sticky(query, found).await;
+        ids.and_then(|ids| posts.map(|posts| (posts, ids.len() as u64)))
+    }
+
+    async fn main_posts_pair(
+        &self,
+        query: &PostQuery,
+        clauses: Option<&Clauses>,
+    ) -> Result<(Vec<Post>, u64), DbError> {
+        let posts = self.main_posts(query, clauses);
+        let found = self.count_main_posts(query, clauses);
+        futures_util::future::try_join(posts, found).await
+    }
+
+    /// `found` with `query`'s sticky posts placed first, fetching any not on
+    /// the page without extension clauses.
+    async fn with_sticky(
+        &self,
+        query: &PostQuery,
+        found: Result<Vec<Post>, DbError>,
+    ) -> Result<Vec<Post>, DbError> {
+        let found = found?;
         let (posts, missing, rest) = sticky(query, found);
         let stickies = match missing {
             Some(missing) => self.select(posts_sql(&missing, None)).await,
             None => Ok(Vec::new()),
         };
         stickies.map(|stickies| posts.into_iter().chain(stickies).chain(rest).collect())
+    }
+
+    /// The posts of `ids`, in `ids`'s order, keeping repeats as a joined main
+    /// query does and leaving out any ID missing from the table.
+    async fn posts_by_ids(&self, ids: &[u64]) -> Result<Vec<Post>, DbError> {
+        let posts = self.posts_in(ids).await;
+        posts.map(|posts| {
+            let mut by_id = HashMap::with_capacity(posts.len());
+            for post in posts {
+                by_id.insert(post.id, post);
+            }
+            let found = ids.iter().filter_map(|id| by_id.get(id));
+            found.cloned().collect()
+        })
+    }
+
+    /// The rows of `{prefix}posts` whose `ID` is in `ids`, in the order the
+    /// server returns them.
+    async fn posts_in(&self, ids: &[u64]) -> Result<Vec<Post>, DbError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut sql = select_posts(" FROM {prefix}posts WHERE ID IN (");
+        list(&mut sql, ids.iter().copied().map(Bind::Int));
+        self.select(sql).await
     }
 
     /// The posts `sql` selects.
@@ -1361,13 +1448,7 @@ impl Db {
     /// `export_wp()`'s posts of a batch: `posts` as the server returns
     /// the `ID IN (...)` read.
     pub async fn export_posts(&self, ids: &[u64]) -> Result<Vec<Post>, DbError> {
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut sql = select_posts(" FROM {prefix}posts WHERE ID IN (");
-        list(&mut sql, ids.iter().map(|id| Bind::Int(*id)));
-        let rows = self.all(sql).await?;
-        rows.iter().map(crate::post).collect()
+        self.posts_in(ids).await
     }
 
     /// `get_adjacent_post()`: see [`adjacent_sql`].
@@ -2975,13 +3056,38 @@ fn bound(sql: &mut Sql, fragment: &'static str, value: String) {
     sql.bind(Bind::Text(value));
 }
 
+/// The most matches [`Db::main_posts_found`] reads in one scan of the posts
+/// table for a search; past this, the page and the count run as two statements
+/// so a request's memory stays bounded.
+const SEARCH_MAX: usize = 10_000;
+
 /// The statement [`Db::posts`] runs for `query`.
 fn posts_sql(query: &PostQuery, clauses: Option<&Clauses>) -> Sql {
     let mut sql = select_posts(" FROM {prefix}posts");
-    joins(&mut sql, clauses);
+    post_query_body(&mut sql, query, clauses);
+    sql.push(" LIMIT ? OFFSET ?");
+    sql.bind(Bind::Int(query.limit.into()));
+    sql.bind(Bind::Int(query.offset.into()));
+    sql
+}
+
+/// The IDs of the posts matching `query`, in [`posts_sql`]'s order, up to
+/// `max + 1` rows so the caller knows whether more than `max` matched.
+fn search_ids_sql(query: &PostQuery, clauses: Option<&Clauses>, max: usize) -> Sql {
+    let mut sql = Sql::new("SELECT ID FROM {prefix}posts");
+    post_query_body(&mut sql, query, clauses);
+    sql.push(" LIMIT ?");
+    sql.bind(Bind::Int((max as u64).saturating_add(1)));
+    sql
+}
+
+/// The joins, `WHERE` and `ORDER BY` shared by [`posts_sql`] and
+/// [`search_ids_sql`], so both match the same rows in the same order.
+fn post_query_body(sql: &mut Sql, query: &PostQuery, clauses: Option<&Clauses>) {
+    joins(sql, clauses);
     sql.push(" WHERE ");
-    post_criteria(&mut sql, query);
-    conditions(&mut sql, clauses);
+    post_criteria(sql, query);
+    conditions(sql, clauses);
     sql.push(" ORDER BY ");
     match clauses.and_then(Clauses::order) {
         Some(order) => {
@@ -2989,16 +3095,12 @@ fn posts_sql(query: &PostQuery, clauses: Option<&Clauses>) -> Sql {
                 if i > 0 {
                     sql.push(", ");
                 }
-                reference(&mut sql, column);
+                reference(sql, column);
                 sql.push(if ascending { " ASC" } else { " DESC" });
             }
         }
-        None => core_order(&mut sql, query),
+        None => core_order(sql, query),
     }
-    sql.push(" LIMIT ? OFFSET ?");
-    sql.bind(Bind::Int(query.limit.into()));
-    sql.bind(Bind::Int(query.offset.into()));
-    sql
 }
 
 /// `WP_Query`'s `ORDER BY` of `query`.

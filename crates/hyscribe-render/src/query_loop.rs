@@ -197,11 +197,8 @@ pub(crate) fn own_counts(context: &Context<'_>, page: i64) -> (u64, i64, i64) {
         sticky: vec![],
         ..vars.clone()
     };
-    let found = if context.site.query(&unstuck).is_empty() {
-        0
-    } else {
-        context.site.count_posts(&unstuck)
-    };
+    let (posts, found) = context.site.query_found(&unstuck);
+    let found = if posts.is_empty() { 0 } else { found };
     let max = found.div_ceil(u64::from(vars.limit).max(1));
     (
         found,

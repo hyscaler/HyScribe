@@ -105,6 +105,40 @@ async fn a_query_primes_its_posts_meta_and_terms() {
     .unwrap();
 }
 
+/// `query_found` returns a search's posts and total while priming their meta
+/// and terms and keeping the posts for later reads.
+#[tokio::test(flavor = "multi_thread")]
+async fn query_found_primes_its_posts() {
+    let db = hyscribe_db::Db::connect(&fixture_config()).await.unwrap();
+    let site = Arc::new(Site::load(db, None, None).await.unwrap());
+    let handle = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let reads = Reads::new(&site, handle);
+        let query = PostQuery {
+            post_types: vec!["post".into(), "page".into()],
+            search: vec!["hello".into()],
+            sentence: "hello".into(),
+            search_count: 1,
+            limit: 10,
+            ..PostQuery::default()
+        };
+        let (posts, found) = RenderSite::query_found(&reads, &query);
+        assert_eq!((posts.len(), found), (1, 1));
+        let post = &posts[0];
+        let primed = site.waits.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(RenderSite::post(&reads, post.id).as_ref(), Some(post));
+        let terms = RenderSite::post_terms(&reads, post.id, "category");
+        assert_eq!(terms.len(), 1);
+        let meta = RenderSite::post_meta(&reads, post.id, "_thumbnail_id");
+        assert_eq!(meta, None);
+        let waited = site.waits.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(waited, primed);
+        assert!(reads.finish().is_ok());
+    })
+    .await
+    .unwrap();
+}
+
 /// In hs-admin the mods stored under the theme's name are read as they are
 /// when the write that moves them fails, and that is no read's error.
 #[tokio::test(flavor = "multi_thread")]

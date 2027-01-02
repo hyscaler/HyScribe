@@ -78,6 +78,7 @@ fn count_posts_counts_every_page() {
         ..Default::default()
     };
     assert_eq!(site.count_posts(&query), 2);
+    assert_eq!(site.query_found(&query), (site.query(&query), 2));
 }
 
 /// The default install with the posts the golden script inserts, each in

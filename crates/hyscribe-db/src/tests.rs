@@ -1012,6 +1012,11 @@ async fn every_query() -> Vec<DbError> {
         limit: Some(1),
         ..UserQuery::default()
     };
+    let searched = PostQuery {
+        search: vec!["x".into()],
+        limit: 1,
+        ..PostQuery::default()
+    };
     let mut errors = vec![
         db.option_pair("a", "b").await.unwrap_err(),
         db.option_autoload("a").await.unwrap_err(),
@@ -1135,6 +1140,8 @@ async fn every_query() -> Vec<DbError> {
         db.main_posts(&PostQuery::default(), Some(&commented("missing_", true)))
             .await
             .unwrap_err(),
+        db.main_posts_found(&searched, None).await.unwrap_err(),
+        db.posts_found(&searched).await.unwrap_err(),
         db.last_comment_modified().await.unwrap_err(),
         db.comment_counts(1, 0).await.unwrap_err(),
         db.list_comments(&PENDING, NEWEST, 1, 0).await.unwrap_err(),
@@ -3764,6 +3771,578 @@ async fn main_posts_with_clauses_are_not_kept() {
     assert_eq!(db.cache_stats().entries, 0);
     db.main_posts(&query, None).await.unwrap();
     assert_ne!(db.cache_stats().entries, 0);
+}
+
+/// The search ID scan keeps the exact joins, `WHERE` and `ORDER BY` of
+/// `posts_sql()` and asks for one row past its cap.
+#[test]
+fn search_ids_sql_mirrors_posts_sql_with_scan_limit() {
+    assert_eq!(SEARCH_MAX, 10_000);
+    let query = PostQuery {
+        post_types: vec!["post".into(), "page".into()],
+        search: vec!["lantern".into(), "bright".into()],
+        sentence: "lantern bright".into(),
+        search_count: 2,
+        order: vec![(OrderBy::Relevance, false), (OrderBy::Date, false)],
+        limit: 10,
+        offset: 5,
+        ..PostQuery::default()
+    };
+    let clauses = commented("wp_", true);
+    for (clauses, max) in [(None, SEARCH_MAX), (Some(&clauses), 3)] {
+        let posts = super::posts_sql(&query, clauses);
+        let ids = search_ids_sql(&query, clauses, max);
+        let (_, rest) = posts.text.split_once(" FROM {prefix}posts").unwrap();
+        let body = rest.strip_suffix(" LIMIT ? OFFSET ?").unwrap();
+        let expected = format!("SELECT ID FROM {{prefix}}posts{body} LIMIT ?");
+        assert_eq!(ids.text, expected);
+        let prefix_binds = posts.binds.len() - 2;
+        assert_eq!(ids.binds[..prefix_binds], posts.binds[..prefix_binds]);
+        assert_eq!(ids.binds.last(), Some(&Bind::Int(max as u64 + 1)));
+    }
+}
+
+/// Inserts posts, meta and comments into `wordpress_saves` for search tests:
+/// public, protected, private, sticky, ordered and joined rows without ties.
+async fn insert_search_fixture(writer: &Writer, config: &Database) {
+    let sql = "\
+        INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, \
+        post_title, post_excerpt, post_status, comment_status, ping_status, post_password, \
+        post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, \
+        post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES \
+        (990101, 1, '2026-01-01 10:00:00', '2026-01-01 10:00:00', \
+        'A bright lantern in the dark', 'Lantern bright', 'warm glow', 'publish', 'open', \
+        'closed', '', 'lantern-bright', '', '', '2026-01-06 10:00:00', '2026-01-06 10:00:00', \
+        '', 0, 'http://default-install.test/?p=990101', 30, 'post', '', 5), \
+        (990102, 2, '2026-01-02 10:00:00', '2026-01-02 10:00:00', \
+        'Oil for the lamp', 'Bright oil', 'lantern wick', 'publish', 'open', \
+        'closed', '', 'bright-oil', '', '', '2026-01-05 10:00:00', '2026-01-05 10:00:00', \
+        '', 990101, 'http://default-install.test/?p=990102', 10, 'post', '', 2), \
+        (990103, 3, '2026-01-03 10:00:00', '2026-01-03 10:00:00', \
+        'Matches lantern and bright oil', 'Lamp shade', '', 'publish', 'open', \
+        'closed', '', 'lamp-shade', '', '', '2026-01-04 10:00:00', '2026-01-04 10:00:00', \
+        '', 2, 'http://default-install.test/?p=990103', 20, 'page', '', 4), \
+        (990104, 2, '2026-01-04 10:00:00', '2026-01-04 10:00:00', \
+        'Hidden bright text', 'Secret lantern', '', 'publish', 'open', \
+        'closed', 'secret', 'secret-lantern', '', '', '2026-01-03 10:00:00', \
+        '2026-01-03 10:00:00', '', 0, 'http://default-install.test/?p=990104', 40, \
+        'post', '', 1), \
+        (990105, 1, '2026-01-05 10:00:00', '2026-01-05 10:00:00', \
+        'Author one bright lantern', 'Locked lantern', '', 'publish', 'open', \
+        'closed', 'pw', 'locked-lantern', '', '', '2026-01-02 10:00:00', \
+        '2026-01-02 10:00:00', '', 0, 'http://default-install.test/?p=990105', 50, \
+        'post', '', 3), \
+        (990106, 1, '2026-01-06 10:00:00', '2026-01-06 10:00:00', \
+        'No match here', 'Unmatched sticky', '', 'publish', 'open', \
+        'closed', '', 'unmatched-sticky', '', '', '2026-01-01 10:00:00', \
+        '2026-01-01 10:00:00', '', 0, 'http://default-install.test/?p=990106', 60, \
+        'post', '', 0), \
+        (990107, 1, '2026-01-07 10:00:00', '2026-01-07 10:00:00', \
+        'Private bright post', 'Private lantern', '', 'private', 'open', \
+        'closed', '', 'private-lantern', '', '', '2026-01-07 10:00:00', \
+        '2026-01-07 10:00:00', '', 0, 'http://default-install.test/?p=990107', 70, \
+        'post', '', 0); \
+        INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES \
+        (990101, '_rank', '20'), (990102, '_rank', '3'), (990103, '_rank', '100'); \
+        INSERT INTO wp_comments (comment_ID, comment_post_ID, comment_author, \
+        comment_date, comment_date_gmt, comment_content) VALUES \
+        (9901, 990101, 'a', '2026-01-01 00:00:00', '2026-01-01 00:00:00', 'c1'), \
+        (9902, 990102, 'a', '2026-01-02 00:00:00', '2026-01-02 00:00:00', 'c2'), \
+        (9903, 990101, 'a', '2026-01-03 00:00:00', '2026-01-03 00:00:00', 'c3')";
+    sqlx::raw_sql(sql).execute(&writer.pool).await.unwrap();
+    crate::cache::flush(config);
+}
+
+/// Checks `main_posts_found()` (and `posts_found()` without clauses) against
+/// `main_posts()` and `count_main_posts()`.
+async fn same_found(
+    db: &Db,
+    query: &PostQuery,
+    clauses: Option<&Clauses>,
+    label: &str,
+) -> (Vec<Post>, u64) {
+    let old_posts = db.main_posts(query, clauses).await.unwrap();
+    let old_found = db.count_main_posts(query, clauses).await.unwrap();
+    let new = db.main_posts_found(query, clauses).await.unwrap();
+    assert_eq!(new, (old_posts.clone(), old_found), "{label}");
+    if clauses.is_none() {
+        let plain = db.posts_found(query).await.unwrap();
+        assert_eq!(plain, (old_posts, old_found), "{label} (posts_found)");
+    }
+    new
+}
+
+/// `main_posts_found()` returns the same posts and total as `main_posts()` and
+/// `count_main_posts()` across terms, orders, paging, stickies, users, clauses
+/// and small scan caps.
+#[tokio::test]
+async fn main_posts_found_matches_posts_and_count() {
+    let _one = crate::write::tests::ONE_AT_A_TIME.lock().await;
+    let _turn = hyscribe_testkit::writes::turn().await;
+    let config = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    let (db, writer) = saves().await;
+    insert_search_fixture(&writer, &config).await;
+
+    let base = || PostQuery {
+        post_types: vec!["post".into(), "page".into()],
+        search: vec!["lantern".into()],
+        sentence: "lantern".into(),
+        search_count: 1,
+        order: vec![(OrderBy::Relevance, false), (OrderBy::Date, false)],
+        limit: 10,
+        ..PostQuery::default()
+    };
+
+    // One term, several terms, exclusion and relevance orders.
+    let (posts, total) = same_found(&db, &base(), None, "one term relevance").await;
+    assert_eq!((posts.len(), total), (3, 3));
+    let rev_asc = PostQuery {
+        order: vec![(OrderBy::Relevance, true), (OrderBy::Date, true)],
+        ..base()
+    };
+    same_found(&db, &rev_asc, None, "one term relevance asc").await;
+    let several = PostQuery {
+        search: vec!["lantern".into(), "bright".into()],
+        sentence: "lantern bright".into(),
+        search_count: 2,
+        ..base()
+    };
+    let found = same_found(&db, &several, None, "several terms").await;
+    assert_eq!(found.1, 3);
+    let excluded = PostQuery {
+        search: vec!["lantern".into(), "-oil".into()],
+        sentence: "lantern -oil".into(),
+        search_count: 2,
+        ..base()
+    };
+    let found = same_found(&db, &excluded, None, "excluded term").await;
+    assert_eq!(found.1, 1);
+
+    // Every other order.
+    let orders = [
+        ("date desc", OrderBy::Date, false),
+        ("date asc", OrderBy::Date, true),
+        ("title asc", OrderBy::Title, true),
+        ("modified desc", OrderBy::Modified, false),
+        ("name asc", OrderBy::Name, true),
+        ("author asc", OrderBy::Author, true),
+        ("parent desc", OrderBy::Parent, false),
+        ("id desc", OrderBy::Id, false),
+        ("menu_order asc", OrderBy::MenuOrder, true),
+        ("comment_count desc", OrderBy::CommentCount, false),
+        ("seeded rand", OrderBy::Seeded(7), false),
+    ];
+    for (label, by, asc) in orders {
+        let query = PostQuery {
+            order: vec![(by, asc)],
+            ..base()
+        };
+        same_found(&db, &query, None, label).await;
+    }
+    let by_type = PostQuery {
+        order: vec![(OrderBy::Type, true), (OrderBy::Id, true)],
+        ..base()
+    };
+    same_found(&db, &by_type, None, "type then id").await;
+    let included = PostQuery {
+        include: Some(vec![990_103, 990_101, 990_102]),
+        order: vec![(OrderBy::Included, true)],
+        ..base()
+    };
+    same_found(&db, &included, None, "included order").await;
+    let by_parents = PostQuery {
+        parents: vec![2, 990_101, 0],
+        order: vec![(OrderBy::Parents, true)],
+        ..base()
+    };
+    same_found(&db, &by_parents, None, "parents order").await;
+    let by_names = PostQuery {
+        names: vec![
+            "lamp-shade".into(),
+            "lantern-bright".into(),
+            "bright-oil".into(),
+        ],
+        order: vec![(OrderBy::Names, true)],
+        ..base()
+    };
+    same_found(&db, &by_names, None, "names order").await;
+    let rank_meta = Some(MetaQuery {
+        any: false,
+        clauses: vec![Clause::One(MetaClause {
+            key: "_rank".into(),
+            test: MetaTest::Exists,
+            cast: MetaCast::Char,
+        })],
+    });
+    for (label, by) in [
+        ("meta text", OrderBy::Meta(0)),
+        ("meta number", OrderBy::MetaNumber(0)),
+    ] {
+        let query = PostQuery {
+            meta: rank_meta.clone(),
+            order: vec![(by, true)],
+            ..base()
+        };
+        assert_eq!(same_found(&db, &query, None, label).await.1, 3);
+    }
+    // `RAND()` is non-deterministic, so compare the set of IDs and total.
+    let random = PostQuery {
+        order: vec![(OrderBy::Random, true)],
+        ..base()
+    };
+    let (rand_posts, rand_total) = db.main_posts_found(&random, None).await.unwrap();
+    let mut rand_ids: Vec<u64> = rand_posts.iter().map(|post| post.id).collect();
+    rand_ids.sort_unstable();
+    assert_eq!(rand_ids, [990_101, 990_102, 990_103]);
+    assert_eq!(rand_total, 3);
+
+    // Paging: second page, partial last page, page past the end, limit 0, no match.
+    for (label, limit, offset) in [
+        ("page 1", 2, 0),
+        ("second page", 2, 2),
+        ("middle page", 1, 1),
+        ("past the end", 2, 10),
+        ("limit zero", 0, 0),
+    ] {
+        let query = PostQuery {
+            limit,
+            offset,
+            ..base()
+        };
+        assert_eq!(same_found(&db, &query, None, label).await.1, 3);
+    }
+    let none = PostQuery {
+        search: vec!["nothingmatches".into()],
+        sentence: "nothingmatches".into(),
+        ..base()
+    };
+    let found = same_found(&db, &none, None, "no match").await;
+    assert_eq!(found, (Vec::new(), 0));
+
+    // Sticky posts: on page, missing from page, unmatched, excluded, and with no match.
+    for (label, query) in [
+        (
+            "sticky on page",
+            PostQuery {
+                sticky: vec![990_102],
+                ..base()
+            },
+        ),
+        (
+            "sticky off page",
+            PostQuery {
+                limit: 1,
+                sticky: vec![990_102],
+                ..base()
+            },
+        ),
+        (
+            "sticky unmatched",
+            PostQuery {
+                sticky: vec![990_106],
+                ..base()
+            },
+        ),
+        (
+            "sticky excluded",
+            PostQuery {
+                sticky: vec![990_106],
+                exclude: vec![990_106],
+                ..base()
+            },
+        ),
+        (
+            "sticky with no match",
+            PostQuery {
+                sticky: vec![990_106],
+                ..none.clone()
+            },
+        ),
+    ] {
+        same_found(&db, &query, None, label).await;
+    }
+
+    // Logged in user: all protected, scoped protected, and private posts.
+    let all_protected = PostQuery {
+        logged_in: true,
+        ..base()
+    };
+    let found = same_found(&db, &all_protected, None, "logged in all").await;
+    assert_eq!(found.1, 5);
+    let scoped = PostQuery {
+        logged_in: true,
+        protected: Some(hyscribe_model::ProtectedPosts {
+            author: 1,
+            types: vec!["page".into()],
+        }),
+        ..base()
+    };
+    let found = same_found(&db, &scoped, None, "logged in scoped").await;
+    assert_eq!(found.1, 4);
+    let with_private = PostQuery {
+        logged_in: true,
+        statuses: vec![
+            StatusFilter {
+                status: "publish".into(),
+                author: None,
+                post_type: None,
+            },
+            StatusFilter {
+                status: "private".into(),
+                author: Some(1),
+                post_type: None,
+            },
+        ],
+        ..base()
+    };
+    let found = same_found(&db, &with_private, None, "logged in private").await;
+    assert_eq!(found.1, 6);
+
+    // Extension clauses: duplicate join matches stay repeated and counted twice.
+    let inner = commented("wp_", true);
+    let (joined, joined_total) = same_found(&db, &base(), Some(&inner), "inner join").await;
+    let joined_ids: Vec<u64> = joined.iter().map(|post| post.id).collect();
+    assert_eq!(joined_ids, [990_101, 990_102, 990_101]);
+    assert_eq!(joined_total, 3);
+    let paged_join = PostQuery {
+        limit: 2,
+        offset: 1,
+        ..base()
+    };
+    let (joined_page, joined_page_total) =
+        same_found(&db, &paged_join, Some(&inner), "inner join paged").await;
+    let joined_page_ids: Vec<u64> = joined_page.iter().map(|post| post.id).collect();
+    assert_eq!(joined_page_ids, [990_102, 990_101]);
+    assert_eq!(joined_page_total, 3);
+    let left = commented("wp_", false);
+    let found = same_found(&db, &base(), Some(&left), "left join").await;
+    assert_eq!(found.1, 1);
+    let post_val = hyscribe_phpser::Value::String(b"post".to_vec());
+    let posts_only = on_posts(&[("post_type", "=", post_val)]);
+    let found = same_found(&db, &base(), Some(&posts_only), "on posts").await;
+    assert_eq!(found.1, 2);
+
+    // Without a search, both statements run side by side as before.
+    let non_search = PostQuery {
+        search: Vec::new(),
+        sentence: String::new(),
+        search_count: 0,
+        order: vec![(OrderBy::Date, false)],
+        ..base()
+    };
+    same_found(&db, &non_search, None, "non search").await;
+
+    // A post deleted between the two statements is left out, repeats stay.
+    let wanted = [990_103, 999_999, 990_101, 990_103];
+    let fetched = db.posts_by_ids(&wanted).await.unwrap();
+    let fetched_ids: Vec<u64> = fetched.iter().map(|post| post.id).collect();
+    assert_eq!(fetched_ids, [990_103, 990_101, 990_103]);
+    assert!(db.posts_by_ids(&[]).await.unwrap().is_empty());
+
+    // Small scan limits: exact cap, one past, several past, and page past cap.
+    for (label, query, max) in [
+        ("exact cap", all_protected.clone(), 5),
+        ("one past cap", all_protected.clone(), 4),
+        ("well past cap", all_protected.clone(), 2),
+        (
+            "offset equals cap",
+            PostQuery {
+                limit: 2,
+                offset: 2,
+                ..all_protected.clone()
+            },
+            2,
+        ),
+        (
+            "offset past cap",
+            PostQuery {
+                limit: 2,
+                offset: 3,
+                ..all_protected.clone()
+            },
+            2,
+        ),
+        (
+            "page crosses cap within matches",
+            PostQuery {
+                limit: 2,
+                offset: 2,
+                ..base()
+            },
+            3,
+        ),
+        (
+            "page crosses cap past matches",
+            PostQuery {
+                limit: 2,
+                offset: 1,
+                ..all_protected.clone()
+            },
+            2,
+        ),
+    ] {
+        let old = (
+            db.main_posts(&query, None).await.unwrap(),
+            db.count_main_posts(&query, None).await.unwrap(),
+        );
+        let new = db.posts_within(&query, None, max).await.unwrap();
+        assert_eq!(new, old, "{label}");
+    }
+}
+
+/// Statement counts and object cache keeping and invalidation for searches.
+#[tokio::test]
+async fn main_posts_found_statement_counts_and_cache() {
+    let _one = crate::write::tests::ONE_AT_A_TIME.lock().await;
+    let _turn = hyscribe_testkit::writes::turn().await;
+    let config = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    let (db, writer) = cache::checks::saves(cache::checks::on(1 << 20)).await;
+    insert_search_fixture(&writer, &config).await;
+    db.flush();
+
+    let fresh = || Db {
+        site: Arc::new(cache::Site::new(cache::checks::on(1 << 20))),
+        ..db.clone()
+    };
+    let search = PostQuery {
+        post_types: vec!["post".into(), "page".into()],
+        search: vec!["lantern".into()],
+        sentence: "lantern".into(),
+        search_count: 1,
+        order: vec![(OrderBy::Relevance, false), (OrderBy::Date, false)],
+        limit: 2,
+        offset: 0,
+        ..PostQuery::default()
+    };
+
+    // Matching search: one ID scan and one by-ID read, no COUNT(*).
+    let probe = fresh();
+    let (page1, total) = probe.main_posts_found(&search, None).await.unwrap();
+    assert_eq!((page1.len(), total), (2, 3));
+    let stats = probe.cache_stats();
+    assert_eq!((stats.misses, stats.hits, stats.entries), (2, 0, 2));
+    // Page 2 reuses the cached ID scan and only reads its ID by key.
+    let p2 = PostQuery {
+        offset: 2,
+        ..search.clone()
+    };
+    let (page2, total2) = probe.main_posts_found(&p2, None).await.unwrap();
+    assert_eq!((page2.len(), total2), (1, 3));
+    let stats = probe.cache_stats();
+    assert_eq!((stats.misses, stats.hits, stats.entries), (3, 1, 3));
+    // Repeating page 1 hits both cached statements.
+    probe.main_posts_found(&search, None).await.unwrap();
+    let stats = probe.cache_stats();
+    assert_eq!((stats.misses, stats.hits), (3, 3));
+    // `count_main_posts` was never run, so asking for it now misses.
+    let counted = probe.count_main_posts(&search, None).await.unwrap();
+    assert_eq!(counted, 3);
+    assert_eq!(probe.cache_stats().misses, 4);
+
+    // No match and page past the end run only the single ID scan.
+    let none = PostQuery {
+        search: vec!["nothingmatches".into()],
+        sentence: "nothingmatches".into(),
+        ..search.clone()
+    };
+    let probe = fresh();
+    let found = probe.main_posts_found(&none, None).await.unwrap();
+    assert_eq!(found, (Vec::new(), 0));
+    assert_eq!(probe.cache_stats().misses, 1);
+
+    let past = PostQuery {
+        offset: 10,
+        ..search.clone()
+    };
+    let probe = fresh();
+    let found = probe.main_posts_found(&past, None).await.unwrap();
+    assert_eq!(found, (Vec::new(), 3));
+    assert_eq!(probe.cache_stats().misses, 1);
+
+    // Exact cap stays on the single-scan path (2 statements); over cap falls
+    // back (3 statements); offset at or past cap skips the scan (2 statements).
+    let probe = fresh();
+    let found = probe.posts_within(&search, None, 3).await.unwrap();
+    assert_eq!(found.1, 3);
+    assert_eq!(probe.cache_stats().misses, 2);
+
+    let five = PostQuery {
+        logged_in: true,
+        ..search.clone()
+    };
+    let probe = fresh();
+    let found = probe.posts_within(&five, None, 2).await.unwrap();
+    assert_eq!(found.1, 5);
+    assert_eq!(probe.cache_stats().misses, 3);
+
+    for offset in [2, 3] {
+        let probe = fresh();
+        let paged = PostQuery {
+            offset,
+            ..five.clone()
+        };
+        let found = probe.posts_within(&paged, None, 2).await.unwrap();
+        assert_eq!(found.1, 5);
+        assert_eq!(probe.cache_stats().misses, 2, "offset {offset}");
+    }
+
+    // Without a search, both statements run even when nothing matches, and
+    // `count_main_posts` hits the cached count afterwards.
+    let empty = PostQuery {
+        post_types: vec!["post".into()],
+        authors: vec![999],
+        limit: 2,
+        ..PostQuery::default()
+    };
+    let probe = fresh();
+    let found = probe.main_posts_found(&empty, None).await.unwrap();
+    assert_eq!(found, (Vec::new(), 0));
+    assert_eq!(probe.cache_stats().misses, 2);
+    let counted = probe.count_main_posts(&empty, None).await.unwrap();
+    assert_eq!(counted, 0);
+    assert_eq!(probe.cache_stats().hits, 1);
+
+    // A search with extension join clauses refuses caching the joined ID scan
+    // while still caching the by-ID posts lookup under `posts`.
+    let inner = commented("wp_", true);
+    let joined = Some(&inner);
+    let probe = fresh();
+    let found = probe.main_posts_found(&search, joined).await.unwrap();
+    assert_eq!(found.1, 3);
+    let stats = probe.cache_stats();
+    assert_eq!((stats.refused, stats.misses, stats.hits), (1, 1, 0));
+    probe.main_posts_found(&search, joined).await.unwrap();
+    let stats = probe.cache_stats();
+    assert_eq!((stats.refused, stats.misses, stats.hits), (2, 1, 1));
+
+    // A commit to `options` keeps both cached statements; one to `posts` drops them.
+    let found = db.main_posts_found(&search, None).await.unwrap();
+    assert_eq!(found.1, 3);
+    let found = db.main_posts_found(&search, None).await.unwrap();
+    assert_eq!(found.1, 3);
+    let stats = db.cache_stats();
+    assert_eq!((stats.misses, stats.hits), (2, 2));
+    let mut write = writer.begin().await.unwrap();
+    write.update_option("blogname", b"Changed").await.unwrap();
+    write.commit().await.unwrap();
+    let found = db.main_posts_found(&search, None).await.unwrap();
+    assert_eq!(found.1, 3);
+    let stats = db.cache_stats();
+    assert_eq!((stats.misses, stats.hits), (2, 4));
+    let mut write = writer.begin().await.unwrap();
+    write.set_post_status(990_101, "trash").await.unwrap();
+    write.commit().await.unwrap();
+    let (after, total_after) = db.main_posts_found(&search, None).await.unwrap();
+    assert_eq!((after.len(), total_after), (2, 2));
+    assert!(after.iter().all(|post| post.id != 990_101));
+    let stats = db.cache_stats();
+    assert_eq!((stats.misses, stats.hits), (4, 4));
 }
 
 /// Clauses of the posts whose taxonomy row, or a published child's of

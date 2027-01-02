@@ -732,9 +732,8 @@ impl settings::Reads for Front<'_> {
     }
 
     fn image_sizes(&self) -> Vec<String> {
-        let added = self.site.added_image_sizes().into_iter();
         let core = IMAGE_SIZES.map(String::from).into_iter();
-        core.chain(added.map(|size| size.name)).collect()
+        core.chain(self.site.added_image_names()).collect()
     }
 }
 

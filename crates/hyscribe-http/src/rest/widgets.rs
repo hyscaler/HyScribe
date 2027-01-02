@@ -59,10 +59,9 @@ pub(super) fn allowed(
         _ => None,
     };
     let sizes = IMAGE_SIZES.map(String::from).into_iter();
-    let added = site.added_image_sizes().into_iter().map(|size| size.name);
     Allowed {
         unfiltered_html,
-        sizes: sizes.chain(added).collect(),
+        sizes: sizes.chain(site.added_image_names()).collect(),
         feed: url.map(|url| hyscribe_render::feed_link(&reads.reads, &url, now)),
     }
 }

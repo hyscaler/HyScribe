@@ -100,11 +100,13 @@ missed() {
     --output-path target/coverage.json
   python3 - target/coverage.json <<'PYTHON'
 import json, sys
+report = json.load(open(sys.argv[1]))["data"][0]
+short = {f["filename"] for f in report["files"] if f["summary"]["regions"]["notcovered"]}
 best = {}
-for function in json.load(open(sys.argv[1]))["data"][0]["functions"]:
+for function in report["functions"]:
     # A region: line, column, end line, end column, count, file, expansion, kind.
     code = [r for r in function["regions"] if r[5] == 0 and r[7] == 0]
-    if not code or "/tests" in function["filenames"][0]:
+    if not code or function["filenames"][0] not in short:
         continue
     key = (function["filenames"][0], *min((r[0], r[1]) for r in code))
     left = [f"{r[0]}:{r[1]}" for r in code if r[4] == 0]

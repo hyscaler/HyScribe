@@ -250,7 +250,8 @@ fn send(write: &mut Write<'_>, success: bool, response: Entries) -> Ajax {
 
 /// `wp_generate_uuid4()`.
 fn uuid4() -> Result<String, Error> {
-    hyscribe_auth::wp_generate_uuid4().map_err(|_| Error::Unported("a random number"))
+    let drawn = hyscribe_auth::wp_generate_uuid4().ok();
+    drawn.ok_or(Error::Unported("a random number"))
 }
 
 /// `$_POST['customize_changeset_status']` of a save, none for an

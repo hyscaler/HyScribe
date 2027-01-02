@@ -226,8 +226,7 @@ impl Acting for Admin<'_> {
         hyscribe_render::site::Site::wp_hash(&self.reads.reads, data)
     }
     fn added_image_names(&self) -> Vec<String> {
-        let added = self.site.added_image_sizes();
-        added.into_iter().map(|size| size.name).collect()
+        self.site.added_image_names()
     }
     fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
         self.site.added_image_sizes()

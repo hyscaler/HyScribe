@@ -6238,3 +6238,15 @@ async fn a_commit_started_in_time_keeps_its_result() {
     assert!(committed.load(Ordering::Relaxed));
     assert!(!rolled_back.load(Ordering::Relaxed));
 }
+
+/// The request's user is the one the REST API let in, else the page's, once
+/// either is known.
+#[test]
+fn a_request_s_user_is_known_once_read() {
+    let viewer = Viewer::default();
+    assert_eq!(viewer.known(), None);
+    viewer.log_in(7, false);
+    assert_eq!(viewer.known(), Some(7));
+    viewer.set(3, Arc::new(|_: &str, _: &[Value]| false));
+    assert_eq!(viewer.known(), Some(3));
+}

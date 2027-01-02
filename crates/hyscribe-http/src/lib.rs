@@ -901,6 +901,12 @@ impl Site {
         extensions::merged_image_sizes(running, &mut std::io::stderr())
     }
 
+    /// Their names.
+    pub(crate) fn added_image_names(&self) -> Vec<String> {
+        let added = self.added_image_sizes().into_iter();
+        added.map(|size| size.name).collect()
+    }
+
     /// The rewrite rules for the permalink options as they are now, with
     /// the running extensions' own.
     fn build_rewriter(&mut self) {

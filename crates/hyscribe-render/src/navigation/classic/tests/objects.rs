@@ -597,3 +597,26 @@ fn an_attachment_has_no_terms_above_it() {
 }
 mod nav_menu;
 mod widget;
+
+/// The posts page's item is the parent of whatever is asked for but a page,
+/// an attachment found by its page's path among them (`$wp_query->is_page`).
+#[test]
+fn the_posts_page_is_the_parent_of_all_but_pages() {
+    let mut site = site("Parent");
+    site.option_is("page_for_posts", "2");
+    site.object("post_type", "page", 2, None);
+    let marked = |request: &Request| {
+        let content = made_for(&site, request).unwrap().content;
+        String::from_utf8(content)
+            .unwrap()
+            .contains("current_page_parent")
+    };
+    let post = singular(1, "/?p=1");
+    assert!(marked(&post));
+    let attached = Request {
+        attachment_page: true,
+        ..post
+    };
+    assert!(!marked(&attached));
+    assert!(!marked(&singular(3, "/?page_id=3")));
+}

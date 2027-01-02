@@ -331,7 +331,8 @@ async fn a_page_reads_what_its_request_keeps() {
     let plain = site.db.clone();
     let running = crate::extensions::request(&site, "/").unwrap();
     let kept = running.db.post(2).await.unwrap().unwrap().title;
-    // Written past the core, so nothing tells the request.
+    // Written past the core, so nothing tells the request, whatever the
+    // site's own cache learns.
     let at = sqlx::mysql::MySqlConnectOptions::new()
         .host(&config.host)
         .port(config.port)
@@ -343,6 +344,7 @@ async fn a_page_reads_what_its_request_keeps() {
         .execute(&mut conn)
         .await
         .unwrap();
+    hyscribe_db::cache::flush(&config);
     assert_eq!(plain.post(2).await.unwrap().unwrap().title, b"Other");
     let page = crate::run_by(site, &running).await;
     assert_eq!(page.db.post(2).await.unwrap().unwrap().title, kept);

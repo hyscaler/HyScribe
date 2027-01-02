@@ -100,6 +100,8 @@ impl Rig {
         (handler, user): (Handler<Ajax>, u64),
         post: &[(Key, Value)],
     ) -> Result<Ajax, Error> {
+        // What ran on `conn` before, a save too, told the object cache nothing.
+        hyscribe_db::cache::flush(&self.db);
         let reads = LoginReads::new(&self.site, Handle::current(), 0);
         let admin = read(|| {
             let row = reads.reads.wait(self.site.db.user(user)).unwrap();

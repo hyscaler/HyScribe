@@ -478,9 +478,6 @@ async fn a_request_reads_each_row_once() {
     let options = page.autoload_options().await.unwrap();
     assert!(options.contains_key("blogname"));
     assert_eq!(counted(&page, page.option("blogname")).await.1, 0);
-    // The site's settings outlive this test: the next ones write rows the
-    // object cache does not hear of.
-    db.configure_cache(None);
     drop(writer);
 }
 

@@ -4314,6 +4314,7 @@ async fn changesets_are_found_as_the_customizer_picks_them() {
     .execute(&writer.pool)
     .await
     .unwrap();
+    db.site.flushed();
     let unpublished = db.unpublished_changeset().await.unwrap().map(|p| p.id);
     let offered = db.auto_draft_changeset(1).await.unwrap().map(|p| p.id);
     let other = db.auto_draft_changeset(2).await.unwrap().map(|p| p.id);
@@ -4362,6 +4363,7 @@ async fn custom_headers_belong_to_their_theme() {
         .execute(&writer.pool)
         .await
         .unwrap();
+    db.site.flushed();
     let found = db.custom_headers("headerless").await.unwrap();
     assert_eq!(found, [990_001, 990_002]);
 }

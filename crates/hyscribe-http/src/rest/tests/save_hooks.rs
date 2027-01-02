@@ -179,6 +179,7 @@ async fn rest_saves_fire_their_after_hooks_as_php() {
             let acting = (&ctx, &[][..], &[][..]);
             let run = crate::rest::writes::act(write, &pending.plan, acting, outbox());
             assert!(matches!(run.await.unwrap(), Outcome::Written(_)), "{case}");
+            hyscribe_db::cache::flush(&super::writes::saves());
         }
         let fired = Arc::new(Saves::default());
         let mut outer = conn.begin().await.unwrap();

@@ -244,3 +244,25 @@ fn the_request_may_have_less_than_two_seconds_left() -> Result<(), Fault> {
     assert_eq!(state.time_left(), ms(1880));
     Ok(())
 }
+
+/// A ticker woken late catches up with the clock.
+#[test]
+fn the_epoch_keeps_time_when_its_ticker_wakes_late() -> wasmtime::Result<()> {
+    // A module of one empty function, `f`, which looks at the epoch on entry.
+    let wasm = b"\0asm\x01\0\0\0\x01\x04\x01\x60\0\0\x03\x02\x01\0\
+        \x07\x05\x01\x01f\0\0\x0a\x04\x01\x02\0\x0b";
+    let engine = Engine::new(Config::new().epoch_interruption(true))?;
+    let module = wasmtime::Module::new(&engine, wasm)?;
+    let mut store = Store::new(&engine, ());
+    store.set_epoch_deadline(20);
+    let instance = wasmtime::Instance::new(&mut store, &module, &[])?;
+    let call = instance.get_typed_func::<(), ()>(&mut store, "f")?;
+    assert_eq!(advance(&engine, 0, Duration::from_micros(19_900)), 19);
+    call.call(&mut store, ())?;
+    assert_eq!(advance(&engine, 19, Duration::from_micros(19_950)), 19);
+    call.call(&mut store, ())?;
+    assert_eq!(advance(&engine, 19, ms(90)), 90);
+    let late = call.call(&mut store, ()).unwrap_err();
+    assert_eq!(late.downcast_ref(), Some(&Trap::Interrupt));
+    Ok(())
+}

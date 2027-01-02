@@ -6,7 +6,7 @@ use hyscribe_testkit::RestCase;
 use sha2::{Digest, Sha256};
 
 use super::packages::difference;
-use super::writes::{logout_masked, now_masked, saves_conn};
+use super::writes::{logout_masked, now_masked, saves, saves_conn};
 use super::*;
 
 /// `ours` as PHP prints it: its admin, generator, and the RSD link HyScribe leaves
@@ -91,6 +91,7 @@ pub(crate) async fn replay(site: &Arc<Site>, cases: &[RestCase], restore: &'stat
             if !restore.is_empty() {
                 let mut conn = saves_conn().await;
                 sqlx::raw_sql(restore).execute(&mut conn).await.unwrap();
+                hyscribe_db::cache::flush(&saves());
             }
         }
         differ.extend(differs(case, (status, headers, body)));

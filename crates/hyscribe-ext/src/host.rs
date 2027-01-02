@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use wasmtime::component::{Component, Linker};
 use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap, UpdateDeadline};
@@ -84,9 +84,10 @@ impl Host {
             let ticker = {
                 let (engine, stop) = (engine.clone(), stop.clone());
                 thread::spawn(move || {
+                    let (began, mut told) = (Instant::now(), 0);
                     while !stop.load(Ordering::Relaxed) {
                         thread::sleep(TICK);
-                        engine.increment_epoch();
+                        told = advance(&engine, told, began.elapsed());
                     }
                 })
             };
@@ -532,6 +533,15 @@ pub(crate) fn classify(e: &wasmtime::Error, state: &State) -> (Option<Kind>, Fau
     } else {
         (Some(Kind::Timeout), Fault::Timeout)
     }
+}
+
+/// Advances the epoch from the `told` milliseconds it stands at to those that
+/// `elapsed`: a sleep the machine ends late, as Windows and a busy machine do,
+/// must not stretch the limits of the calls counted in ticks.
+fn advance(engine: &Engine, told: u64, elapsed: Duration) -> u64 {
+    let now = ticks(elapsed);
+    (told..now).for_each(|_| engine.increment_epoch());
+    now
 }
 
 /// A time in ticks: whole milliseconds, as the ticker counts them.

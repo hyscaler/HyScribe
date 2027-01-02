@@ -1207,6 +1207,7 @@ async fn menu_items_are_written_as_the_menus_screen_writes_them() {
         let conn = &mut saves_conn().await;
         sqlx::raw_sql(sql).execute(conn).await.unwrap();
     }
+    hyscribe_db::cache::flush(&saves());
     let pending = planned(&site, "POST", &again, "").await;
     let hyscribe_rest::Write::MenuItem(save) = &pending.plan.write else {
         panic!("not a menu item's write")
@@ -1493,6 +1494,7 @@ pub(super) async fn answers_from(
             let structure = "UPDATE wp_options SET option_value = '/%postname%/' WHERE option_name = 'permalink_structure'";
             let mut conn = saves_conn().await;
             sqlx::query(structure).execute(&mut conn).await.unwrap();
+            hyscribe_db::cache::flush(&saves());
             site = site_of().await;
         }
         let mut request = axum::http::Request::builder()
